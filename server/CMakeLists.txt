@@ -8,6 +8,7 @@ add_executable(ARI
     clients.c
     main.c
     output.c
+    out_paula.c
     proto.c
 )
 

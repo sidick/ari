@@ -4,9 +4,11 @@ A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
 applications and AHI drivers. The design, scope and release plan are in
 [docs/proposal.md](docs/proposal.md).
 
-Status: Phase 1 done ([docs/phase1.md](docs/phase1.md)). The server mixes
-streams from `ari.library` clients to a null or WAV-file output; Paula and
-AHI-driver outputs come next. The API is in [docs/api.md](docs/api.md).
+Status: Phase 2 done ([docs/phase1.md](docs/phase1.md),
+[docs/phase2.md](docs/phase2.md)). The server mixes streams from
+`ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing it
+with `audio.device` programs, or to a null or WAV-file output; AHI-driver
+outputs come next. The API is in [docs/api.md](docs/api.md).
 
 ## Layout
 
@@ -66,18 +68,24 @@ Each manifest's boot ends in `C:Execute ARI:run/autorun`, which
 
 `scripts/itest` runs the integration test on one: the server, `AriPlay`
 and `AriCtl` together, checked against a transcript and a byte compare of
-the recorded output.
+the recorded output. `scripts/paulatest` tests the Paula output: playback
+without gaps, another program taking Paula and giving it back, release
+and the hold time.
 
 ## Trying it
 
 Copy `library/ari.library` to `LIBS:`, then:
 
 ```
-Run >NIL: ARI OUTPUT=file FILE=RAM:out.wav
+Run >NIL: ARI
 AriPlay sound.wav
 AriCtl LIST
+AriCtl RELEASE              ; let another program have Paula
+AriCtl RESUME
 AriCtl QUIT
 ```
+
+`ARI OUTPUT=file FILE=RAM:out.wav` records to a WAV file instead.
 
 ## Tests
 

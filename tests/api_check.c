@@ -40,7 +40,8 @@ LAYOUT(offsetof(struct ari_output_request, wake_data) == 20);
 LAYOUT(sizeof(struct ari_output_info) == 84);
 LAYOUT(offsetof(struct ari_output_info, reason) == 20);
 LAYOUT(sizeof(struct ari_out_block) == 20);
-LAYOUT(sizeof(struct ari_driver_ops) == 36);
+LAYOUT(sizeof(struct ari_driver_ops) == 40);
+LAYOUT(offsetof(struct ari_driver_ops, control) == 36);
 LAYOUT(offsetof(struct ari_driver_ops, latency_us) == 32);
 
 /* Tag ranges do not overlap. */

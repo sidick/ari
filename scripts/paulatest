@@ -1,0 +1,138 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Paula output test on a Copperline machine (default bench-030), with
+# Copperline's per-channel audio captured:
+# - a WAV plays alone and comes out of Paula without a gap;
+# - while a looping stream plays, another program allocates Paula through
+#   audio.device: it must get the channels within one 20 ms quantum, the
+#   stream reports SILENCED (and AriPlay says so) until the channels come
+#   back, then PLAYING;
+# - AriCtl RELEASE and RESUME do the same on request;
+# - with no streams for the hold time, Paula is freed (standby).
+# Needs a built tree:
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/paulatest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(-8000 * math.sin(2 * math.pi * 882 * i / r))) for i in range(r))
+open(f'{run}/tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+r = 11025
+body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / r)) & 0xff for i in range(r))
+form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', r, 0, 0, r, 1, 0, 0x10000) +
+        b'BODY' + struct.pack('>I', len(body)) + body)
+open(f'{run}/tone.8svx', 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+EOF
+
+cat > "$run/paulatest" <<'EOF'
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt
+Wait 1
+Echo "== play WAV"
+ARI:amiga/tools/AriPlay ARI:run/tone.wav
+Echo "rc=$RC"
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/play.txt ARI:run/tone.8svx LOOP
+Wait 1
+Echo "== playing"
+ARI:amiga/tools/AriCtl LIST
+Echo "== steal"
+Run >NIL: ARI:amiga/proto/adprobe >ARI:run/thief.txt steal 0 2000
+Wait 1
+ARI:amiga/tools/AriCtl LIST
+Wait 3
+Echo "== after the thief"
+ARI:amiga/tools/AriCtl LIST
+Echo "== release"
+ARI:amiga/tools/AriCtl RELEASE
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl LIST
+Wait 1
+Echo "== resume"
+ARI:amiga/tools/AriCtl RESUME
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl LIST
+Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay
+Break $pp C
+Wait 5
+Echo "== idle"
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Echo "== thief"
+Type ARI:run/thief.txt
+Echo "== server"
+Type ARI:run/srv.txt
+Echo "== player"
+Type ARI:run/play.txt
+EOF
+
+rm -rf "$run/stems"
+mkdir -p "$run/stems"
+ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode channel" \
+    "$root/scripts/machine" run "$machine" -t 90 Execute ARI:run/paulatest | tee "$run/paulatest.txt"
+
+python3 - "$run" <<'EOF'
+import array, re, sys
+run = sys.argv[1]
+t = open(f'{run}/paulatest.txt').read()
+fail = []
+def section(name):
+    m = re.search(r'== ' + name + r'\n(.*?)(?=\n== |\Z)', t, re.S)
+    return m.group(1) if m else ''
+def expect(where, s):
+    if s not in section(where):
+        fail.append(f'"{where}" lacks: {s!r}')
+expect('play WAV', 'rc=0')
+expect('playing', 'paula (default): active')
+expect('playing', ': playing,')
+expect('steal', 'paula (default): taken')
+expect('steal', ': silenced,')
+expect('after the thief', 'paula (default): active')
+expect('after the thief', ': playing,')
+expect('release', 'paula (default): released')
+expect('release', ': silenced,')
+expect('resume', 'paula (default): active')
+expect('resume', ': playing,')
+expect('idle', 'paula (default): standby')
+expect('player', 'AriPlay: not heard: Paula is in use by another program\n'
+                 'AriPlay: heard again\n'
+                 'AriPlay: not heard: Paula released (ARIA_Release)\n'
+                 'AriPlay: heard again\n')
+m = re.search(r'allocate: got unit mask / after ms (\d+) (\d+)', section('thief'))
+if not m or int(m.group(1)) != 15 or int(m.group(2)) > 20:
+    fail.append('the other program did not get all four channels within 20 ms')
+
+# The WAV played alone: Paula's coarse left channel from its first sound,
+# in 10 ms windows, must not fall silent for its whole second. Stems are
+# float32 stereo at 44.1 kHz after a 68-byte WAVE_FORMAT_EXTENSIBLE header.
+b = open(f'{run}/stems/paula-0.wav', 'rb').read()[0x44:]
+x = array.array('f', b[:len(b) // 8 * 8])[0::2]
+start = next((i for i, v in enumerate(x) if abs(v) > 1e-3), None)
+if start is None:
+    fail.append('no sound from Paula')
+else:
+    quiet = [w for w in range(97) if max(abs(v) for v in x[start + w * 441:start + (w + 1) * 441]) < 0.01]
+    if quiet:
+        fail.append(f'gaps in the first second: 10 ms windows {quiet}')
+
+for f in fail:
+    print('paulatest: FAIL:', f)
+print('paulatest: PASS' if not fail else f'paulatest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

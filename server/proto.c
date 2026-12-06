@@ -12,6 +12,14 @@
 
 #include "server.h"
 
+/* The core keeps its own copies of the public values. */
+_Static_assert(ARI_ST_SILENCED == ARIS_SILENCED && ARI_ST_DROPPED == ARIS_DROPPED &&
+               ARI_ST_ACTIVE == ARIS_ACTIVE && ARI_ST_REFUSED == ARIS_REFUSED &&
+               ARI_ST_STANDBY == ARIS_STANDBY && ARI_ST_RELEASED == ARIS_RELEASED &&
+               ARI_ST_TAKEN == ARIS_TAKEN, "ARIS_ values");
+_Static_assert(ARI_A_RELEASE == ARIA_Release && ARI_A_DEGRADED == ARIA_Degraded,
+               "ARIA_ values");
+
 static struct ari_stream *find_stream(struct server *srv, ULONG id)
 {
     struct ari_stream *s;
@@ -148,6 +156,20 @@ static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
     return ARIERR_OK;
 }
 
+/* ARIA_Release: the shell's, since the driver acts on it. ID 0 is the
+ * default output, as elsewhere. */
+static LONG set_release(struct server *srv, ULONG id, ULONG on)
+{
+    ULONG type;
+
+    if (!ari_engine_find(&srv->engine, id ? id : srv->engine.default_output, &type))
+        return ARIERR_NOOBJECT;
+    if (type != ARI_OBJ_OUTPUT || !srv->drv_ops->control)
+        return ARIERR_READONLY;
+    server_release(srv, on != 0);
+    return ARIERR_OK;
+}
+
 static LONG set_attrs(struct server *srv, struct AriCommand *cmd)
 {
     struct TagItem *tags = cmd->ac_Tags, *t;
@@ -161,6 +183,8 @@ static LONG set_attrs(struct server *srv, struct AriCommand *cmd)
             continue;
         if (t->ti_Tag == ARIA_Name)
             err = ari_engine_set_name(&srv->engine, id, (const char *)t->ti_Data);
+        else if (t->ti_Tag == ARIA_Release)
+            err = set_release(srv, id, t->ti_Data);
         else
             err = ari_engine_set(&srv->engine, id, t->ti_Tag, t->ti_Data);
         if (err && !first)

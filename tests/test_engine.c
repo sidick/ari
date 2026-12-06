@@ -434,6 +434,62 @@ static void test_engine_fast_step(void)
     ari_engine_free(&e, 1);
 }
 
+/* An output that loses its hardware keeps mixing; its playing streams
+ * report SILENCED, with one state event when silenced and one when heard
+ * again, and a waiting stream is unaffected. */
+static void test_engine_silenced(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s, *w;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    struct ari_notify *n;
+    int16_t src[64] = { 0 }, out[64 * 2];
+    uint32_t v, pos;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 32);
+    s = ari_engine_open_stream(&e, &p, &err);
+    w = ari_engine_open_stream(&e, &p, &err);
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);
+    n = ari_engine_add_notify(&e, NULL, NULL, ARI_EV_STATE, 1u << ARI_OBJ_STREAM, 0);
+    ari_engine_flush(&e);
+    notifies = 0;
+
+    ari_engine_set_output_state(&e, o, ARI_ST_TAKEN, "taken by another program");
+    ari_engine_flush(&e);
+    CHECK(notifies == 1 && last_notify.sent_id == s->id &&
+          last_notify.sent_events == ARI_EV_STATE);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_SILENCED);
+    CHECK(ari_engine_get(&e, w->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_WAITING);
+    CHECK(ari_engine_get(&e, o->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_TAKEN);
+    CHECK(strcmp(ari_engine_get_string(&e, o->id, ARI_A_REASON),
+                 "taken by another program") == 0);
+    pos = s->position;
+    mix_into(&e, o, out);
+    CHECK(s->position == pos + 32);         /* still consuming */
+
+    /* TAKEN to RELEASED: still silent, no stream event. */
+    ari_engine_notify_replied(&e, n);
+    ari_engine_set_output_state(&e, o, ARI_ST_RELEASED, NULL);
+    ari_engine_flush(&e);
+    CHECK(notifies == 1);
+    CHECK(ari_engine_get(&e, o->id, ARI_A_RELEASE, &v) == 0 && v == 1);
+    CHECK(ari_engine_set(&e, o->id, ARI_A_RELEASE, 0) == ARI_E_BADTAG);
+
+    /* Back: heard again. Streams can still open on it meanwhile. */
+    ari_engine_set_output_state(&e, o, ARI_ST_ACTIVE, NULL);
+    ari_engine_flush(&e);
+    CHECK(notifies == 2 && last_notify.sent_id == s->id);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_PLAYING);
+    ari_engine_set_output_state(&e, o, ARI_ST_STANDBY, NULL);
+    CHECK(ari_engine_open_stream(&e, &p, &err) != NULL);
+    ari_engine_free(&e, 1);
+    CHECK(allocs == 0);
+}
+
 /* Meters: a sustained level reads as itself, after the stream's gain for
  * the stream and after the master for the output, then falls when the
  * sound stops. They sample every fourth frame, so a level held for less
@@ -565,6 +621,7 @@ int main(void)
     test_engine_fast_step();
     test_engine_silence();
     test_engine_meters();
+    test_engine_silenced();
     test_engine_keep_rings();
     test_engine_master();
     if (!test_failures)

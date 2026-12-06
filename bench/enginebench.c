@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /*
- * enginebench PASSES [RATE]
+ * enginebench PASSES [RATE [OUT]]
  *
  * Runs the core engine alone: one 16-bit stereo stream at RATE (default
  * 22050) mixed to a 22,050 Hz output in 441-frame passes, with the ring
  * topped up before each pass. No OS calls in the loop, so volamos
- * --clock-mhz gives the engine's own cycles per pass.
+ * --clock-mhz gives the engine's own cycles per pass. OUT is the output
+ * stage: s16 (default), s8, s8d (dithered), p14 (Paula 14-bit) or p14c
+ * (14-bit through a calibration table).
  */
 
 #include <stdio.h>
@@ -16,6 +18,7 @@
 #include <string.h>
 
 #include <ari/core/engine.h>
+#include <ari/core/paula.h>
 
 static void *b_alloc(void *ctx, uint32_t n) { (void)ctx; return calloc(1, n); }
 static void b_free(void *ctx, void *p) { (void)ctx; free(p); }
@@ -29,11 +32,16 @@ static const struct ari_core_ops ops = {
 
 static int16_t src[4096 * 2];
 static int16_t out[441 * 2];
+static uint16_t cal[65536];
+static uint8_t steps[256];
 
 int main(int argc, char **argv)
 {
     long passes = argc > 1 ? atol(argv[1]) : 100;
     uint32_t rate = argc > 2 ? (uint32_t)atol(argv[2]) : 22050;
+    const char *stage = argc > 3 ? argv[3] : "s16";
+    uint32_t layout = !strncmp(stage, "p14", 3) ? ARI_OUT_PAULA14
+                    : !strncmp(stage, "s8", 2) ? ARI_OUT_S8_SPLIT : ARI_OUT_S16_STEREO;
     struct ari_output_info info;
     struct ari_stream_params p;
     struct ari_out_block blk;
@@ -50,7 +58,7 @@ int main(int argc, char **argv)
     memset(&info, 0, sizeof(info));
     info.rate = 22050;
     info.quantum = 441;
-    info.layout = ARI_OUT_S16_STEREO;
+    info.layout = layout;
     o = ari_engine_add_output(&e, "bench", ARI_ST_ACTIVE, &info);
     memset(&p, 0, sizeof(p));
     p.format = ARI_FMT_S16_STEREO;
@@ -61,8 +69,17 @@ int main(int argc, char **argv)
         printf("enginebench: setup failed\n");
         return 20;
     }
+    if (!strcmp(stage, "p14c")) {
+        memset(steps, 60, sizeof(steps));
+        ari_paula_cal_table(steps, cal);
+        o->cal[0] = o->cal[1] = cal;
+    }
+    o->dither = !strcmp(stage, "s8d");
     memset(&blk, 0, sizeof(blk));
     blk.plane[0] = out;
+    blk.plane[1] = (int8_t *)out + 441;
+    blk.plane[2] = (int8_t *)out + 882;
+    blk.plane[3] = (int8_t *)out + 1323;
     blk.frames = 441;
     for (i = 0; i < passes; i++) {
         w += ari_ring_write(s->ring, (uint8_t *)src + w % sizeof(src),

@@ -305,7 +305,7 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
 
     if (!o)
         return NULL;
-    if (state == ARI_ST_ACTIVE && (!info || !info->rate || !info->quantum)) {
+    if (ARI_ST_RUNNING(state) && (!info || !info->rate || !info->quantum)) {
         e->ops->free(e->ops->ctx, o);
         return NULL;
     }
@@ -319,7 +319,7 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
 
         for (i = 0; i < sizeof(o->reason) - 1 && info->reason[i]; i++)
             o->reason[i] = info->reason[i];
-        if (state == ARI_ST_ACTIVE) {
+        if (ARI_ST_RUNNING(state)) {
             o->rate = info->rate;
             o->quantum = info->quantum;
             o->latency_us = info->latency_us;
@@ -337,7 +337,7 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
     for (pp = &e->outputs; *pp; pp = &(*pp)->next)
         ;
     *pp = o;
-    if (state == ARI_ST_ACTIVE && !e->default_output)
+    if (ARI_ST_RUNNING(state) && !e->default_output)
         e->default_output = o->id;
     ari_engine_post(e, ARI_OBJ_OUTPUT, o->id, ARI_EV_ADDED);
     return o;
@@ -362,7 +362,7 @@ int ari_engine_remove_output(struct ari_engine *e, struct ari_output *o)
 
         e->default_output = 0;
         for (d = e->outputs; d; d = d->next)
-            if (d->state == ARI_ST_ACTIVE) {
+            if (ARI_ST_RUNNING(d->state)) {
                 e->default_output = d->id;
                 break;
             }
@@ -373,6 +373,25 @@ int ari_engine_remove_output(struct ari_engine *e, struct ari_output *o)
     return ARI_E_OK;
 }
 
+void ari_engine_set_output_state(struct ari_engine *e, struct ari_output *o,
+                                 uint32_t state, const char *reason)
+{
+    struct ari_stream *s;
+    uint32_t i, old = o->state;
+
+    for (i = 0; reason && i < sizeof(o->reason) - 1 && reason[i]; i++)
+        o->reason[i] = reason[i];
+    o->reason[i] = 0;
+    if (state == old)
+        return;
+    o->state = state;
+    ari_engine_post(e, ARI_OBJ_OUTPUT, o->id, ARI_EV_STATE);
+    if (ARI_ST_SILENT(old) != ARI_ST_SILENT(state))
+        for (s = e->streams; s; s = s->next)
+            if (s->out == o && s->state == ARI_ST_PLAYING)
+                ari_engine_post(e, ARI_OBJ_STREAM, s->id, ARI_EV_STATE);
+}
+
 static struct ari_output *find_output(const struct ari_engine *e, uint32_t id)
 {
     struct ari_output *o;
@@ -381,7 +400,7 @@ static struct ari_output *find_output(const struct ari_engine *e, uint32_t id)
         id = e->default_output;
     for (o = e->outputs; o; o = o->next)
         if (o->id == id)
-            return o->state == ARI_ST_ACTIVE ? o : NULL;
+            return ARI_ST_RUNNING(o->state) ? o : NULL;
     return NULL;
 }
 
@@ -533,6 +552,16 @@ static void apply_drops(struct ari_engine *e, struct ari_output *o)
 }
 
 /* ---- the mix pass ------------------------------------------------------- */
+
+/* The state clients see: DROPPED and SILENCED stand in for PLAYING. */
+static uint32_t reported_state(const struct ari_stream *s)
+{
+    if (s->state != ARI_ST_PLAYING)
+        return s->state;
+    if (ARI_ST_SILENT(s->out->state))
+        return ARI_ST_SILENCED;
+    return s->dropped ? ARI_ST_DROPPED : ARI_ST_PLAYING;
+}
 
 static void set_state(struct ari_engine *e, struct ari_stream *s, uint8_t state)
 {
@@ -732,8 +761,12 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
                        o->dither ? &o->dither_state : NULL);
         break;
     case ARI_OUT_PAULA14:
-        e->mix->out_paula14(blk->plane[0], blk->plane[1], blk->plane[2],
-                            blk->plane[3], acc, q);
+        if (o->cal[0])
+            e->mix->out_paula14_cal(blk->plane[0], blk->plane[1], blk->plane[2],
+                                    blk->plane[3], acc, q, o->cal[0], o->cal[1]);
+        else
+            e->mix->out_paula14(blk->plane[0], blk->plane[1], blk->plane[2],
+                                blk->plane[3], acc, q);
         break;
     }
 
@@ -828,7 +861,7 @@ int32_t ari_engine_get(const struct ari_engine *e, uint32_t id, uint32_t tag,
         case ARI_A_PEAK_RIGHT: *v = s->peak_r; break;
         case ARI_A_LATENCY:    *v = stream_latency_us(s); break;
         case ARI_A_POSITION:   *v = s->position; break;
-        case ARI_A_STATE:      *v = s->dropped && s->state == ARI_ST_PLAYING ? ARI_ST_DROPPED : s->state; break;
+        case ARI_A_STATE:      *v = reported_state(s); break;
         case ARI_A_UNDERRUNS:  *v = s->underruns; break;
         default:               return ARI_E_BADTAG;
         }
@@ -847,6 +880,7 @@ int32_t ari_engine_get(const struct ari_engine *e, uint32_t id, uint32_t tag,
         case ARI_A_DEFAULT:    *v = e->default_output == o->id; break;
         case ARI_A_QUANTUM:    *v = o->quantum; break;
         case ARI_A_DEGRADED:   *v = o->overload.level; break;
+        case ARI_A_RELEASE:    *v = o->state == ARI_ST_RELEASED; break;
         default:               return ARI_E_BADTAG;
         }
     }
@@ -954,6 +988,7 @@ int32_t ari_engine_set(struct ari_engine *e, uint32_t id, uint32_t tag, uint32_t
         case ARI_A_STATE: case ARI_A_DEFAULT: case ARI_A_QUANTUM:
         case ARI_A_DEGRADED:
             return ARI_E_READONLY;
+        case ARI_A_RELEASE:     /* the shell's: it asks the driver */
         default:
             return ARI_E_BADTAG;
         }

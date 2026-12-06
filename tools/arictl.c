@@ -9,6 +9,8 @@
  *   AriCtl SET ID=n GAIN=g       g in Q12 (4096 = unity); also MUTE=0|1, PAN=-4096..4096
  *   AriCtl WATCH                 print notifications until Ctrl-C
  *   AriCtl QUIT [FORCE]          stop the server
+ *   AriCtl RELEASE [ID=n]        free Paula (the default output) for other programs
+ *   AriCtl RESUME [ID=n]         take it back
  *
  * The Phase 1 control client: the full Shell command is Phase 5.
  */
@@ -26,9 +28,9 @@
 static const char version[] __attribute__((used)) =
     "$VER: AriCtl " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
-#define TEMPLATE "LIST/S,SET/S,ID/N,GAIN/N,MUTE/N,PAN/N,WATCH/S,QUIT/S,FORCE/S"
+#define TEMPLATE "LIST/S,SET/S,ID/N,GAIN/N,MUTE/N,PAN/N,WATCH/S,QUIT/S,FORCE/S,RELEASE/S,RESUME/S"
 enum { ARG_LIST, ARG_SET, ARG_ID, ARG_GAIN, ARG_MUTE, ARG_PAN, ARG_WATCH, ARG_QUIT,
-       ARG_FORCE, ARG_COUNT };
+       ARG_FORCE, ARG_RELEASE, ARG_RESUME, ARG_COUNT };
 
 struct Library *AriBase;
 
@@ -45,9 +47,13 @@ static const char *state_name(ULONG state)
     case ARIS_UNDERRUN: return "underrun";
     case ARIS_DRAINED:  return "drained";
     case ARIS_DROPPED:  return "dropped";
+    case ARIS_SILENCED: return "silenced";
     case ARIS_ACTIVE:   return "active";
     case ARIS_FAILED:   return "failed";
     case ARIS_REFUSED:  return "refused";
+    case ARIS_STANDBY:  return "standby";
+    case ARIS_RELEASED: return "released";
+    case ARIS_TAKEN:    return "taken";
     default:            return "?";
     }
 }
@@ -58,20 +64,22 @@ static int list(void)
     LONG err = 0;
 
     while ((id = AriNextObject(ARIOT_OUTPUT, id, &err))) {
-        char name[32] = "";
+        char name[32] = "", reason[64] = "";
         ULONG rate = 0, state = 0, gain = 0, mute = 0, pl = 0, pr = 0, q = 0, deg = 0;
         ULONG def = 0;
 
-        AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name,
+        AriGetAttrs(id, ARIA_BufferLen, sizeof(reason), ARIA_Reason, (ULONG)reason,
+                    ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name,
                     ARIA_Rate, (ULONG)&rate, ARIA_State, (ULONG)&state,
                     ARIA_Gain, (ULONG)&gain, ARIA_Mute, (ULONG)&mute,
                     ARIA_PeakLeft, (ULONG)&pl, ARIA_PeakRight, (ULONG)&pr,
                     ARIA_Quantum, (ULONG)&q, ARIA_Degraded, (ULONG)&deg,
                     ARIA_Default, (ULONG)&def, TAG_DONE);
         Printf((STRPTR)"output %lu %s%s: %s, %lu Hz, quantum %lu, gain %lu%s, "
-               "peak %lu/%lu, degraded %lu\n", id, (ULONG)name,
+               "peak %lu/%lu, degraded %lu%s%s\n", id, (ULONG)name,
                (ULONG)(def ? " (default)" : ""), (ULONG)state_name(state), rate, q, gain,
-               (ULONG)(mute ? " muted" : ""), pl, pr, deg);
+               (ULONG)(mute ? " muted" : ""), pl, pr, deg,
+               (ULONG)(reason[0] ? ": " : ""), (ULONG)reason);
     }
     if (err) {
         fault(err);
@@ -197,6 +205,31 @@ static int watch(void)
     return rc;
 }
 
+/* RELEASE and RESUME: ARIA_Release on the given or the default output. */
+static int release(LONG *args, BOOL on)
+{
+    ULONG id = args[ARG_ID] ? *(ULONG *)args[ARG_ID] : 0, def = 0;
+    LONG err = 0;
+
+    if (!id) {
+        while ((id = AriNextObject(ARIOT_OUTPUT, id, &err))) {
+            AriGetAttrs(id, ARIA_Default, (ULONG)&def, TAG_DONE);
+            if (def)
+                break;
+        }
+        if (!id) {
+            fault(err ? err : ARIERR_NOOUTPUT);
+            return RETURN_FAIL;
+        }
+    }
+    err = AriSetAttrs(id, ARIA_Release, on, TAG_DONE);
+    if (err) {
+        fault(err);
+        return RETURN_FAIL;
+    }
+    return RETURN_OK;
+}
+
 /* QUIT is not in the public API: AriCtl uses the private protocol. */
 static int quit(BOOL force)
 {
@@ -236,6 +269,8 @@ int main(void)
             rc = set(args);
         else if (args[ARG_WATCH])
             rc = watch();
+        else if (args[ARG_RELEASE] || args[ARG_RESUME])
+            rc = release(args, args[ARG_RELEASE] != 0);
         else if (args[ARG_QUIT])
             rc = quit(args[ARG_FORCE] != 0);
         else

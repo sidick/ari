@@ -36,17 +36,17 @@ static uint32_t open_common(struct ari_driver **out, const struct ari_output_req
                             struct ari_output_info *info)
 {
     struct ari_driver *d;
-    ULONG rate = req->rate, quantum;
+    ULONG rate = req->rate, quantum, ms = req->quantum_ms ? req->quantum_ms : 20;
 
     if (rate < ARI_RATE_MIN || rate > ARI_RATE_MAX) {
         strcpy(info->reason, "rate out of range");
         return ARI_DRV_REFUSED;
     }
-    if (req->quantum_ms < 2 || req->quantum_ms > 200) {
+    if (ms < 2 || ms > 200) {
         strcpy(info->reason, "quantum out of range (2-200 ms)");
         return ARI_DRV_REFUSED;
     }
-    quantum = rate * req->quantum_ms / 1000;
+    quantum = rate * ms / 1000;
     d = AllocVec(sizeof(*d), MEMF_PUBLIC | MEMF_CLEAR);
     if (d)
         d->block = AllocVec(quantum * 4, MEMF_PUBLIC | MEMF_CLEAR);
@@ -121,7 +121,7 @@ static void null_commit(struct ari_driver *d)
 
 const struct ari_driver_ops out_null_ops = {
     ARI_DRIVER_VERSION, sizeof(struct ari_driver_ops), "null",
-    null_open, close_common, start, stop, get_block, null_commit, latency_us
+    null_open, close_common, start, stop, get_block, null_commit, latency_us, NULL
 };
 
 /* ---- file --------------------------------------------------------------- */
@@ -182,5 +182,5 @@ static void file_close(struct ari_driver *d)
 
 const struct ari_driver_ops out_file_ops = {
     ARI_DRIVER_VERSION, sizeof(struct ari_driver_ops), "file",
-    file_open, file_close, start, stop, get_block, file_commit, latency_us
+    file_open, file_close, start, stop, get_block, file_commit, latency_us, NULL
 };

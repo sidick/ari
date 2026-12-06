@@ -95,6 +95,7 @@
 #define ARIA_Owner          (ARIA_Dummy + 23)   /* G: STRPTR into a buffer, the opening task's name */
 #define ARIA_Quantum        (ARIA_Dummy + 24)   /* G: ULONG, output's mix quantum in frames */
 #define ARIA_Degraded       (ARIA_Dummy + 25)   /* G: ULONG, overload level, 0 = none */
+#define ARIA_Release        (ARIA_Dummy + 26)   /* GS: BOOL, output: free the hardware and keep it free */
 
 /* Reserved for later releases. 1.0 accepts the values that mean what 1.0
  * does anyway and refuses the others with ARIERR_BADTAG (docs/api.md). */
@@ -115,11 +116,15 @@
 #define ARIS_UNDERRUN       2       /* ran out of data; resumes when written to */
 #define ARIS_DRAINED        3       /* drained to the end */
 #define ARIS_DROPPED        4       /* silenced by the overload policy */
+#define ARIS_SILENCED       5       /* playing, but its output has lost the hardware: not heard */
 
 /* Output states (ARIA_State) */
 #define ARIS_ACTIVE         16
 #define ARIS_FAILED         17      /* driver failed to load or open; see ARIA_Reason */
 #define ARIS_REFUSED        18      /* driver refused (not hostable); see ARIA_Reason */
+#define ARIS_STANDBY        19      /* hardware freed while idle; taken back when a stream plays */
+#define ARIS_RELEASED       20      /* hardware freed by ARIA_Release; streams run silently */
+#define ARIS_TAKEN          21      /* another program has the hardware; streams run silently */
 
 /* --- Streams --------------------------------------------------------------- */
 

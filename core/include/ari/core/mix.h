@@ -12,8 +12,8 @@
  * unity gain is 2^27, so the accumulator holds sixteen such streams before it
  * can overflow. Output stages shift back down and clip.
  *
- * Arithmetic is limited to 16x16->32 multiplies (plus one 32x32->32 multiply
- * per sample in the dither generator), so it maps onto muls.w on any 68k and
+ * Arithmetic is limited to 16x16->32 multiplies (the dither generator uses
+ * only shifts and xors), so it maps onto muls.w on any 68k and
  * avoids the 64-bit forms the 68060 lacks. Right shifts of negative values
  * are assumed to be arithmetic, as they are with GCC on every target.
  *
@@ -76,6 +76,13 @@ void ari_out_paula14(int8_t *left_hi, int8_t *left_lo,
                      int8_t *right_hi, int8_t *right_lo,
                      const int32_t *acc, uint32_t n);
 
+/* The same through calibration tables (ari_paula_cal_table()), one per
+ * side; they may be the same table. */
+void ari_out_paula14_cal(int8_t *left_hi, int8_t *left_lo,
+                         int8_t *right_hi, int8_t *right_lo,
+                         const int32_t *acc, uint32_t n,
+                         const uint16_t *cal_left, const uint16_t *cal_right);
+
 /* The loops behind a table, so CPU-specific variants can replace them. */
 struct ari_mix_ops {
     uint16_t version;
@@ -96,9 +103,13 @@ struct ari_mix_ops {
     void (*mix_s16_mono_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
     void (*mix_s8_stereo_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
     void (*mix_s8_mono_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
+    /* Version 3 */
+    void (*out_paula14_cal)(int8_t *, int8_t *, int8_t *, int8_t *,
+                            const int32_t *, uint32_t, const uint16_t *,
+                            const uint16_t *);
 };
 
-#define ARI_MIX_OPS_VERSION 2
+#define ARI_MIX_OPS_VERSION 3
 
 /* The portable C implementation. */
 extern const struct ari_mix_ops ari_mix_ops_c;

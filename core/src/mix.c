@@ -264,34 +264,39 @@ void ari_out_s16(int16_t *dst, const int32_t *acc, uint32_t n)
         dst[i] = ari_clip16(acc[i] >> ARI_MIX_SHIFT);
 }
 
-/* One step of a 32-bit LCG (Numerical Recipes constants); its top two bytes
- * give two independent uniform values for TPDF dither. */
-static inline int32_t tpdf(uint32_t *state)
+static inline int8_t to_s8(int32_t s)
 {
-    uint32_t s = *state * 1664525u + 1013904223u;
-
-    *state = s;
-    return (int32_t)(s >> 24) - (int32_t)((s >> 16) & 0xff);
-}
-
-static inline int8_t to_s8(int32_t acc, uint32_t *dither)
-{
-    int32_t s = acc >> ARI_MIX_SHIFT;
-
-    if (dither)
-        s += tpdf(dither);
     return (int8_t)(ari_clip16(s) >> 8);
 }
 
+/* TPDF dither from one xorshift32 step per frame (shifts and xors, no
+ * multiply): the left channel's noise is byte 3 minus byte 2, the right's
+ * byte 1 minus byte 0. The state must not be 0. */
 void ari_out_s8(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
                 uint32_t *dither)
 {
     uint32_t i;
 
-    for (i = 0; i < n; i++) {
-        left[i] = to_s8(acc[0], dither);
-        right[i] = to_s8(acc[1], dither);
-        acc += 2;
+    if (dither) {
+        uint32_t x = *dither;
+
+        for (i = 0; i < n; i++) {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            left[i] = to_s8((acc[0] >> ARI_MIX_SHIFT) +
+                            (int32_t)(x >> 24) - (int32_t)(x >> 16 & 0xff));
+            right[i] = to_s8((acc[1] >> ARI_MIX_SHIFT) +
+                             (int32_t)(x >> 8 & 0xff) - (int32_t)(x & 0xff));
+            acc += 2;
+        }
+        *dither = x;
+    } else {
+        for (i = 0; i < n; i++) {
+            left[i] = to_s8(acc[0] >> ARI_MIX_SHIFT);
+            right[i] = to_s8(acc[1] >> ARI_MIX_SHIFT);
+            acc += 2;
+        }
     }
 }
 
@@ -313,6 +318,25 @@ void ari_out_paula14(int8_t *left_hi, int8_t *left_lo,
     }
 }
 
+void ari_out_paula14_cal(int8_t *left_hi, int8_t *left_lo,
+                         int8_t *right_hi, int8_t *right_lo,
+                         const int32_t *acc, uint32_t n,
+                         const uint16_t *cal_left, const uint16_t *cal_right)
+{
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        uint16_t l = cal_left[(uint16_t)ari_clip16(acc[0] >> ARI_MIX_SHIFT)];
+        uint16_t r = cal_right[(uint16_t)ari_clip16(acc[1] >> ARI_MIX_SHIFT)];
+
+        left_hi[i] = (int8_t)(l >> 8);
+        left_lo[i] = (int8_t)l;
+        right_hi[i] = (int8_t)(r >> 8);
+        right_lo[i] = (int8_t)r;
+        acc += 2;
+    }
+}
+
 const struct ari_mix_ops ari_mix_ops_c = {
     ARI_MIX_OPS_VERSION,
     ari_mix_s16_stereo,
@@ -330,4 +354,5 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_mix_s16_mono_nearest,
     ari_mix_s8_stereo_nearest,
     ari_mix_s8_mono_nearest,
+    ari_out_paula14_cal,
 };

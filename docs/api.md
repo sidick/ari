@@ -105,7 +105,7 @@ in `err` (may be NULL), so "no objects" and "no server" differ.
 understood, and reports errors through `ARIA_Error` in the same list; string attributes are copied into a buffer of
 `ARIA_BufferLen` bytes given earlier in the same list.
 `AriSetAttrsA` changes the settable ones (gain, pan, mute, priority,
-output, name) and fails with `ARIERR_READONLY` on others.
+output, name, release) and fails with `ARIERR_READONLY` on others.
 
 | Attribute | Streams | Outputs |
 | --- | --- | --- |
@@ -117,7 +117,8 @@ output, name) and fails with `ARIERR_READONLY` on others.
 | `ARIA_Output` | get, set (moves the stream) | — |
 | `ARIA_Priority` | get, set | — |
 | `ARIA_Latency`, `ARIA_Position`, `ARIA_Underruns` | get | latency of the output |
-| `ARIA_State` | `ARIS_WAITING` … `ARIS_DROPPED` | `ARIS_ACTIVE`, `FAILED`, `REFUSED` |
+| `ARIA_State` | `ARIS_WAITING` … `ARIS_SILENCED` | `ARIS_ACTIVE`, `FAILED`, `REFUSED`, `STANDBY`, `RELEASED`, `TAKEN` |
+| `ARIA_Release` | — | get, set |
 | `ARIA_Default`, `ARIA_Reason`, `ARIA_Quantum`, `ARIA_Degraded` | — | get |
 | `ARIA_Owner` | the opening task's name | — |
 
@@ -133,6 +134,19 @@ dropped, so an output does not go silent for overload alone. After 100
 passes in a row under 40% it recovers one level. The dropped set is
 recomputed every pass, so a priority change or a new stream takes effect
 at once. `ARIA_Degraded` on the output reports the level.
+
+**Losing the hardware.** An output that drives hardware another program
+can take (Paula) has three more states. `ARIS_STANDBY`: it freed the
+hardware after a hold time with no streams, and takes it back when a
+stream opens. `ARIS_TAKEN`: another program has it (an `audio.device`
+allocation at a higher precedence). `ARIS_RELEASED`: freed on request,
+by setting `ARIA_Release` to TRUE, until it is set to FALSE again. In
+`TAKEN` and `RELEASED` the output keeps mixing in real time and discards
+the result: streams keep consuming their rings, so writes and drains
+never stall, and each playing stream reports `ARIS_SILENCED` instead of
+`ARIS_PLAYING`. A client that wants to know it is not being heard asks
+for `ARINF_STATE` on its stream: it gets one when it is silenced and one
+when it is heard again. `ARIA_Reason` on the output says why.
 
 ## Notification
 
@@ -205,6 +219,12 @@ keeps. A version mismatch fails with `ARIERR_VERSION`.
   included) when it can take another block; the server then fills every
   free block.
 - `latency_us` reports the current latency for `ARIA_Latency`.
+- `control` (NULL for a driver whose hardware cannot be taken away):
+  the server asks for the driver's state after every wake (active,
+  standby, released or taken, with a reason), tells it how many streams
+  the output has (for the hold time), and passes on `ARIA_Release`. A
+  driver without the hardware still takes blocks in real time and
+  discards them.
 
 All calls come from the server's mix task. Mixing never happens in an
 interrupt. In 1.0 the null, file and Paula drivers are built into the

@@ -6,7 +6,8 @@
 # Phase 1 integration test on a Copperline machine (default bench-030):
 # the server with the file output, AriPlay with a WAV and an 8SVX, AriCtl
 # LIST, SET, WATCH and QUIT, a player stopped with Ctrl-C, and a forced
-# quit. Checks the transcript, and that the WAV played alone comes out of
+# quit. IDs are fixed by the order objects are made in: each AriPlay
+# makes a stream and a notify handle. Checks the transcript, and that the WAV played alone comes out of
 # the file output byte for byte.
 #
 #   scripts/toolchain cmake --build --preset amiga
@@ -49,7 +50,7 @@ Wait 1
 Echo "== list"
 ARI:amiga/tools/AriCtl LIST
 Echo "== set"
-ARI:amiga/tools/AriCtl SET ID=4 GAIN=1000
+ARI:amiga/tools/AriCtl SET ID=5 GAIN=1000
 ARI:amiga/tools/AriCtl LIST
 Echo "== quit refused"
 ARI:amiga/tools/AriCtl QUIT
@@ -87,17 +88,17 @@ def expect(s):
     if s not in t:
         fail.append(f'transcript lacks: {s!r}')
 expect('== play WAV\nrc=0')
-expect('stream 4 "tone.8svx"')
+expect('stream 5 "tone.8svx"')
 expect('gain 1000 pan 0')
 expect('AriCtl: streams are open (QUIT FORCE quits anyway)\nrc=5')
 expect('== forced quit\nrc=0')
 expect(' added stream 3')
-expect(' changed stream 4')
-expect(' removed stream 4')
+expect(' changed stream 5')
+expect(' removed stream 5')
 expect(' quit objects 0')
 expect('AriPlay: ***Break')
 expect('AriPlay: write: the stream was closed by the server')
-if 'stream 4' in t.split('== after break')[1].split('== forced quit')[0]:
+if 'stream 5' in t.split('== after break')[1].split('== forced quit')[0]:
     fail.append('the broken stream is still listed')
 if t.split('== server')[0].rstrip().endswith('AriPlay'):
     fail.append('a player is still running after the forced quit')

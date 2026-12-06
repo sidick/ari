@@ -74,6 +74,7 @@ static void test_ops_table(void)
     CHECK(ari_mix_ops_c.mix_s16_stereo == ari_mix_s16_stereo);
     CHECK(ari_mix_ops_c.mix_s8_mono_linear == ari_mix_s8_mono_linear);
     CHECK(ari_mix_ops_c.out_paula14 == ari_out_paula14);
+    CHECK(ari_mix_ops_c.out_paula14_cal == ari_out_paula14_cal);
     CHECK(ari_mix_ops_c.mix_s16_stereo_nearest == ari_mix_s16_stereo_nearest);
     CHECK(ari_mix_ops_c.mix_s8_mono_nearest == ari_mix_s8_mono_nearest);
 }

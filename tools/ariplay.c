@@ -46,6 +46,29 @@ static void ari_fault(const char *what, LONG err)
     Printf((STRPTR)"AriPlay: %s: %s\n", (ULONG)what, (ULONG)AriErrorText(err));
 }
 
+/* Signalled when any stream's state changes; checked against ours, to say
+ * when the output loses Paula and gets it back (ARIS_SILENCED). */
+static ULONG state_mask;
+static BOOL silenced;
+
+static void check_silenced(struct AriStream *s)
+{
+    ULONG state = 0, out = 0;
+    char reason[64] = "";
+
+    AriGetAttrs(s->as_ID, ARIA_State, (ULONG)&state, ARIA_Output, (ULONG)&out, TAG_DONE);
+    if ((state == ARIS_SILENCED) == silenced)
+        return;
+    silenced = !silenced;
+    if (silenced) {
+        AriGetAttrs(out, ARIA_BufferLen, sizeof(reason), ARIA_Reason, (ULONG)reason, TAG_DONE);
+        Printf((STRPTR)"AriPlay: not heard: %s\n", (ULONG)reason);
+    } else {
+        PutStr((STRPTR)"AriPlay: heard again\n");
+    }
+    Flush(Output());
+}
+
 static int play(struct AriStream *s, const struct ari_reader *rd,
                 const struct ari_audio_info *info, BOOL loop)
 {
@@ -78,7 +101,9 @@ static int play(struct AriStream *s, const struct ari_reader *rd,
             }
             continue;
         }
-        sigs = Wait(s->as_SignalMask | SIGBREAKF_CTRL_C);
+        sigs = Wait(s->as_SignalMask | state_mask | SIGBREAKF_CTRL_C);
+        if (sigs & state_mask)
+            check_silenced(s);
         if (sigs & SIGBREAKF_CTRL_C)
             return RETURN_WARN;
     }
@@ -98,7 +123,9 @@ static int play(struct AriStream *s, const struct ari_reader *rd,
         }
         if (state == ARIS_DRAINED)
             return RETURN_OK;
-        sigs = Wait(s->as_SignalMask | SIGBREAKF_CTRL_C);
+        sigs = Wait(s->as_SignalMask | state_mask | SIGBREAKF_CTRL_C);
+        if (sigs & state_mask)
+            check_silenced(s);
         if (sigs & SIGBREAKF_CTRL_C)
             return RETURN_WARN;
     }
@@ -116,6 +143,8 @@ int main(void)
     int32_t ferr;
     ULONG gain;
     int rc = RETURN_FAIL;
+    APTR notify = NULL;
+    BYTE state_bit = -1;
 
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
     if (!rda) {
@@ -168,11 +197,25 @@ int main(void)
         ari_fault("cannot open a stream", err);
         goto done;
     }
+    /* Not fatal without it: the player only stays quiet about Paula. */
+    state_bit = AllocSignal(-1);
+    if (state_bit >= 0)
+        notify = AriAddNotify(ARIN_Task, (ULONG)FindTask(NULL), ARIN_SignalBit, state_bit,
+                              ARIN_Events, ARINF_STATE, ARIN_Types, 1UL << ARIOT_STREAM,
+                              TAG_DONE);
+    if (notify) {
+        state_mask = 1UL << state_bit;
+        check_silenced(s);
+    }
     rc = play(s, &rd, &info, args[ARG_LOOP] != 0);
     if (rc == RETURN_WARN)
         PrintFault(ERROR_BREAK, (STRPTR)"AriPlay");
 
 done:
+    if (notify)
+        AriRemNotify(notify);
+    if (state_bit >= 0)
+        FreeSignal(state_bit);
     if (s)
         AriCloseStream(s);
     if (fh)

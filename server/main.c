@@ -5,7 +5,13 @@
 /*
  * ARI server.
  *
- *   ARI [OUTPUT=null|file] [RATE=hz] [QUANTUM=ms] [FILE=path]
+ *   ARI [OUTPUT=paula|null|file] [RATE=hz] [QUANTUM=ms] [FILE=path]
+ *       [MODE=8|14] [AHEAD=blocks] [HOLD=s] [PRECEDENCE=n] [DITHER]
+ *
+ * Paula (the default): MODE 14 (four channels) or 8 (two), AHEAD blocks
+ * mixed ahead (default 2; each block is QUANTUM, default 10 ms), HOLD
+ * seconds with no streams before Paula is freed (default 3), the
+ * audio.device PRECEDENCE (default -90), DITHER for 8-bit output.
  *
  * Owns the public port "ARI", mixes its clients' streams for one output,
  * and runs until Ctrl-C (refused while streams are open) or a QUIT
@@ -24,6 +30,7 @@
 #include <proto/utility.h>
 #include <clib/alib_protos.h>
 
+#include <ari/core/paula.h>
 #include <ari/core/version.h>
 
 #include "server.h"
@@ -31,8 +38,9 @@
 static const char version[] __attribute__((used)) =
     "$VER: ARI " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
-#define TEMPLATE "OUTPUT/K,RATE/N,QUANTUM/N,FILE/K"
-enum { ARG_OUTPUT, ARG_RATE, ARG_QUANTUM, ARG_FILE, ARG_COUNT };
+#define TEMPLATE "OUTPUT/K,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N,DITHER/S"
+enum { ARG_OUTPUT, ARG_RATE, ARG_QUANTUM, ARG_FILE, ARG_MODE, ARG_AHEAD, ARG_HOLD,
+       ARG_PRECEDENCE, ARG_DITHER, ARG_COUNT };
 
 #define SERVER_PRI 10
 
@@ -40,6 +48,9 @@ struct Device *TimerBase;
 struct Library *UtilityBase;
 
 static struct server srv;
+
+ULONG server_extra_sigs;
+struct paula_config server_paula = { 14, 2, 3, -90 };
 
 /* Microseconds from the E-clock: GetSysTime() does not advance within a
  * mix pass on every system, and the overload policy times passes. Each
@@ -49,10 +60,17 @@ static struct server srv;
  * wraps (about 100 minutes). */
 static ULONG eclock_last, eclock_us, eclock_frac, eclock_mult;
 
+static ULONG eclock_freq;
+
+ULONG server_eclock_freq(void)
+{
+    return eclock_freq;
+}
+
 static void eclock_init(void)
 {
     struct EClockVal ev;
-    ULONG freq = ReadEClock(&ev);
+    ULONG freq = eclock_freq = ReadEClock(&ev);
 
     eclock_mult = (ULONG)((1000000ULL << 31) / freq);
     eclock_last = ev.ev_lo;
@@ -69,6 +87,76 @@ ULONG server_now_us(void)
     eclock_us += (ULONG)(p >> 31);
     eclock_frac = (ULONG)p & 0x7fffffff;
     return eclock_us;
+}
+
+/* The 14-bit calibration file, if there is one: the tables for each side
+ * (the same one when both sides are alike). */
+static uint16_t *cal_tables[2];
+
+static void load_calibration(struct ari_output *o)
+{
+    UBYTE file[513], steps[2][256];
+    BPTR fh = Open((STRPTR)ARI_PAULA_CAL_FILE, MODE_OLDFILE);
+    LONG n;
+    int i;
+
+    if (!fh)
+        return;
+    n = Read(fh, file, sizeof(file));
+    Close(fh);
+    if (n < 0 || !ari_paula_cal_decode(file, (ULONG)n, steps[0], steps[1])) {
+        Printf((STRPTR)"ARI: %s is not a calibration table; not used\n",
+               (ULONG)ARI_PAULA_CAL_FILE);
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        if (i && !memcmp(steps[0], steps[1], 256))
+            break;
+        cal_tables[i] = AllocVec(65536 * sizeof(uint16_t), MEMF_PUBLIC);
+        if (!cal_tables[i]) {
+            PutStr((STRPTR)"ARI: no memory for the calibration table; not used\n");
+            return;
+        }
+        ari_paula_cal_table(steps[i], cal_tables[i]);
+    }
+    o->cal[0] = cal_tables[0];
+    o->cal[1] = cal_tables[1] ? cal_tables[1] : cal_tables[0];
+    Printf((STRPTR)"ARI: 14-bit calibration from %s\n", (ULONG)ARI_PAULA_CAL_FILE);
+}
+
+/* The driver's wake, from any context including an interrupt. */
+static void wake(void *data)
+{
+    struct server *s = data;
+
+    Signal(s->task, s->wake_mask);
+}
+
+/* Bring the output's state in line with the driver's. */
+static void driver_state(struct server *s)
+{
+    char reason[64];
+    ULONG st, n = 0;
+    struct ari_stream *str;
+
+    if (!s->drv_ops->control)
+        return;
+    for (str = s->engine.streams; str; str = str->next)
+        n += str->out == s->out;
+    s->drv_ops->control(s->drv, ARI_DRVC_STREAMS, n, NULL);
+    reason[0] = 0;
+    st = s->drv_ops->control(s->drv, ARI_DRVC_STATE, 0, reason);
+    ari_engine_set_output_state(&s->engine, s->out,
+                                st == ARI_DRV_STANDBY ? ARI_ST_STANDBY :
+                                st == ARI_DRV_RELEASED ? ARI_ST_RELEASED :
+                                st == ARI_DRV_TAKEN ? ARI_ST_TAKEN : ARI_ST_ACTIVE,
+                                reason);
+}
+
+void server_release(struct server *s, int release)
+{
+    s->drv_ops->control(s->drv, ARI_DRVC_RELEASE, release != 0, NULL);
+    driver_state(s);
 }
 
 /* ---- core ops ----------------------------------------------------------- */
@@ -161,7 +249,9 @@ static void send_quit(struct timerequest *tr, struct MsgPort *tport)
 
 static const struct ari_driver_ops *find_driver(const char *name)
 {
-    if (!name || !Stricmp((STRPTR)name, (STRPTR)"null"))
+    if (!name || !Stricmp((STRPTR)name, (STRPTR)"paula"))
+        return &out_paula_ops;
+    if (!Stricmp((STRPTR)name, (STRPTR)"null"))
         return &out_null_ops;
     if (!Stricmp((STRPTR)name, (STRPTR)"file"))
         return &out_file_ops;
@@ -178,7 +268,7 @@ int main(void)
     struct ari_output_info info;
     struct ari_out_block blk;
     int rc = RETURN_FAIL, timer_open = 0, timer_out = 0, started = 0, forced = 0;
-    BYTE old_pri = 0, pri_set = 0;
+    BYTE old_pri = 0, pri_set = 0, wake_bit = -1;
     ULONG drv_state;
 
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
@@ -204,9 +294,25 @@ int main(void)
 
     srv.drv_ops = find_driver((const char *)args[ARG_OUTPUT]);
     if (!srv.drv_ops) {
-        Printf((STRPTR)"ARI: unknown output %s (null, file)\n", args[ARG_OUTPUT]);
+        Printf((STRPTR)"ARI: unknown output %s (paula, null, file)\n", args[ARG_OUTPUT]);
         goto done;
     }
+
+    if (args[ARG_MODE])
+        server_paula.mode = *(ULONG *)args[ARG_MODE];
+    if (args[ARG_AHEAD])
+        server_paula.ahead = *(ULONG *)args[ARG_AHEAD];
+    if (args[ARG_HOLD])
+        server_paula.hold_s = *(ULONG *)args[ARG_HOLD];
+    if (args[ARG_PRECEDENCE])
+        server_paula.precedence = *(LONG *)args[ARG_PRECEDENCE];
+    srv.task = FindTask(NULL);
+    wake_bit = AllocSignal(-1);
+    if (wake_bit < 0) {
+        PutStr((STRPTR)"ARI: no free signal\n");
+        goto done;
+    }
+    srv.wake_mask = 1UL << wake_bit;
 
     srv.reply_port = CreateMsgPort();
     srv.port = create_public_port();
@@ -230,8 +336,10 @@ int main(void)
     req.version = ARI_DRIVER_VERSION;
     req.size = sizeof(req);
     req.rate = args[ARG_RATE] ? *(ULONG *)args[ARG_RATE] : 22050;
-    req.quantum_ms = args[ARG_QUANTUM] ? *(ULONG *)args[ARG_QUANTUM] : 20;
+    req.quantum_ms = args[ARG_QUANTUM] ? *(ULONG *)args[ARG_QUANTUM] : 0;
     req.args = (const char *)args[ARG_FILE];
+    req.wake = wake;
+    req.wake_data = &srv;
     info.version = ARI_DRIVER_VERSION;
     info.size = sizeof(info);
     drv_state = srv.drv_ops->open(&srv.drv, &req, &info);
@@ -248,6 +356,10 @@ int main(void)
         goto done;
     }
     started = 1;
+    srv.out->dither = args[ARG_DITHER] != 0;
+    if (info.layout == ARI_OUT_PAULA14)
+        load_calibration(srv.out);
+    driver_state(&srv);
     old_pri = SetTaskPri(FindTask(NULL), SERVER_PRI);
     pri_set = 1;
     Printf((STRPTR)"ARI: %s output at %lu Hz, %lu-frame quantum\n",
@@ -260,14 +372,23 @@ int main(void)
         struct Message *m;
 
         if (!timer_out) {
+            /* The timer paces an output without hardware. One whose
+             * hardware wakes the server (Paula while it is held), or one
+             * that can lose it and has nothing to play, needs the timer only
+             * for the client scan; that output skips ahead over the silence
+             * missed meanwhile. */
+            int slow = srv.drv_ops->control &&
+                       (srv.out->state == ARI_ST_ACTIVE || !srv.engine.streams);
+
             tr->tr_node.io_Command = TR_ADDREQUEST;
             tr->tr_time.tv_secs = 0;
-            tr->tr_time.tv_micro = srv.out->quantum_us / 2;
+            tr->tr_time.tv_micro = slow ? 100000 : srv.out->quantum_us / 2;
             SendIO(&tr->tr_node);
             timer_out = 1;
         }
         sigs = Wait((1UL << srv.port->mp_SigBit) | (1UL << srv.reply_port->mp_SigBit) |
-                    (1UL << tport->mp_SigBit) | SIGBREAKF_CTRL_C);
+                    (1UL << tport->mp_SigBit) | srv.wake_mask | server_extra_sigs |
+                    SIGBREAKF_CTRL_C);
 
         if (CheckIO(&tr->tr_node)) {
             WaitIO(&tr->tr_node);
@@ -280,6 +401,7 @@ int main(void)
         while ((m = GetMsg(srv.reply_port)))
             notify_replied(&srv, (struct AriNotifyMessage *)m);
 
+        driver_state(&srv);     /* streams opened or closed since the last pass */
         while (srv.drv_ops->get_block(srv.drv, &blk)) {
             ari_engine_mix(&srv.engine, srv.out, &blk);
             srv.drv_ops->commit(srv.drv);
@@ -288,6 +410,7 @@ int main(void)
             srv.busy_us %= 1000;
             srv.passes++;
         }
+        driver_state(&srv);
 
         now = server_now_us();
         if (now - srv.last_scan_us >= 1000000) {
@@ -371,6 +494,12 @@ done:
         DeleteIORequest((struct IORequest *)tr);
     if (tport)
         DeleteMsgPort(tport);
+    if (wake_bit >= 0)
+        FreeSignal(wake_bit);
+    if (cal_tables[0])
+        FreeVec(cal_tables[0]);
+    if (cal_tables[1])
+        FreeVec(cal_tables[1]);
     if (UtilityBase)
         CloseLibrary(UtilityBase);
     /* Started from a Shell, this is the Shell's own process. */

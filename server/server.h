@@ -56,6 +56,8 @@ struct server {
     ULONG seconds;              /* run time, for the exit report */
     ULONG busy_ms, busy_us;     /* time spent mixing: ms, and us below 1 ms */
     ULONG passes;
+    ULONG wake_mask;            /* the driver's wake signal */
+    struct Task *task;
     UBYTE quit;
 };
 
@@ -77,9 +79,25 @@ void proto_handle(struct server *srv, struct AriCommand *cmd);
 
 /* main.c */
 ULONG server_now_us(void);
+ULONG server_eclock_freq(void);
+/* ARIA_Release on the output. */
+void server_release(struct server *s, int release);
+/* Signals a built-in driver's own ports use; the server waits on them too
+ * and asks the driver for blocks (and its state) after each. */
+extern ULONG server_extra_sigs;
+
+/* The Paula output's settings, from the command line. */
+struct paula_config {
+    ULONG mode;                 /* 8 or 14 */
+    ULONG ahead;                /* blocks mixed ahead of the one playing */
+    ULONG hold_s;               /* free Paula after this long with no streams */
+    LONG precedence;            /* audio.device allocation precedence */
+};
+extern struct paula_config server_paula;
 
 /* Built-in output drivers. */
 extern const struct ari_driver_ops out_null_ops;
 extern const struct ari_driver_ops out_file_ops;
+extern const struct ari_driver_ops out_paula_ops;
 
 #endif

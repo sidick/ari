@@ -45,9 +45,18 @@
 #define ARI_ST_UNDERRUN 2
 #define ARI_ST_DRAINED  3
 #define ARI_ST_DROPPED  4
+#define ARI_ST_SILENCED 5       /* playing, but its output has lost the hardware */
 #define ARI_ST_ACTIVE   16
 #define ARI_ST_FAILED   17
 #define ARI_ST_REFUSED  18
+#define ARI_ST_STANDBY  19      /* hardware freed while idle; taken back on demand */
+#define ARI_ST_RELEASED 20      /* hardware freed on request, kept free */
+#define ARI_ST_TAKEN    21      /* another program has the hardware */
+
+/* An output in one of these states takes streams and mixes; only ACTIVE,
+ * and STANDBY between its streams, is heard. */
+#define ARI_ST_RUNNING(st) ((st) == ARI_ST_ACTIVE || (st) >= ARI_ST_STANDBY)
+#define ARI_ST_SILENT(st)  ((st) == ARI_ST_RELEASED || (st) == ARI_ST_TAKEN)
 
 /* Events: the same values as ARINF_. */
 #define ARI_EV_ADDED    (1u << 0)
@@ -127,6 +136,9 @@ struct ari_output {
     uint8_t mute, dither;       /* dither: TPDF on 8-bit output */
     uint16_t peak_l, peak_r;
     uint32_t dither_state;
+    /* 14-bit calibration, left and right (ari_paula_cal_table()); set by
+     * the shell, NULL for the plain split. */
+    const uint16_t *cal[2];
     int32_t *acc;               /* quantum * 2 */
     struct ari_overload overload;
     uint32_t last_pass_us;
@@ -173,6 +185,12 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
                                          uint32_t state,
                                          const struct ari_output_info *info);
 int ari_engine_remove_output(struct ari_engine *e, struct ari_output *o);
+/* A running output's hardware state changed (ARI_ST_ACTIVE, _STANDBY,
+ * _RELEASED, _TAKEN), with a reason for ARIA_Reason (may be NULL). Posts a
+ * state event for the output, and for each of its streams whose reported
+ * state changes between PLAYING and SILENCED. */
+void ari_engine_set_output_state(struct ari_engine *e, struct ari_output *o,
+                                 uint32_t state, const char *reason);
 
 /* Streams. */
 struct ari_stream *ari_engine_open_stream(struct ari_engine *e,
@@ -235,5 +253,6 @@ uint32_t ari_format_frame_size(uint32_t format);   /* 0 if not supported */
 #define ARI_A_UNDERRUNS     ARI_TAG(22)
 #define ARI_A_QUANTUM       ARI_TAG(24)
 #define ARI_A_DEGRADED      ARI_TAG(25)
+#define ARI_A_RELEASE       ARI_TAG(26)
 
 #endif

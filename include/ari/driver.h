@@ -36,6 +36,17 @@
 #define ARI_DRV_ACTIVE  0
 #define ARI_DRV_FAILED  1       /* failed to load or open */
 #define ARI_DRV_REFUSED 2       /* refused, e.g. a mode that cannot be hosted */
+/* Running without the hardware; the driver still takes blocks in real
+ * time and discards them (ARIS_STANDBY, _RELEASED, _TAKEN). */
+#define ARI_DRV_STANDBY  3      /* freed while idle, taken back on demand */
+#define ARI_DRV_RELEASED 4      /* freed on request */
+#define ARI_DRV_TAKEN    5      /* another program has it */
+
+/* control() requests. */
+#define ARI_DRVC_STATE   1      /* returns ARI_DRV_ACTIVE or one of the three above,
+                                 * and the reason into `reason` if not NULL */
+#define ARI_DRVC_STREAMS 2      /* value: streams on the output now (hold time) */
+#define ARI_DRVC_RELEASE 3      /* value: 1 to free the hardware and keep it free, 0 to resume */
 
 /* What the server asks for at open. */
 struct ari_output_request {
@@ -91,6 +102,12 @@ struct ari_driver_ops {
 
     /* Current latency from commit to audible, in µs. */
     uint32_t (*latency_us)(struct ari_driver *drv);
+
+    /* ARI_DRVC_ requests; NULL for a driver whose hardware cannot be lost.
+     * Unknown requests return 0. The server asks for ARI_DRVC_STATE after
+     * every wake. */
+    uint32_t (*control)(struct ari_driver *drv, uint32_t request, uint32_t value,
+                        char reason[64]);
 };
 
 #endif /* ARI_DRIVER_H */

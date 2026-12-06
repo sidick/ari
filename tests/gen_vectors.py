@@ -146,16 +146,26 @@ def out_s16(acc):
     return [clip16(a >> MIX_SHIFT) for a in acc]
 
 
+def xorshift32(x):
+    x ^= (x << 13) & 0xFFFFFFFF
+    x ^= x >> 17
+    x ^= (x << 5) & 0xFFFFFFFF
+    return x
+
+
 def out_s8(acc, seed):
+    """TPDF dither: one xorshift32 step per frame; the left channel's
+    noise is byte 3 minus byte 2, the right's byte 1 minus byte 0."""
     left, right = [], []
     state = seed
     for i in range(OUT_FRAMES):
-        for a, dst in ((acc[2 * i], left), (acc[2 * i + 1], right)):
-            s = a >> MIX_SHIFT
-            if seed is not None:
-                state = lcg(state)
-                s += (state >> 24) - ((state >> 16) & 0xFF)
-            dst.append(clip16(s) >> 8)
+        l, r = acc[2 * i] >> MIX_SHIFT, acc[2 * i + 1] >> MIX_SHIFT
+        if seed is not None:
+            state = xorshift32(state)
+            l += (state >> 24) - ((state >> 16) & 0xFF)
+            r += ((state >> 8) & 0xFF) - (state & 0xFF)
+        left.append(clip16(l) >> 8)
+        right.append(clip16(r) >> 8)
     return left, right, state
 
 
