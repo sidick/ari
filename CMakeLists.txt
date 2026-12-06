@@ -29,4 +29,10 @@ add_subdirectory(tests)
 
 if(AMIGA)
     add_subdirectory(server)
+
+    # Phase 0 benchmarks and probes; removed when Phase 0 ends.
+    option(ARI_BUILD_PROTO "Build the Phase 0 benchmarks and prototypes" ON)
+    if(ARI_BUILD_PROTO)
+        add_subdirectory(bench)
+    endif()
 endif()
