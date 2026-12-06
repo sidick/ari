@@ -388,7 +388,6 @@ static ULONG DrvAllocAudio(REG(a1, struct TagItem *tags), REG(a2, struct AHIAudi
     struct alloc *a;
     struct Process *me = (struct Process *)FindTask(NULL);
     const char *task_name = me->pr_Task.tc_Node.ln_Name;
-    int server;
 
     (void)tags;
     (void)base;
@@ -418,11 +417,20 @@ static ULONG DrvAllocAudio(REG(a1, struct TagItem *tags), REG(a2, struct AHIAudi
         strcpy(a->name, "AHI");
     ac->ahiac_MixFreq = freqs[nearest_freq(ac->ahiac_MixFreq)];
 
-    Forbid();
-    server = FindPort((STRPTR)"ARI") != NULL;
-    Permit();
-    if (!server)
-        return AHISF_ERROR;     /* nothing to play to */
+    /* Start the server if it is not running; without one, nothing to play
+     * to. (The base is the same for every opener; pullers set it too.) */
+    {
+        struct Library *ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
+        LONG err = ARIERR_NOSERVER;
+
+        if (ari) {
+            AriBase = ari;
+            err = AriStartServer();
+            CloseLibrary(ari);
+        }
+        if (err)
+            return AHISF_ERROR;
+    }
     return AHISF_MIXING | AHISF_TIMING | AHISF_KNOWSTEREO | AHISF_KNOWHIFI;
 }
 

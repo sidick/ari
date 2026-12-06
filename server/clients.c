@@ -7,8 +7,10 @@
 
 #include <stddef.h>
 
+#include <dos/dosextens.h>
 #include <exec/execbase.h>
 #include <exec/memory.h>
+#include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/utility.h>
 
@@ -65,6 +67,24 @@ struct client *client_get(struct server *srv, struct Task *task)
     name = task->tc_Node.ln_Name;
     for (i = 0; name && name[i] && i < (int)sizeof(c->name) - 1; i++)
         c->name[i] = name[i];
+    /* A Shell's task is named for the Shell ("Background CLI"): the command
+     * it is running names the client instead, its last path part. The
+     * client waits for this reply, so its CLI structure holds still. */
+    if (task->tc_Node.ln_Type == NT_PROCESS && ((struct Process *)task)->pr_CLI) {
+        struct CommandLineInterface *cli = BADDR(((struct Process *)task)->pr_CLI);
+        const UBYTE *b = cli->cli_CommandName ? BADDR(cli->cli_CommandName) : NULL;
+        char path[256];
+
+        if (b && b[0]) {
+            for (i = 0; i < b[0]; i++)
+                path[i] = (char)b[1 + i];
+            path[i] = 0;
+            name = (const char *)FilePart((STRPTR)path);
+            for (i = 0; name[i] && i < (int)sizeof(c->name) - 1; i++)
+                c->name[i] = name[i];
+            c->name[i] = 0;
+        }
+    }
     AddTail((struct List *)&srv->clients, (struct Node *)&c->node);
     return c;
 }

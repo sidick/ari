@@ -28,6 +28,7 @@
 
 #include <devices/timer.h>
 #include <dos/dos.h>
+#include <dos/notify.h>
 #include <exec/execbase.h>
 #include <exec/memory.h>
 #include <proto/dos.h>
@@ -57,6 +58,25 @@ static struct server srv;
 ULONG server_extra_sigs;
 struct paula_config server_paula = { 14, 2, -90 };
 ULONG server_hold_s = 3;
+
+/* What outputs open with: the command line, else ENV:ARI/Settings, else
+ * the defaults. */
+static struct {
+    ULONG rate, quantum_ms;
+    const char *file;
+    UBYTE dither;
+} cfg = { 22050, 0, NULL, 0 };
+
+#define PREFS_SETTINGS  "ENV:ARI/Settings"
+#define PREFS_STREAMS   "ENV:ARI/Streams"
+#define PREFS_MAX       4096
+
+static char prefs_text[PREFS_MAX];
+static struct ari_prefs prefs_started;      /* the settings outputs opened with */
+static struct ari_prefs prefs_shown;        /* as last reported changed */
+static struct NotifyRequest prefs_nr[2];
+static BYTE prefs_bit = -1;
+static UBYTE prefs_watching[2];
 
 /* Microseconds from the E-clock: GetSysTime() does not advance within a
  * mix pass on every system, and the overload policy times passes. Each
@@ -353,6 +373,155 @@ static void send_quit(struct timerequest *tr, struct MsgPort *tport)
     WaitIO(&tr->tr_node);
 }
 
+/* Reads and parses one prefs file; a missing file is an empty one. */
+static void load_prefs(int streams)
+{
+    const char *path = streams ? PREFS_STREAMS : PREFS_SETTINGS;
+    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
+    LONG n = 0;
+    ULONG line;
+    char err[64];
+
+    if (fh) {
+        n = Read(fh, prefs_text, PREFS_MAX);
+        Close(fh);
+        if (n < 0)
+            n = 0;
+        else if (n == PREFS_MAX)
+            Printf((STRPTR)"ARI: %s: only the first %ld bytes are read\n", (ULONG)path,
+                   (LONG)PREFS_MAX);
+    }
+    line = streams ? ari_prefs_parse_streams(&srv.prefs, prefs_text, (ULONG)n, err)
+                   : ari_prefs_parse_settings(&srv.prefs, prefs_text, (ULONG)n, err);
+    if (line)
+        Printf((STRPTR)"ARI: %s line %lu: %s; the line is ignored\n", (ULONG)path, line,
+               (ULONG)err);
+}
+
+/* The settings from the command line, else from the prefs. */
+static int apply_settings(LONG *args)
+{
+    const struct ari_prefs *p = &srv.prefs;
+
+    cfg.rate = args[ARG_RATE] ? *(ULONG *)args[ARG_RATE]
+             : p->have & ARI_PREF_RATE ? p->rate : 22050;
+    cfg.quantum_ms = args[ARG_QUANTUM] ? *(ULONG *)args[ARG_QUANTUM]
+                   : p->have & ARI_PREF_QUANTUM ? p->quantum_ms : 0;
+    cfg.file = (const char *)args[ARG_FILE];
+    cfg.dither = args[ARG_DITHER] || (p->have & ARI_PREF_DITHER && p->dither);
+    if (args[ARG_MODE])
+        server_paula.mode = *(ULONG *)args[ARG_MODE];
+    else if (p->have & ARI_PREF_MODE)
+        server_paula.mode = p->mode;
+    if (args[ARG_AHEAD])
+        server_paula.ahead = *(ULONG *)args[ARG_AHEAD];
+    else if (p->have & ARI_PREF_AHEAD)
+        server_paula.ahead = p->ahead;
+    if (args[ARG_PRECEDENCE])
+        server_paula.precedence = *(LONG *)args[ARG_PRECEDENCE];
+    else if (p->have & ARI_PREF_PRECEDENCE)
+        server_paula.precedence = p->precedence;
+    server_hold_s = args[ARG_HOLD] ? *(ULONG *)args[ARG_HOLD]
+                  : p->have & ARI_PREF_HOLD ? p->hold_s : 3;
+    if (server_hold_s > 3600) {
+        PutStr((STRPTR)"ARI: HOLD must be 0-3600 s\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* Do two sets of settings open outputs differently? Settings given on the
+ * command line don't count: those stay. */
+static int outputs_differ(const struct ari_prefs *a, const struct ari_prefs *b, LONG *args)
+{
+    static const struct { ULONG bit; int arg; } one[] = {
+        { ARI_PREF_RATE, ARG_RATE }, { ARI_PREF_QUANTUM, ARG_QUANTUM },
+        { ARI_PREF_MODE, ARG_MODE }, { ARI_PREF_AHEAD, ARG_AHEAD },
+        { ARI_PREF_PRECEDENCE, ARG_PRECEDENCE },
+    };
+    ULONG i;
+
+    for (i = 0; i < sizeof(one) / sizeof(one[0]); i++)
+        if (!args[one[i].arg] && (a->have & one[i].bit) != (b->have & one[i].bit))
+            return 1;
+    if ((!args[ARG_RATE] && a->rate != b->rate) ||
+        (!args[ARG_QUANTUM] && a->quantum_ms != b->quantum_ms) ||
+        (!args[ARG_MODE] && a->mode != b->mode) ||
+        (!args[ARG_AHEAD] && a->ahead != b->ahead) ||
+        (!args[ARG_PRECEDENCE] && a->precedence != b->precedence))
+        return 1;
+    if (args[ARG_OUTPUT])
+        return 0;
+    if (a->n_outputs != b->n_outputs)
+        return 1;
+    for (i = 0; i < a->n_outputs; i++)
+        if (strcmp(a->output[i], b->output[i]))
+            return 1;
+    return 0;
+}
+
+/* A prefs file changed: streams' settings apply to streams opened from
+ * now on, HOLD and DITHER at once (unless given on the command line), the
+ * rest at the next start. */
+static void prefs_changed(LONG *args)
+{
+    ULONG i;
+
+    load_prefs(1);
+    load_prefs(0);
+    if (!args[ARG_HOLD])
+        server_hold_s = srv.prefs.have & ARI_PREF_HOLD ? srv.prefs.hold_s : 3;
+    if (!args[ARG_DITHER])
+        for (i = 0; i < srv.n_outputs; i++)
+            srv.outputs[i].out->dither = srv.prefs.have & ARI_PREF_DITHER &&
+                                         srv.prefs.dither;
+    if (outputs_differ(&srv.prefs, &prefs_shown, args)) {
+        if (outputs_differ(&srv.prefs, &prefs_started, args))
+            PutStr((STRPTR)"ARI: " PREFS_SETTINGS ": outputs, RATE, QUANTUM, MODE, AHEAD "
+                   "and PRECEDENCE change at the next start\n");
+        else
+            PutStr((STRPTR)"ARI: " PREFS_SETTINGS ": back to the outputs running now\n");
+        prefs_shown = srv.prefs;    /* said once per change */
+    }
+}
+
+/* Watch both prefs files (in ENV:, which may not hold them yet). */
+static void prefs_watch(void)
+{
+    static const char *const path[2] = { PREFS_SETTINGS, PREFS_STREAMS };
+    ULONG i;
+
+    BPTR dir;
+
+    prefs_bit = AllocSignal(-1);
+    if (prefs_bit < 0)
+        return;
+    /* A notification on a file in a missing directory may never come. */
+    dir = Lock((STRPTR)"ENV:ARI", SHARED_LOCK);
+    if (!dir)
+        dir = CreateDir((STRPTR)"ENV:ARI");
+    if (dir)
+        UnLock(dir);
+    for (i = 0; i < 2; i++) {
+        prefs_nr[i].nr_Name = (STRPTR)path[i];
+        prefs_nr[i].nr_Flags = NRF_SEND_SIGNAL;
+        prefs_nr[i].nr_stuff.nr_Signal.nr_Task = srv.task;
+        prefs_nr[i].nr_stuff.nr_Signal.nr_SignalNum = prefs_bit;
+        prefs_watching[i] = StartNotify(&prefs_nr[i]) != 0;
+    }
+}
+
+static void prefs_unwatch(void)
+{
+    ULONG i;
+
+    for (i = 0; i < 2; i++)
+        if (prefs_watching[i])
+            EndNotify(&prefs_nr[i]);
+    if (prefs_bit >= 0)
+        FreeSignal(prefs_bit);
+}
+
 /* The driver for an OUTPUT spec, "name" or "name:args"; *args gets the
  * part after the colon, or NULL. */
 static const struct ari_driver_ops *find_driver(const char *spec, const char **args)
@@ -371,8 +540,24 @@ static const struct ari_driver_ops *find_driver(const char *spec, const char **a
     return NULL;
 }
 
-/* Open, add and start one output. */
-static int open_output(const char *spec, LONG *args)
+/* Lists an output that could not be opened, with the reason, so that
+ * AriCtl and the mixer show it (the module report). */
+static void list_failed(const char *spec, ULONG state, const char *reason)
+{
+    struct ari_output_info info;
+    ULONG i;
+
+    memset(&info, 0, sizeof(info));
+    for (i = 0; i < sizeof(info.reason) - 1 && reason[i]; i++)
+        info.reason[i] = reason[i];
+    ari_engine_add_output(&srv.engine, spec, state, &info);
+    Printf((STRPTR)"ARI: %s output %s: %s\n", (ULONG)spec,
+           (ULONG)(state == ARI_ST_REFUSED ? "refused" : "failed"), (ULONG)reason);
+}
+
+/* Open, add and start one output. 0 if it could not be: it is listed as
+ * failed or refused, and the server goes on without it. */
+static int open_output(const char *spec)
 {
     struct server_output *so = &srv.outputs[srv.n_outputs];
     struct ari_output_request req;
@@ -381,23 +566,22 @@ static int open_output(const char *spec, LONG *args)
     ULONG st;
 
     if (srv.n_outputs == SERVER_OUTPUTS) {
-        PutStr((STRPTR)"ARI: too many outputs\n");
+        list_failed(spec, ARI_ST_FAILED, "too many outputs");
         return 0;
     }
     so->ops = find_driver(spec, &dargs);
     if (!so->ops) {
-        Printf((STRPTR)"ARI: unknown output %s (paula, null, file, ahi:MODEID)\n",
-               (ULONG)spec);
+        list_failed(spec, ARI_ST_FAILED, "unknown output (paula, null, file, ahi:MODEID)");
         return 0;
     }
     if (so->ops == &out_file_ops && !dargs)
-        dargs = (const char *)args[ARG_FILE];
+        dargs = cfg.file;
     memset(&req, 0, sizeof(req));
     memset(&info, 0, sizeof(info));
     req.version = ARI_DRIVER_VERSION;
     req.size = sizeof(req);
-    req.rate = args[ARG_RATE] ? *(ULONG *)args[ARG_RATE] : 22050;
-    req.quantum_ms = args[ARG_QUANTUM] ? *(ULONG *)args[ARG_QUANTUM] : 0;
+    req.rate = cfg.rate;
+    req.quantum_ms = cfg.quantum_ms;
     req.args = dargs;
     req.wake = wake;
     req.wake_data = &srv;
@@ -405,20 +589,27 @@ static int open_output(const char *spec, LONG *args)
     info.size = sizeof(info);
     st = so->ops->open(&so->drv, &req, &info);
     if (st != ARI_DRV_ACTIVE) {
-        Printf((STRPTR)"ARI: %s output %s: %s\n", (ULONG)spec,
-               (ULONG)(st == ARI_DRV_REFUSED ? "refused" : "failed"), (ULONG)info.reason);
         so->drv = NULL;
+        list_failed(spec, st == ARI_DRV_REFUSED ? ARI_ST_REFUSED : ARI_ST_FAILED,
+                    info.reason[0] ? info.reason : "cannot open");
         return 0;
     }
-    srv.n_outputs++;
     so->out = ari_engine_add_output(&srv.engine, info.name[0] ? info.name : so->ops->name,
                                     ARI_ST_ACTIVE, &info);
     if (!so->out || so->ops->start(so->drv)) {
+        if (so->out)
+            ari_engine_set_output_state(&srv.engine, so->out, ARI_ST_FAILED,
+                                        "cannot start");
+        else
+            list_failed(spec, ARI_ST_FAILED, "out of memory");
+        so->ops->close(so->drv);
+        memset(so, 0, sizeof(*so));
         Printf((STRPTR)"ARI: cannot start the %s output\n", (ULONG)spec);
         return 0;
     }
+    srv.n_outputs++;
     so->started = 1;
-    so->out->dither = args[ARG_DITHER] != 0;
+    so->out->dither = cfg.dither;
     if (info.layout == ARI_OUT_PAULA14)
         load_calibration(so->out);
     driver_state(&srv, so);
@@ -459,18 +650,11 @@ int main(void)
     TimerBase = tr->tr_node.io_Device;
     eclock_init();
 
-    if (args[ARG_MODE])
-        server_paula.mode = *(ULONG *)args[ARG_MODE];
-    if (args[ARG_AHEAD])
-        server_paula.ahead = *(ULONG *)args[ARG_AHEAD];
-    if (args[ARG_HOLD])
-        server_hold_s = *(ULONG *)args[ARG_HOLD];
-    if (server_hold_s > 3600) {
-        PutStr((STRPTR)"ARI: HOLD must be 0-3600 s\n");
+    load_prefs(0);
+    load_prefs(1);
+    prefs_started = prefs_shown = srv.prefs;
+    if (!apply_settings(args))
         goto done;
-    }
-    if (args[ARG_PRECEDENCE])
-        server_paula.precedence = *(LONG *)args[ARG_PRECEDENCE];
     srv.task = FindTask(NULL);
     wake_bit = AllocSignal(-1);
     if (wake_bit < 0) {
@@ -496,15 +680,27 @@ int main(void)
     srv.ops.notify = notify_deliver;
     ari_engine_init(&srv.engine, &srv.ops);
 
-    if (args[ARG_OUTPUT]) {
-        STRPTR *spec;
+    /* OUTPUT on the command line, else in the prefs, else Paula. */
+    {
+        ULONG opened = 0;
 
-        for (spec = (STRPTR *)args[ARG_OUTPUT]; *spec; spec++)
-            if (!open_output((const char *)*spec, args))
-                goto done;
-    } else if (!open_output("paula", args)) {
-        goto done;
+        if (args[ARG_OUTPUT]) {
+            STRPTR *spec;
+
+            for (spec = (STRPTR *)args[ARG_OUTPUT]; *spec; spec++)
+                opened += open_output((const char *)*spec);
+        } else if (srv.prefs.n_outputs) {
+            for (i = 0; i < srv.prefs.n_outputs; i++)
+                opened += open_output(prefs_started.output[i]);
+        } else {
+            opened = open_output("paula");
+        }
+        if (!opened) {
+            PutStr((STRPTR)"ARI: no output could be opened\n");
+            goto done;
+        }
     }
+    prefs_watch();
     old_pri = SetTaskPri(FindTask(NULL), SERVER_PRI);
     srv.pri = SERVER_PRI;
     pri_set = 1;
@@ -538,7 +734,7 @@ int main(void)
         }
         sigs = Wait((1UL << srv.port->mp_SigBit) | (1UL << srv.reply_port->mp_SigBit) |
                     (1UL << tport->mp_SigBit) | srv.wake_mask | server_extra_sigs |
-                    SIGBREAKF_CTRL_C);
+                    (prefs_bit >= 0 ? 1UL << prefs_bit : 0) | SIGBREAKF_CTRL_C);
 
         if (CheckIO(&tr->tr_node)) {
             WaitIO(&tr->tr_node);
@@ -610,6 +806,8 @@ int main(void)
         }
         ari_engine_flush(&srv.engine);
 
+        if (prefs_bit >= 0 && (sigs & (1UL << prefs_bit)))
+            prefs_changed(args);
         if (sigs & SIGBREAKF_CTRL_C) {
             if (srv.engine.streams)
                 PutStr((STRPTR)"ARI: streams are open; not quitting "
@@ -697,6 +895,7 @@ done:
         DeleteIORequest((struct IORequest *)tr);
     if (tport)
         DeleteMsgPort(tport);
+    prefs_unwatch();
     if (wake_bit >= 0)
         FreeSignal(wake_bit);
     if (cal_tables[0])

@@ -11,7 +11,7 @@
 # loaded at boot is flushed. With the Toccata's output and Paula channel 3
 # captured:
 # - with no server the modes are still listed, realtime, and allocation
-#   fails cleanly;
+#   fails cleanly; with C:ARI installed, allocation starts the server;
 # - the differential: AHI programs play the same signal through ari.audio
 #   (ARI's Toccata output) and on the Toccata directly; after alignment by
 #   cross-correlation the difference is at least 60 dB below the signal,
@@ -83,11 +83,24 @@ Copy ARI:amiga/ahi/ARI DEVS:AudioModes/ QUIET
 MakeDir ENV:Sys >NIL:
 Copy ARI:run/ahi.prefs ENV:Sys/ahi.prefs QUIET
 Version ahi.device
+Delete C:ARI ENV:ARI ALL QUIET >NIL:
 Echo "== no server"
 $C info 00480001
 $C info 00480003
 $C play 00480001 44100 1 1
 Echo "rc=\$RC"
+Echo "== on demand"
+Copy ARI:amiga/server/ARI C: QUIET
+MakeDir ENV:ARI
+Echo "OUTPUT null" >ENV:ARI/Settings
+$C play 00480001 44100 1 1
+Echo "rc=\$RC"
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriCtl QUIT
+Echo "quit rc=\$RC"
+Wait 1
+Delete C:ARI ENV:ARI ALL QUIET
+Echo "== started"
 Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
 Wait 1
 Echo "== ari"
@@ -141,6 +154,9 @@ def expect(cond, what):
 expect(f'ahi.device {host[1]}.' in t, f'ahi.device {host[1:]} in use')
 expect(t.count('realtime 1 record 0') == 2, 'modes listed and realtime without the server')
 expect('AHI_AllocAudio failed' in t and 'rc=20' in t, 'allocation fails cleanly without the server')
+od = t.split('== on demand')[1].split('== started')[0] if '== on demand' in t else ''
+expect('rc=0' in od and 'output 1 null (default): active' in od and 'quit rc=0' in od,
+       'an AHI program starts the server through ari.audio')
 two = t.split('== two')[1].split('ahiclient: writing')[0]
 expect(two.count('"ahiclient" (') == 2, 'two AHI programs, two ARI streams')
 expect(' 0 underruns' in t and 'underruns 1' not in t, 'no underruns')

@@ -1,4 +1,4 @@
-# ARI API, version 1
+# ARI API, version 2
 
 The native interface of the ARI audio server: `ari.library` for clients,
 the stream ring, notifications, and the output driver interface. Headers:
@@ -44,10 +44,32 @@ ignored. Unknown tags are ignored, as usual for tag lists. Tag ranges:
 
 ## The server
 
-Phase 1: the server program `ARI` must be running (started from the
-startup sequence or by hand); calls that need it fail with
-`ARIERR_NOSERVER`. Opening the library does not need the server.
-On-demand start comes later. The server runs at priority 10.
+The server program is `C:ARI`. It may be started from the startup
+sequence or by hand; otherwise `AriOpenStream()` starts it when it is not
+running, as does `AriStartServer()` (version 2), which returns 0 or an
+`ARIERR_` code. Starting needs a process (a plain task cannot run a
+program) and waits up to 2 s for the server's port. Other calls never
+start it and fail with `ARIERR_NOSERVER`; opening the library does not
+need the server. `ari.audio` starts it when an AHI program allocates one
+of its modes, so that program's first allocation may take up to 2 s. The
+server starts in `SYS:`, so it holds no lock on the caller's directory.
+
+The server runs at priority 10, and while streams are open it raises
+itself as other tasks compete (docs/phase4.md, "Application corpus").
+
+**Settings** come from the command line, else from `ENV:ARI/Settings`
+(the server's keywords, one per line), else the defaults.
+`ENV:ARI/Streams` keeps settings per stream name (`"name" GAIN=80
+MUTE=NO`): a stream opened with that `ARIA_Name`, or without a name by an
+owner of that name, gets them unless it gave its own `ARIA_Gain` or
+`ARIA_Mute`. Names match ignoring case, by their first 31 characters. The format is in
+`core/include/ari/core/prefs.h` and the user guide. The server watches
+both files: stream settings apply to streams opened afterwards, `HOLD`
+and `DITHER` at once, the rest at the next start.
+
+**Outputs that fail.** An `OUTPUT` that cannot be opened stays listed as
+an output in `ARIS_FAILED` or `ARIS_REFUSED` with `ARIA_Reason`, and the
+server runs on with the others; it quits only if none opens.
 
 ## Streams
 
@@ -87,6 +109,10 @@ Open tags: `ARIA_Format` and `ARIA_Rate` (required), `ARIA_Name`,
   last frame (by the output's latency), then becomes `ARIS_DRAINED`. With
   `ARIDF_NOWAIT` it marks the end and returns.
   `AriCloseStream()` stops at once.
+- **Ctrl-C** (version 2) breaks a waiting `AriWriteStream()` or
+  `AriDrainStream()`: the write returns the frames it took, or
+  −`ARIERR_BREAK` if none; the drain returns `ARIERR_BREAK`. The break
+  signal is consumed: the error is how the caller hears of it.
 - **Latency** (`ARIA_Latency`) is the time from a write now to it being
   heard: what is buffered in the ring plus the output's latency.
 - **Position** (`ARIA_Position`) counts frames played since the open:
@@ -126,7 +152,7 @@ output, name, release) and fails with `ARIERR_READONLY` on others.
 | `ARIA_State` | `ARIS_WAITING` … `ARIS_SILENCED` | `ARIS_ACTIVE`, `FAILED`, `REFUSED`, `STANDBY`, `RELEASED`, `TAKEN` |
 | `ARIA_Release` | — | get, set |
 | `ARIA_Default`, `ARIA_Reason`, `ARIA_Quantum`, `ARIA_Degraded` | — | get |
-| `ARIA_Owner` | the opening task's name | — |
+| `ARIA_Owner` | the opening task's name; for a Shell command, the command's | — |
 
 Peak meters run from 0 to 32767 with a release of about 20 dB per second.
 

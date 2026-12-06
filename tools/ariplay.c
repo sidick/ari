@@ -184,9 +184,11 @@ int main(void)
     gain = gain * info.gain / 100;
     if (gain > 32767)
         gain = 32767;
+    /* Without GAIN, and at the file's unity gain, the server may apply a
+     * gain saved for the stream's name (ENV:ARI/Streams). */
     s = AriOpenStream(ARIA_Format, info.format,
                       ARIA_Rate, info.rate,
-                      ARIA_Gain, gain,
+                      args[ARG_GAIN] || gain != ARI_GAIN_UNITY ? ARIA_Gain : TAG_IGNORE, gain,
                       ARIA_BufferMs, BUFFER_MS,
                       ARIA_Name, args[ARG_NAME] ? args[ARG_NAME]
                                                 : (LONG)FilePart((STRPTR)args[ARG_FILE]),

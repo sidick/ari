@@ -1,0 +1,90 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#ifndef ARI_CORE_PREFS_H
+#define ARI_CORE_PREFS_H
+
+/*
+ * ARI's prefs files (docs/guide.md, "Settings"), text, one entry per
+ * line, '#' to the end of a line a comment. Words are separated by
+ * blanks or '='; a word in double quotes may hold either.
+ *
+ *   ENV:ARI/Settings   the server's settings, its own keywords:
+ *                        OUTPUT ahi:0x000A0003,44100
+ *                        OUTPUT paula
+ *                        RATE 22050   QUANTUM 10   HOLD 3   DITHER YES
+ *                        MODE 14      AHEAD 2      PRECEDENCE -90
+ *                      OUTPUT lines in order; the first is the default.
+ *   ENV:ARI/Streams    settings kept per stream name:
+ *                        "AmigaAMP" GAIN=80 MUTE=NO
+ *
+ * Gains are written as a percentage ("80", "80%", "50.5") or in decibels
+ * ("-6dB", "+3.5dB"), and held as Q12 (4096 is unity).
+ */
+
+#include <stdint.h>
+
+#include <ari/core/engine.h>
+
+#define ARI_PREFS_OUTPUTS   8
+#define ARI_PREFS_SPEC_LEN  64
+#define ARI_PREFS_STREAMS   32
+
+/* Settings present (ari_prefs.have). */
+#define ARI_PREF_RATE       (1u << 0)
+#define ARI_PREF_QUANTUM    (1u << 1)
+#define ARI_PREF_MODE       (1u << 2)
+#define ARI_PREF_AHEAD      (1u << 3)
+#define ARI_PREF_HOLD       (1u << 4)
+#define ARI_PREF_PRECEDENCE (1u << 5)
+#define ARI_PREF_DITHER     (1u << 6)
+
+struct ari_prefs_stream {
+    char name[ARI_NAME_LEN];
+    uint32_t gain;              /* Q12, if has_gain */
+    uint8_t has_gain, mute, has_mute;
+};
+
+struct ari_prefs {
+    /* Settings */
+    uint32_t have;
+    uint32_t rate, quantum_ms, mode, ahead, hold_s, dither;
+    int32_t precedence;
+    uint32_t n_outputs;
+    char output[ARI_PREFS_OUTPUTS][ARI_PREFS_SPEC_LEN];
+    /* Streams */
+    uint32_t n_streams;
+    struct ari_prefs_stream stream[ARI_PREFS_STREAMS];
+};
+
+void ari_prefs_init(struct ari_prefs *p);
+
+/* Parse a Settings or a Streams file, replacing what p held of that kind.
+ * Bad lines are skipped; the result is the number of the first (from 1),
+ * with what is wrong in err, or 0 if every line was good. */
+uint32_t ari_prefs_parse_settings(struct ari_prefs *p, const char *text, uint32_t len,
+                                  char err[64]);
+uint32_t ari_prefs_parse_streams(struct ari_prefs *p, const char *text, uint32_t len,
+                                 char err[64]);
+
+/* A stream's entry by name, ignoring ASCII case and anything past the
+ * ARI_NAME_LEN - 1 characters a name is kept to; NULL if none. */
+const struct ari_prefs_stream *ari_prefs_find_stream(const struct ari_prefs *p,
+                                                     const char *name);
+
+/* Add or update a stream's entry. 0 if the table is full or the name empty. */
+int ari_prefs_set_stream(struct ari_prefs *p, const char *name,
+                         int has_gain, uint32_t gain, int has_mute, int mute);
+
+/* The Streams file for p into buf (NUL-terminated if size allows). Returns
+ * the length the whole file needs, without the NUL. */
+uint32_t ari_prefs_write_streams(const struct ari_prefs *p, char *buf, uint32_t size);
+
+/* A gain word as above to Q12. 0 if malformed or above ARI_GAIN_MAX. */
+int ari_prefs_parse_gain(const char *s, uint32_t *q12);
+
+/* A Q12 gain as a percentage with one decimal ("80", "50.1"); buf holds 8. */
+void ari_prefs_format_gain(uint32_t q12, char buf[8]);
+
+#endif

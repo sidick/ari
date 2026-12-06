@@ -21,7 +21,7 @@
 #endif
 
 #define ARINAME     "ari.library"
-#define ARI_VERSION 1               /* library version of this header */
+#define ARI_VERSION 2               /* library version of this header */
 
 /* --- Errors (FROZEN values; new ones are appended) --------------------- */
 
@@ -37,6 +37,7 @@
 #define ARIERR_CLOSED       9       /* the stream was closed by the server */
 #define ARIERR_VERSION      10      /* server and library versions disagree */
 #define ARIERR_NOOUTPUT     11      /* no such output, or it is not active */
+#define ARIERR_BREAK        12      /* a wait was broken with Ctrl-C (version 2) */
 
 /* --- Object types (FROZEN) --------------------------------------------- */
 

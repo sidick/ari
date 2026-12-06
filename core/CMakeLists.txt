@@ -13,6 +13,7 @@ add_library(ari_core STATIC
     src/mix.c
     src/overload.c
     src/paula.c
+    src/prefs.c
     src/ring.c
 )
 

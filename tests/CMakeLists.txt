@@ -19,6 +19,7 @@ ari_add_test(engine)
 ari_add_test(audiofile)
 ari_add_test(paula)
 ari_add_test(ahimode)
+ari_add_test(prefs)
 
 # mix_vectors.h is checked in; fail if it no longer matches its generator.
 if(NOT AMIGA)

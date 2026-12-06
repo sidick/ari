@@ -17,6 +17,7 @@
 #include <exec/tasks.h>
 
 #include <ari/core/engine.h>
+#include <ari/core/prefs.h>
 #include <ari/driver.h>
 #include <ari/private/protocol.h>
 
@@ -80,6 +81,7 @@ struct server {
     ULONG shared;               /* wakes in a row sharing the CPU at pri */
     ULONG raised_at;            /* seconds, when last raised for falling behind */
     UBYTE had_streams;          /* streams open at the last wake */
+    struct ari_prefs prefs;     /* ENV:ARI/Settings and Streams, as last read */
     UBYTE quit;
 };
 

@@ -14,11 +14,13 @@
  */
 
 #include <dos/dos.h>
+#include <dos/dostags.h>
 #include <exec/execbase.h>
 #include <exec/initializers.h>
 #include <exec/libraries.h>
 #include <exec/memory.h>
 #include <exec/resident.h>
+#include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/utility.h>
 
@@ -70,6 +72,74 @@ static void set_error(struct TagItem *tags, ULONG tag, LONG err)
         *(LONG *)t->ti_Data = err;
 }
 
+/* Starts the server, C:ARI, if it is not running, and waits up to 2 s for
+ * its port. A task that is not a process cannot start a program. The
+ * server starts in SYS:, not the caller's directory, which it would keep
+ * locked for as long as it runs (a floppy, say). */
+static int server_running(void);
+
+static LONG start_server(void)
+{
+    struct Library *DOSBase;
+    struct Task *me = FindTask(NULL);
+    struct TagItem tags[5];
+    BPTR in, out, dir;
+    LONG err = ARIERR_NOSERVER, i;
+
+    if (server_running())
+        return ARIERR_OK;
+    if (me->tc_Node.ln_Type != NT_PROCESS)
+        return ARIERR_NOSERVER;
+    DOSBase = OpenLibrary((STRPTR)"dos.library", 37);
+    if (!DOSBase)
+        return ARIERR_NOSERVER;
+    in = Open((STRPTR)"NIL:", MODE_OLDFILE);
+    out = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    /* SystemTagList, not the varargs SystemTags: that is a function using
+     * a global DOSBase, which this library does not have. */
+    tags[0].ti_Tag = SYS_Input;
+    tags[0].ti_Data = (ULONG)in;
+    tags[1].ti_Tag = SYS_Output;
+    tags[1].ti_Data = (ULONG)out;
+    tags[2].ti_Tag = SYS_Asynch;
+    tags[2].ti_Data = TRUE;
+    dir = Lock((STRPTR)"SYS:", SHARED_LOCK);
+    tags[3].ti_Tag = dir ? NP_CurrentDir : TAG_IGNORE;
+    tags[3].ti_Data = (ULONG)dir;
+    tags[4].ti_Tag = TAG_DONE;
+    if (in && out && SystemTagList((STRPTR)"C:ARI", tags) != -1) {
+        in = out = dir = 0;     /* the new process has them */
+        for (i = 0; i < 50 && !server_running(); i++)
+            Delay(TICKS_PER_SECOND / 25);
+        if (server_running())
+            err = ARIERR_OK;
+    }
+    if (in)
+        Close(in);
+    if (out)
+        Close(out);
+    if (dir)
+        UnLock(dir);
+    CloseLibrary(DOSBase);
+    return err;
+}
+
+static int server_running(void)
+{
+    int found;
+
+    Forbid();
+    found = FindPort((STRPTR)ARI_PORTNAME) != NULL;
+    Permit();
+    return found;
+}
+
+static LONG LibStartServer(REG(a6, struct AriBase *base))
+{
+    (void)base;
+    return start_server();
+}
+
 /* ---- streams ------------------------------------------------------------ */
 
 static struct AriStream *LibOpenStreamA(REG(a0, struct TagItem *tags),
@@ -95,7 +165,9 @@ static struct AriStream *LibOpenStreamA(REG(a0, struct TagItem *tags),
     ari_init_command(&cmd);
     cmd.ac_Tags = tags;
     cmd.ac_Arg[0] = 1UL << s->sigbit;
-    err = ari_send_command(&cmd, ARICMD_OPEN_STREAM);
+    err = start_server();
+    if (!err)
+        err = ari_send_command(&cmd, ARICMD_OPEN_STREAM);
     set_error(tags, ARIA_Error, err);
     if (err) {
         FreeSignal(s->sigbit);
@@ -137,6 +209,13 @@ static VOID LibCloseStream(REG(a0, struct AriStream *stream), REG(a6, struct Ari
     FreeVec(s);
 }
 
+/* Waits for the stream's signal. 1 if Ctrl-C came instead; the break is
+ * consumed, and the caller hears of it by ARIERR_BREAK. */
+static int wait_or_break(struct Stream *s)
+{
+    return (Wait(s->pub.as_SignalMask | SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) != 0;
+}
+
 static LONG LibWriteStream(REG(a0, struct AriStream *stream), REG(a1, CONST_APTR buffer),
                            REG(d0, ULONG frames), REG(d1, ULONG flags),
                            REG(a6, struct AriBase *base))
@@ -170,7 +249,8 @@ static LONG LibWriteStream(REG(a0, struct AriStream *stream), REG(a1, CONST_APTR
         }
         if (done == frames || !(flags & ARIWF_WAIT))
             return (LONG)done;
-        Wait(s->pub.as_SignalMask);
+        if (wait_or_break(s))
+            return done ? (LONG)done : -ARIERR_BREAK;
     }
 }
 
@@ -222,7 +302,8 @@ static LONG LibDrainStream(REG(a0, struct AriStream *stream), REG(d0, ULONG flag
             return ARIERR_OK;
         if (r->ar_ServerFlags & ARIRF_CLOSED)
             return ARIERR_CLOSED;
-        Wait(s->pub.as_SignalMask);
+        if (wait_or_break(s))
+            return ARIERR_BREAK;
     }
 }
 
@@ -317,6 +398,7 @@ static CONST_STRPTR LibErrorText(REG(d0, LONG error), REG(a6, struct AriBase *ba
         "the stream was closed by the server",
         "server and library versions disagree",
         "no such output, or it is not active",
+        "interrupted by Ctrl-C",
     };
 
     (void)base;
@@ -402,6 +484,7 @@ static const APTR functions[] = {
     (APTR)LibAddNotifyA,
     (APTR)LibRemNotify,
     (APTR)LibErrorText,
+    (APTR)LibStartServer,
     (APTR)-1
 };
 

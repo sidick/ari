@@ -3,10 +3,13 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Phase 1 integration test on a Copperline machine (default bench-030):
+# Integration test on a Copperline machine (default bench-030). Phase 1:
 # the server with the file output, AriPlay with a WAV and an 8SVX, AriCtl
 # LIST, SET, WATCH and QUIT, a player stopped with Ctrl-C, and a forced
-# quit. IDs are fixed by the order objects are made in: each AriPlay
+# quit. Phase 5: the server started on demand by AriPlay, its outputs from
+# ENV:ARI/Settings (one that cannot open is listed with its reason), gains
+# from ENV:ARI/Streams read at start and live, owners named for their
+# commands, and Ctrl-C breaking a blocking write and drain. IDs are fixed by the order objects are made in: each AriPlay
 # makes a stream and a notify handle. Checks the transcript, and that the WAV played alone comes out of
 # the file output byte for byte.
 #
@@ -33,11 +36,16 @@ body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / r)) & 0xff for i in rang
 form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', r, 0, 0, r, 1, 0, 0x10000) +
         b'BODY' + struct.pack('>I', len(body)) + body)
 open(f'{run}/tone.8svx', 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+open(f'{run}/p5-settings', 'w').write(
+    '# itest\nOUTPUT file:ARI:run/out2.wav\nOUTPUT nonesuch\nOUTPUT=null\nHOLD 2\nBOGUS 1\n')
+open(f'{run}/p5-streams', 'w').write('"tone.wav" GAIN=25\n')
+open(f'{run}/p5-streams2', 'w').write('"tone.wav" GAIN=25\n"tone.8svx" GAIN=-6dB MUTE=YES\n')
 EOF
 
 rm -f "$run/out.wav"
 cat > "$run/itest" <<'EOF'
 Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI C:ARI ALL QUIET >NIL:
 Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=file FILE=ARI:run/out.wav
 Wait 1
 Run >NIL: ARI:amiga/tools/AriCtl >ARI:run/watch.txt WATCH
@@ -75,12 +83,38 @@ Echo "== play2"
 Type ARI:run/play2.txt
 Echo "== play3"
 Type ARI:run/play3.txt
+Echo "== prefs"
+Copy ARI:amiga/server/ARI C: QUIET
+MakeDir ENV:ARI
+Copy ARI:run/p5-settings ENV:ARI/Settings QUIET
+Copy ARI:run/p5-streams ENV:ARI/Streams QUIET
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/p5-play.txt ARI:run/tone.wav LOOP
+Wait 3
+ARI:amiga/tools/AriCtl LIST
+Echo "== streams changed"
+Copy ARI:run/p5-streams2 ENV:ARI/Streams QUIET
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: ARI:run/tone.8svx LOOP
+Wait 2
+ARI:amiga/tools/AriCtl LIST
+Echo "== break"
+Run >NIL: ARI:amiga/bench/blockwrite >ARI:run/p5-block.txt
+Wait 2
+Status >ENV:bw COMMAND=ARI:amiga/bench/blockwrite
+Break $bw C
+Wait 2
+Type ARI:run/p5-block.txt
+Echo "== quit 2"
+ARI:amiga/tools/AriCtl QUIT FORCE
+Echo "rc=$RC"
+Wait 2
+Delete C:ARI ENV:ARI ALL QUIET
 EOF
 
 "$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/itest | tee "$run/itest.txt"
 
 python3 - "$run" <<'EOF'
-import struct, sys
+import re, struct, sys
 run = sys.argv[1]
 t = open(f'{run}/itest.txt').read()
 fail = []
@@ -102,6 +136,29 @@ if 'stream 5' in t.split('== after break')[1].split('== forced quit')[0]:
     fail.append('the broken stream is still listed')
 if t.split('== server')[0].rstrip().endswith('AriPlay'):
     fail.append('a player is still running after the forced quit')
+
+# Phase 5
+def section(a, b):
+    return t.split(a)[1].split(b)[0] if a in t and b in t else ''
+p = section('== prefs', '== streams changed')
+if not re.search(r'output 1 file \(default\): active', p):
+    fail.append("the server started on demand did not open ENV:ARI/Settings's file output first")
+if not re.search(r'output 2 nonesuch: failed.*unknown output', p):
+    fail.append('the output that cannot open is not listed as failed with its reason')
+if not re.search(r'output 3 null: active', p):
+    fail.append('the output after the failed one did not open')
+if not re.search(r'stream \d+ "tone.wav" \(AriPlay\).*gain 1024 ', p):
+    fail.append('tone.wav: not owned by "AriPlay", or not at its saved gain of 25%')
+c = section('== streams changed', '== break')
+if not re.search(r'stream \d+ "tone.8svx" \(AriPlay\).*gain 2053 .* muted', c):
+    fail.append('tone.8svx: not at the gain and mute saved after the server started')
+b = section('== break', '== quit 2')
+for s in ('blockwrite: write took', 'blockwrite: break not set',
+          'blockwrite: drain: interrupted by Ctrl-C'):
+    if s not in b:
+        fail.append(f'break: lacks {s!r}')
+if 'rc=0' not in t.split('== quit 2')[-1]:
+    fail.append('the server started on demand did not quit')
 
 w = open(f'{run}/out.wav', 'rb').read()
 tone = open(f'{run}/tone.wav', 'rb').read()[44:]

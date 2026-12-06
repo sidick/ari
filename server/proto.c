@@ -42,7 +42,9 @@ static LONG open_stream(struct server *srv, struct AriCommand *cmd)
     struct TagItem *tags = cmd->ac_Tags, *t;
     struct ari_stream *s;
     struct client *c;
+    const struct ari_prefs_stream *saved;
     int32_t err;
+    int got_gain = 0, got_mute = 0;
 
     memset(&p, 0, sizeof(p));
     p.gain = ARI_GAIN_UNITY;
@@ -57,9 +59,9 @@ static LONG open_stream(struct server *srv, struct AriCommand *cmd)
         case ARIA_BufferMs:    p.buffer_ms = v; break;
         case ARIA_WatermarkMs: p.watermark_ms = v; break;
         case ARIA_Priority:    p.priority = (LONG)v; break;
-        case ARIA_Gain:        p.gain = v; break;
+        case ARIA_Gain:        p.gain = v; got_gain = 1; break;
         case ARIA_Pan:         p.pan = (LONG)v; break;
-        case ARIA_Mute:        p.mute = v; break;
+        case ARIA_Mute:        p.mute = v; got_mute = 1; break;
         /* Reserved: only the values that mean what 1.0 does anyway. */
         case ARIA_Direction:
             if (v != ARIDIR_PLAYBACK)
@@ -78,6 +80,14 @@ static LONG open_stream(struct server *srv, struct AriCommand *cmd)
     if (!c)
         return ARIERR_NOMEM;
     p.owner = c;
+
+    /* Settings kept for the stream's name (ENV:ARI/Streams), or for its
+     * owner's if it has none, where the client gave none of its own. */
+    saved = ari_prefs_find_stream(&srv->prefs, p.name ? p.name : c->name);
+    if (saved && saved->has_gain && !got_gain)
+        p.gain = saved->gain;
+    if (saved && saved->has_mute && !got_mute)
+        p.mute = saved->mute;
     p.sigmask = cmd->ac_Arg[0];
     s = ari_engine_open_stream(&srv->engine, &p, &err);
     if (!s) {

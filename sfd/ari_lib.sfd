@@ -40,4 +40,6 @@ APTR AriAddNotify(Tag tag1, ...)(a0)
 VOID AriRemNotify(APTR handle)(a0)
 * Utility
 CONST_STRPTR AriErrorText(LONG error)(d0)
+==version 2
+LONG AriStartServer()()
 ==end
