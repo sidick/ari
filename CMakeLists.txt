@@ -25,7 +25,9 @@ if(AMIGA)
     endif()
 endif()
 
-# The portable core builds everywhere; it is the only part tested on the host.
+# The API headers, and the portable core, which is the only part tested on
+# the host.
+add_subdirectory(include)
 add_subdirectory(core)
 
 enable_testing()

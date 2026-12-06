@@ -1,0 +1,43 @@
+==id $Id: ari_lib.sfd 1.0 $
+==copyright Copyright (c) 2026 Simon Dick. MPL-2.0.
+* This Source Code Form is subject to the terms of the Mozilla Public
+* License, v. 2.0. If a copy of the MPL was not distributed with this
+* file, You can obtain one at https://mozilla.org/MPL/2.0/.
+*
+* ari.library: see include/libraries/ari.h and docs/api.md.
+* Function offsets are FROZEN from 1.0; new functions are appended.
+==base _AriBase
+==basetype struct Library *
+==libname ari.library
+==bias 30
+==public
+==include <exec/types.h>
+==include <utility/tagitem.h>
+==include <libraries/ari.h>
+==version 1
+* Streams
+struct AriStream *AriOpenStreamA(struct TagItem *tags)(a0)
+==varargs
+struct AriStream *AriOpenStream(Tag tag1, ...)(a0)
+VOID AriCloseStream(struct AriStream *stream)(a0)
+LONG AriWriteStream(struct AriStream *stream, CONST_APTR buffer, ULONG frames,
+    ULONG flags)(a0,a1,d0,d1)
+LONG AriGetWriteBuffer(struct AriStream *stream, APTR *buffer, ULONG *frames)(a0,a1,a2)
+VOID AriCommitWrite(struct AriStream *stream, ULONG frames)(a0,d0)
+LONG AriDrainStream(struct AriStream *stream, ULONG flags)(a0,d0)
+* Objects
+ULONG AriNextObject(ULONG type, ULONG previd, LONG *error)(d0,d1,a0)
+ULONG AriGetAttrsA(ULONG id, struct TagItem *tags)(d0,a0)
+==varargs
+ULONG AriGetAttrs(ULONG id, Tag tag1, ...)(d0,a0)
+LONG AriSetAttrsA(ULONG id, struct TagItem *tags)(d0,a0)
+==varargs
+LONG AriSetAttrs(ULONG id, Tag tag1, ...)(d0,a0)
+* Notification
+APTR AriAddNotifyA(struct TagItem *tags)(a0)
+==varargs
+APTR AriAddNotify(Tag tag1, ...)(a0)
+VOID AriRemNotify(APTR handle)(a0)
+* Utility
+CONST_STRPTR AriErrorText(LONG error)(d0)
+==end

@@ -26,3 +26,7 @@ if(NOT AMIGA)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_vectors.cmake)
     endif()
 endif()
+
+# The API headers compile, and their frozen layouts hold.
+add_library(api_check OBJECT api_check.c)
+target_link_libraries(api_check PRIVATE ari_api ari_core)

@@ -1,0 +1,207 @@
+# ARI API, version 1
+
+The native interface of the ARI audio server: `ari.library` for clients,
+the stream ring, notifications, and the output driver interface. Headers:
+`include/libraries/ari.h` (public), `include/ari/driver.h` (drivers),
+`sfd/ari_lib.sfd` (functions), `include/ari/private/protocol.h`
+(library to server, private).
+
+**Frozen from 1.0:** function offsets and signatures in the SFD; every tag,
+error, type, format and flag value in `libraries/ari.h`; the client-visible
+fields of `struct AriStream`; the layouts of `struct AriRing`,
+`struct AriNotifyMessage` and the driver interface's structures. Later
+versions only append: new functions after the last one, new tags and
+values, new structure members at the end, announced by a version or size
+field. Reserved tags (`ARIA_Direction` and the rest) are accepted by 1.0
+when their value means what 1.0 does anyway (playback, no input, not
+compressed, no plugin, no hook) and refused with `ARIERR_BADTAG`
+otherwise; `ARIA_Requirements` and `ARIA_Role` are hints and are
+ignored. Unknown tags are ignored, as usual for tag lists. Tag ranges:
+`ARIA_` from `ARIA_Dummy` + 1 to + 0xfff, `ARIN_` from `ARIN_Dummy`
+(`ARIA_Dummy` + 0x1000) + 1 to + 0xfff.
+
+## Conventions
+
+- Calls that take options take a tag list (`...A` form, plus a varargs
+  form). Tag data is `ti_Data` (a `ULONG` on 68k).
+- Objects are named by a 32-bit ID, never 0, unique for the server's
+  lifetime. A stream's ID is also in `as_ID`.
+- Every structure the server and a client share starts with a version.
+- Gain is Q12 (`ARI_GAIN_UNITY` = 4096 = 0 dB, up to 32767). Pan is a
+  balance from `ARI_PAN_LEFT` (−4096) to `ARI_PAN_RIGHT` (4096): at centre
+  both sides keep full gain; towards one side the other side fades
+  linearly.
+- Samples are signed, interleaved left first, in native byte order.
+  1.0 accepts 8- and 16-bit mono and stereo at any rate from 4,000 to
+  96,000 Hz; 32-bit and float are reserved.
+- Errors: functions that return a pointer or a count report errors
+  through an `ARIA_Error`/`ARIN_Error` tag or an error pointer
+  (`AriNextObject`); `AriWriteStream` returns a frame count or a negative
+  `ARIERR_` code; the other `LONG` functions return 0 or an `ARIERR_`
+  code. `AriErrorText()` gives English text.
+- Callbacks, when they come, use `struct Hook` (`ARIA_Hook` is reserved).
+  1.0 notifies only by message or signal.
+
+## The server
+
+Phase 1: the server program `ARI` must be running (started from the
+startup sequence or by hand); calls that need it fail with
+`ARIERR_NOSERVER`. Opening the library does not need the server.
+On-demand start comes later. The server runs at priority 10.
+
+## Streams
+
+```c
+struct AriStream *s = AriOpenStream(
+    ARIA_Format, ARIFMT_S16_STEREO,
+    ARIA_Rate, 44100,
+    ARIA_Name, (ULONG)"my player",
+    ARIA_Error, (ULONG)&err,
+    TAG_DONE);
+```
+
+Open tags: `ARIA_Format` and `ARIA_Rate` (required), `ARIA_Name`,
+`ARIA_Output` (0 = default), `ARIA_BufferMs` and `ARIA_WatermarkMs`,
+`ARIA_Priority`, `ARIA_Gain`, `ARIA_Pan`, `ARIA_Mute`, `ARIA_Error`.
+
+- **Buffering.** The stream's ring holds `ARIA_BufferMs` of audio,
+  rounded up so its size is a power of two; the server's default is two
+  mix quanta. The default watermark is half the ring. The library
+  allocates one signal in the opening task (`as_SignalMask`); the server
+  signals it when the ring holds less than the watermark. A stream belongs
+  to the task that opened it, and only that task may write to it or close
+  it.
+- **Writing.** `AriWriteStream(s, buf, frames, flags)` copies in as many
+  frames as fit and returns how many it took (0 if the ring is full), or
+  −`ARIERR_CLOSED` once the server has closed the stream; with
+  `ARIWF_WAIT` it waits until all are written. For no copy,
+  `AriGetWriteBuffer(s, &ptr, &frames)` returns 0 and the largest
+  contiguous free space in the ring (`frames` may be 0), or an `ARIERR_`
+  code; `AriCommitWrite(s, n)` publishes `n` frames of it.
+- **Playback** starts with the first mix pass after data arrives. If the
+  ring runs dry the stream underruns (`ARIS_UNDERRUN`, `ARIA_Underruns`
+  counts them) and resumes when written to; it is not padded with silence
+  in the ring.
+- **Ending.** `AriDrainStream(s, 0)` waits until everything written has
+  played; with `ARIDF_NOWAIT` it marks the end and returns.
+  `AriCloseStream()` stops at once.
+- **Latency** (`ARIA_Latency`) is the time from a write now to it being
+  heard: what is buffered in the ring plus the output's latency.
+- **Position** (`ARIA_Position`) counts frames played since the open.
+
+## Objects and attributes
+
+```c
+ULONG id = 0;
+while ((id = AriNextObject(ARIOT_STREAM, id, NULL)))
+    AriGetAttrs(id, ARIA_Gain, (ULONG)&gain, TAG_DONE);
+```
+
+`AriNextObject(type, previd, &err)` returns the next ID of that type
+after `previd` (0 starts), in ID order, so enumeration survives objects
+coming and going; it returns 0 at the end or on an error, which it stores
+in `err` (may be NULL), so "no objects" and "no server" differ.
+`AriGetAttrsA` fills each tag's `ti_Data` pointer and returns how many it
+understood, and reports errors through `ARIA_Error` in the same list; string attributes are copied into a buffer of
+`ARIA_BufferLen` bytes given earlier in the same list.
+`AriSetAttrsA` changes the settable ones (gain, pan, mute, priority,
+output, name) and fails with `ARIERR_READONLY` on others.
+
+| Attribute | Streams | Outputs |
+| --- | --- | --- |
+| `ARIA_Name` | get, set | get |
+| `ARIA_Format`, `ARIA_Rate` | as opened | the mix format and true rate |
+| `ARIA_Gain`, `ARIA_Mute` | get, set | get, set: the master |
+| `ARIA_Pan` | get, set | — |
+| `ARIA_PeakLeft`, `ARIA_PeakRight` | after gain | after master gain |
+| `ARIA_Output` | get, set (moves the stream) | — |
+| `ARIA_Priority` | get, set | — |
+| `ARIA_Latency`, `ARIA_Position`, `ARIA_Underruns` | get | latency of the output |
+| `ARIA_State` | `ARIS_WAITING` … `ARIS_DROPPED` | `ARIS_ACTIVE`, `FAILED`, `REFUSED` |
+| `ARIA_Default`, `ARIA_Reason`, `ARIA_Quantum`, `ARIA_Degraded` | — | get |
+| `ARIA_Owner` | the opening task's name | — |
+
+Peak meters run from 0 to 32767 with a release of about 20 dB per second.
+
+**Overload.** The server times each mix pass. When passes take more than
+their budget it degrades in a fixed order: first linear resampling becomes
+nearest-sample, then the lowest-priority streams are dropped
+(`ARIS_DROPPED`, silent but still consuming). It recovers in the reverse
+order once passes are back under budget. `ARIA_Degraded` on the output
+reports the level.
+
+## Notification
+
+```c
+APTR n = AriAddNotify(ARIN_Port, (ULONG)port,
+                      ARIN_Events, ARINF_ADDED | ARINF_REMOVED | ARINF_CHANGED,
+                      TAG_DONE);
+```
+
+With `ARIN_Port` the server sends `struct AriNotifyMessage`s, which the
+client must reply. While one is outstanding, further events for that
+handle are merged into the next message (`anm_Events` ORed,
+`anm_Count` added, `anm_ID` 0 if more than one object changed), so a slow
+client is never flooded. With `ARIN_Task` and `ARIN_SignalBit` it is only
+signalled, and re-reads what it needs. `ARINF_QUIT` is the last event a
+handle gets; `AriRemNotify()` is still called.
+
+## Client and server lifetime
+
+- The server allocates and owns every ring; a client holds a handle.
+- Every stream and notify handle records its opening task, by address
+  and stack bounds (`tc_SPLower`, `tc_SPUpper`), so a new task that
+  reuses the address does not pass as the old one. Immediately before
+  each signal or notification message, and once a second for every
+  handle, the server checks under `Forbid()` that the task is still in
+  exec's task lists; streams and handles of tasks that have gone are
+  closed and their rings freed. A client must call `AriRemNotify()`
+  before deleting the port it gave. A client that crashes while writing
+  a ring can still corrupt that ring.
+- The server never frees a ring whose owning task still exists unless that
+  task closed the stream. It refuses to quit while streams are open unless
+  forced; forced, it marks every open ring `ARIRF_CLOSED`, sends
+  `ARINF_QUIT`, and leaves those rings to their clients: `AriCloseStream()`
+  on a ring marked closed frees it. Writes and drains on a closed stream
+  fail with `ARIERR_CLOSED`.
+
+## The ring
+
+`struct AriRing` (in `libraries/ari.h`) is written only by `ari.library`
+and the server. Positions are free-running byte counts; each index has one
+writer (the client owns `ar_Write` and `ar_ClientFlags`, the server `ar_Read` and
+`ar_ServerFlags`), and each side stores its data before advancing its
+index, so no locking is needed. On 68k an aligned 32-bit store is atomic
+with respect to task switches and interrupts. The fill is
+`ar_Write - ar_Read`; the free space is `ar_Size - fill`. A drain sets
+`ARICF_DRAIN` in `ar_ClientFlags` after the last write: the stream ends at
+`ar_Write`, and the server sets `ARIRF_DRAINED` once it has played it.
+
+## Client and server protocol (private)
+
+`ari.library` sends a `struct AriCommand` (`include/ari/private/protocol.h`)
+to the public port `ARI` and waits for the reply on a port of its own.
+Commands: open, close, next, get, set, add and remove notify, drain,
+quit. The server reads the caller's tag lists in place and copies what it
+keeps. A version mismatch fails with `ARIERR_VERSION`.
+
+## Driver interface
+
+`include/ari/driver.h`. An output driver is a `struct ari_driver_ops`:
+
+- `open`: given the requested rate and quantum and a wake function, it
+  returns its true rate, block size, latency and the sample layout it
+  wants mixed (16-bit stereo, split 8-bit, or Paula 14-bit planes).
+  Failures come back as failed or refused with a reason, which clients
+  see as the output's `ARIA_State` and `ARIA_Reason`.
+- `start`, `stop`, `close`.
+- `get_block` gives the next free block (or none yet) and `commit` hands
+  it over. The driver calls `wake` (from any context, interrupts
+  included) when it can take another block; the server then fills every
+  free block.
+- `latency_us` reports the current latency for `ARIA_Latency`.
+
+All calls come from the server's mix task. Mixing never happens in an
+interrupt. In 1.0 the null, file and Paula drivers are built into the
+server; hosted AHI drivers run through the adapter behind this same
+interface.
