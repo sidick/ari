@@ -73,4 +73,6 @@ The image is pinned by tag and digest in `scripts/toolchain`; set
 
 ## Licence
 
-Not chosen yet (BSD-2-Clause or MPL-2.0, to be decided in Phase 0).
+Mozilla Public License 2.0, without the "Incompatible With Secondary
+Licenses" notice, so it stays compatible with GPL plugins. See `LICENSE` and
+`docs/phase0/licence.md`. Each source file carries the Exhibit A notice.

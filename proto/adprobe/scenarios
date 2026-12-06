@@ -1,3 +1,7 @@
+; This Source Code Form is subject to the terms of the Mozilla Public
+; License, v. 2.0. If a copy of the MPL was not distributed with this
+; file, You can obtain one at https://mozilla.org/MPL/2.0/.
+;
 ; audio.device allocation scenarios for docs/phase0/audio-device.md.
 ; Run with: scripts/machine run bench-030 Execute ARI:amiga/proto/adprobe-scenarios
 ; A (holder) runs in the background with its log in a file; B (thief) runs

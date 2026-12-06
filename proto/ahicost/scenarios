@@ -1,3 +1,7 @@
+; This Source Code Form is subject to the terms of the Mozilla Public
+; License, v. 2.0. If a copy of the MPL was not distributed with this
+; file, You can obtain one at https://mozilla.org/MPL/2.0/.
+;
 ; AHI 4.18 mixer cost scenarios for docs/phase0/ahi-mixer-cost.md.
 ; Run with: scripts/machine run ahi-030 Execute ARI:amiga/proto/ahicost-scenarios
 ; Modes (ahicost list): 00020001 Paula:14 bit stereo++,

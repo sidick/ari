@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 # Portable core: plain C, no OS calls. Builds for the host and for m68k.
 
 configure_file(include/ari/core/version.h.in include/ari/core/version.h @ONLY)

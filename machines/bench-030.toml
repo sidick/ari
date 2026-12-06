@@ -1,3 +1,7 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
 # Phase 0 reference machine: 68030 (clocked at 50 MHz by scripts/machine),
 # no FPU, AGA, OS 3.2.2. See docs/phase0/targets.md.
 #

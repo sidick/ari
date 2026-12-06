@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 /* mixbench: Phase 0 mixer benchmark (throwaway).
  *
  * Mixes N streams in 20 ms quanta for a given length of audio and reports

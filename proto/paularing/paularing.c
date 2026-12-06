@@ -1,3 +1,7 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
 /* paularing: Phase 0 Paula output prototype (throwaway).
  *
  * A mix task mixes ahead into a ring in fast RAM; Paula's AUD0 interrupt only
