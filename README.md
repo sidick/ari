@@ -5,22 +5,23 @@ applications and AHI drivers. The design, scope and release plan are in
 [docs/proposal.md](docs/proposal.md).
 
 Status: Phase 3 done under emulation ([docs/phase1.md](docs/phase1.md),
-[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)). The
-server mixes streams from `ari.library` clients to Paula (8-bit or
-calibrated 14-bit), sharing it with `audio.device` programs; to sound
-cards through their AHI drivers (Toccata so far, under Copperline); or to
-a null or WAV-file output, several at once. `ari.audio`, for AHI
-programs, comes next. The API is in [docs/api.md](docs/api.md).
+[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)), Phase
+4 under way ([docs/phase4.md](docs/phase4.md)). The server mixes streams
+from `ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing
+it with `audio.device` programs; to sound cards through their AHI drivers
+(Toccata so far, under Copperline); or to a null or WAV-file output,
+several at once. AHI programs play through it with `ari.audio`, each as
+its own stream. The API is in [docs/api.md](docs/api.md).
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `core/` | Portable core (mixer, resampler, rings, conversion): plain C, no OS calls, built for host and m68k |
-| `server/` | The server program, `ARI` |
+| `server/` | The server program, `ARI`, and its outputs: Paula, hosted AHI drivers, null and file |
 | `include/`, `sfd/` | Public API headers and the library's SFD ([docs/api.md](docs/api.md)) |
 | `library/` | `ari.library`, the stream and control API |
-| `drivers/` | Paula, AHI-driver adapter, null and file outputs, `ari.audio` |
+| `ahi/` | `ari.audio`, the AHI driver for AHI programs, and its mode file |
 | `tools/` | `AriPlay` and `AriCtl`; later the Shell command and mixer window |
 | `bench/`, `proto/` | Benchmarks and Phase 0 prototypes |
 | `tests/` | Host tests for the core |
@@ -74,6 +75,9 @@ the recorded output. `scripts/paulatest` tests the Paula output: playback
 without gaps, another program taking Paula and giving it back, release
 and the hold time. `scripts/ahitest` does the same for a hosted AHI
 driver on `machines/toccata-030`, which has a Toccata.
+`scripts/ahiaudiotest [v4|v6]` plays AHI programs through `ari.audio` and
+directly on the Toccata, under AHI 4.18 or 6.0, and compares the two.
+`scripts/lattest` measures output latency.
 
 ## Trying it
 
@@ -93,6 +97,10 @@ AriCtl QUIT
 AHI driver (audio mode ID from AHI prefs) as the default output, with
 Paula as output 2 (`AriPlay sound.wav OUTPUT=2`). Don't select the same
 card in AHI prefs while ARI uses it: whichever takes it first has it.
+
+For AHI programs, copy `ahi/ari.audio` to `DEVS:AHI/` and `ahi/ARI` to
+`DEVS:AudioModes/`, then choose an "ARI:" mode in AHI prefs. The 16-bit
+modes suit a 68020 or 68030; HiFi costs about 15 points more of the CPU.
 
 ## Tests
 

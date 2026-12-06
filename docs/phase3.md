@@ -63,9 +63,10 @@ against the toolchain SDK's `libraries/ahi_sub.h`.
   underrun) if the ring is short, and wakes the server. The player hook
   does nothing. The pre-timer hook returns FALSE: with TRUE,
   `toccata.audio` would replay the previous buffer.
-- **Buffering.** The driver calls the hook 100 times a second (10 ms
-  buffers). The server keeps the driver's next buffer plus two of its own
-  10 ms quanta in the ring.
+- **Buffering.** The driver calls the hook 200 times a second (5 ms
+  buffers). The server keeps two driver buffers and one of its own 10 ms
+  quanta in the ring. (Phase 3 had 10 ms buffers, one buffer and two
+  quanta; Phase 4 changed it to meet the 40 ms target, `phase4.md`.)
 - **Rate.** The driver rounds the requested rate to one it supports, and
   that is the output's rate.
 - **Sharing the card**, as Paula is shared:
@@ -87,7 +88,9 @@ against the toolchain SDK's `libraries/ahi_sub.h`.
   buffers (the one playing and the one queued).
   - `toccata.audio` adds its two 512-byte swap buffers and the board's
     1 KB FIFO, up to about 6 ms more at 44.1 kHz.
-  - At the defaults the output's latency is 50 ms.
+  - At the defaults the output reports 30 ms at 44.1 kHz (it was 50 ms
+    with Phase 3's buffering). Measured end to end: 37–40 ms at
+    44.1 kHz, 49–58 ms at 22,050 Hz (`phase4.md`).
 
 ### Toccata
 
@@ -192,6 +195,6 @@ player.
   says the control library should. An attribute can be appended.
 - **Rate under emulation.** On Copperline's Toccata 22,050 Hz plays as
   22,000 Hz, so a stream at 22,050 plays 0.2% slow there.
-- **Latency.** Buffers are 10 ms and 50 ms in all. Smaller ones cost more
-  wake-ups; `toccata.audio` mixes inline in a software interrupt below
-  128 frames, which ARI's hook could cope with but has not been tested.
+- **Latency.** Done in Phase 4 (`phase4.md`): 5 ms buffers. At 22,050 Hz
+  they are below 128 frames, so `toccata.audio` calls the hook from a
+  software interrupt, and that works.

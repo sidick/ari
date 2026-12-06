@@ -13,6 +13,8 @@ scripts/amiga-test                      # core tests on m68k under volamos
 scripts/itest                           # server, library and tools on bench-030
 scripts/paulatest                       # the Paula output on bench-030
 scripts/ahitest                         # a hosted AHI driver on toccata-030
+scripts/ahiaudiotest [v4|v6]            # ari.audio against stock AHI on toccata-060
+scripts/lattest                         # native output latency on toccata-030
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
@@ -27,7 +29,8 @@ Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 Phase 0 is complete (go); records in `docs/phase0/`, summary in `verdict.md`.
 Phases 1 and 2 are complete; records in `docs/phase1.md` and `docs/phase2.md`.
 Phase 3 is done under Copperline (Toccata), real cards open; record in
-`docs/phase3.md`. `docs/api.md` is the API
+`docs/phase3.md`. Phase 4 (`ari.audio`, `ahi/`) is under way, the
+application corpus still to do; record in `docs/phase4.md`. `docs/api.md` is the API
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in
 `library/library.c`, which is built without startup code (no libinit.o).
@@ -37,7 +40,8 @@ mixing time when it quits.
 `targets.md` there is fixed; changes to a target go in `verdict.md` with the
 reason. `machines/ahi-030` is `bench-030` plus AHI 4.18; `machines/toccata-030`
 adds a Toccata with its libraries (`--audio-stems-mode source` captures it
-as `toccata.wav`).
+as `toccata.wav`); `toccata-060` is the same on a 68060. Machine disks keep
+what a run copies to them; `scripts/machine build` restores them.
 
 `scripts/toolchain` runs a command in the pinned AmigaPorts GCC 16.2 image. The
 image has CMake and Make but no Ninja. `/opt/amiga` on this machine holds an

@@ -1,0 +1,230 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ari.audio on a Copperline machine with a Toccata (default toccata-060:
+# at 44.1 kHz an 030/50 has no CPU left for ARI, AHI's mixer and the card),
+# under AHI 4.18 (v4, the machine's own) or AHI 6.0 (v6: its ahi.device,
+# fetched from Aminet into build/ahi6). The machine's disk keeps 4.18's
+# device as DEVS:ahi.device.v4 while 6.0's is installed, and the one
+# loaded at boot is flushed. With the Toccata's output and Paula channel 3
+# captured:
+# - with no server the modes are still listed, realtime, and allocation
+#   fails cleanly;
+# - the differential: AHI programs play the same signal through ari.audio
+#   (ARI's Toccata output) and on the Toccata directly; after alignment by
+#   cross-correlation the difference is at least 60 dB below the signal,
+#   for the 16-bit and HiFi modes, low-level and through a device unit;
+# - two AHI programs play at once, each its own ARI stream;
+# - the server can quit under a playing device unit;
+# - latency from starting a sound to hearing it, through ari.audio and
+#   directly (target 80 ms through ari.audio, docs/phase0/targets.md);
+# - no underruns.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/ahiaudiotest [v4|v6] [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+host="${1:-v4}"
+machine="${2:-toccata-060}"
+run="$root/build/run"
+mkdir -p "$run"
+
+case "$host" in
+v4) device="DEVS:ahi.device.v4" ;;
+v6)
+    # AHI 6.0 for m68k (LGPL), used only to run the test; not in the tree.
+    dir="$root/build/ahi6"
+    sum=3a82e92f455577dbadf8cbd41a3cf976240c6492f8486934f68d2467f7d8a993
+    if [ ! -f "$dir/ahi.device" ]; then
+        rm -rf "$dir.tmp" && mkdir -p "$dir.tmp"
+        curl -sSfL -o "$dir.tmp/ahiusr.lha" https://aminet.net/driver/audio/m68k-amigaos-ahiusr.lha
+        echo "$sum  $dir.tmp/ahiusr.lha" | shasum -a 256 -c - >/dev/null
+        (cd "$dir.tmp" && lha -xqf ahiusr.lha m68k-amigaos-ahi/User/Devs/ahi.device)
+        mkdir -p "$dir"
+        cp "$dir.tmp/m68k-amigaos-ahi/User/Devs/ahi.device" "$dir/ahi.device"
+        rm -rf "$dir.tmp"
+    fi
+    device="ARI:ahi6/ahi.device" ;;
+*)
+    echo "usage: scripts/ahiaudiotest [v4|v6] [MACHINE]" >&2
+    exit 2 ;;
+esac
+
+# AHI's prefs: the music unit and unit 0 on ari.audio, unit 1 on the
+# Toccata directly, all at 44.1 kHz; no CPU limit.
+python3 - "$run" <<'EOF'
+import struct, sys
+def chunk(cid, body):
+    return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
+def unit(n, mode):
+    return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 44100,
+                                      0, 0x10000, 0x10000, 0, 0))
+body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
+        chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
+        unit(255, 0x00480001) + unit(0, 0x00480001) + unit(1, 0x000A0001))
+open(f'{sys.argv[1]}/ahi.prefs', 'wb').write(chunk(b'FORM', body))
+EOF
+
+C=ARI:amiga/ahi/ahiclient
+cat > "$run/ahiaudiotest" <<EOF
+If NOT EXISTS DEVS:ahi.device.v4
+  Copy DEVS:ahi.device DEVS:ahi.device.v4 QUIET
+EndIf
+If EXISTS $device
+  Copy $device DEVS:ahi.device QUIET
+EndIf
+Avail FLUSH >NIL:
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Copy ARI:amiga/ahi/ari.audio DEVS:AHI/ QUIET
+Copy ARI:amiga/ahi/ARI DEVS:AudioModes/ QUIET
+MakeDir ENV:Sys >NIL:
+Copy ARI:run/ahi.prefs ENV:Sys/ahi.prefs QUIET
+Version ahi.device
+Echo "== no server"
+$C info 00480001
+$C info 00480003
+$C play 00480001 44100 1 1
+Echo "rc=\$RC"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
+Wait 1
+Echo "== ari"
+$C play 00480001 44100 3 1
+Wait 1
+$C play 00480003 44100 3 1
+Wait 1
+Run >NIL: $C play 00480001 44100 3 2
+Run >NIL: $C play 00480001 44100 3 3
+Wait 1
+Echo "== two"
+ARI:amiga/tools/AriCtl LIST
+Wait 4
+$C dev 0 44100 3 1
+Wait 1
+$C mark 00480001 44100 5
+$C devmark 0 44100 5
+Run >NIL: $C dev 0 44100 3 1
+Wait 1
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 4
+Echo "== survived the server"
+Wait 2
+Echo "== stock"
+$C play 000A0001 44100 3 1
+Wait 1
+$C play 000A0007 44100 3 1
+Wait 1
+$C dev 1 44100 3 1
+Wait 1
+$C mark 000A0001 44100 5
+$C devmark 1 44100 5
+Echo "== server"
+Type ARI:run/srv.txt
+EOF
+
+rm -rf "$run/stems"
+mkdir -p "$run/stems"
+ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel" \
+    "$root/scripts/machine" run "$machine" -t 150 Execute ARI:run/ahiaudiotest \
+    | tee "$run/ahiaudiotest.txt"
+
+python3 - "$run" "$host" <<'EOF'
+import array, math, sys
+run, host = sys.argv[1], sys.argv[2]
+fail = []
+t = open(f'{run}/ahiaudiotest.txt').read()
+def expect(cond, what):
+    if not cond:
+        fail.append(what)
+expect(f'ahi.device {host[1]}.' in t, f'ahi.device {host[1:]} in use')
+expect(t.count('realtime 1 record 0') == 2, 'modes listed and realtime without the server')
+expect('AHI_AllocAudio failed' in t and 'rc=20' in t, 'allocation fails cleanly without the server')
+two = t.split('== two')[1].split('ahiclient: writing')[0]
+expect(two.count('"ahiclient" (') == 2, 'two AHI programs, two ARI streams')
+expect(' 0 underruns' in t and 'underruns 1' not in t, 'no underruns')
+expect('== survived the server' in t, 'a device unit outlives the server')
+
+# Stems are float32 stereo at 44.1 kHz after a 68-byte header.
+def load(name, ch):
+    b = open(f'{run}/stems/{name}.wav', 'rb').read()[0x44:]
+    return array.array('f', b[:len(b) // 8 * 8])[ch::2]
+L, R = load('toccata', 0), load('toccata', 1)
+
+# The long runs, in order: ARI 16-bit, HiFi, two programs, device; then
+# the same directly on the Toccata (no two-program run there).
+# Runs with a mark on Paula channel 3 in them are the latency bursts.
+def edges(x):
+    return [i for i in range(1, len(x)) if abs(x[i]) > 0.05 and abs(x[i - 1]) <= 0.05]
+marks, heard = edges(load('paula-3', 0)), edges(L)
+loud = [i for i in range(0, len(L), 64) if abs(L[i]) > 0.01]
+runs, start = [], loud[0]
+for a, b in zip(loud, loud[1:] + [None]):
+    if b is None or b - a > 22050:
+        if a - start > 2 * 44100 and not any(start - 22050 <= m <= a for m in marks):
+            runs.append((start, a))
+        if b is not None:
+            start = b
+expect(len(runs) == 7, f'expected 7 long runs in the capture, found {len(runs)}')
+
+def rms(x):
+    return math.sqrt(sum(v * v for v in x) / len(x))
+def compare(a, b):
+    """Error energy of run a against run b, in dB below b, after aligning
+    half a second from a's middle within b by cross-correlation. Both runs
+    start with the signal's first frame, so the onsets give the lag to a
+    few milliseconds; the search covers 2000 frames either side."""
+    w0 = (a[0] + a[1]) // 2
+    wl, wr = L[w0:w0 + 22050], R[w0:w0 + 22050]
+    guess = b[0] + w0 - a[0]
+    best = None
+    for s in range(guess - 2000, guess + 2001):
+        c = sum(wl[i] * L[s + i] for i in range(0, 22050, 49))
+        if best is None or c > best:
+            best, lag = c, s
+    best = None
+    for s in range(lag - 3, lag + 4):
+        c = sum(wl[i] * L[s + i] for i in range(0, 22050))
+        if best is None or c > best:
+            best, fine = c, s
+    err = sig = 0.0
+    for i in range(22050):
+        for w, x in ((wl, L), (wr, R)):
+            e = w[i] - x[fine + i]
+            err += e * e
+            sig += x[fine + i] * x[fine + i]
+    return 10 * math.log10(err / sig) if err else -200.0
+
+if len(runs) == 7:
+    for name, a, b in (('16-bit', 0, 4), ('HiFi', 1, 5), ('device unit', 3, 6)):
+        db = compare(runs[a], runs[b])
+        print(f'ahiaudiotest: {host}: {name}: difference {db:.1f} dB')
+        expect(db <= -60, f'{name}: difference {db:.1f} dB, above -60 dB')
+    one, both = rms(L[runs[0][0]:runs[0][1]]), rms(L[runs[2][0]:runs[2][1]])
+    print(f'ahiaudiotest: {host}: two programs at {both / one:.2f} times the level of one')
+    expect(both > 1.2 * one, 'two programs: the second is not heard')
+    expect(t.count(' underruns 0') >= 2, 'two programs: a stream underran')
+
+# Latency: the marks on Paula channel 3, in groups of five: ARI low-level,
+# ARI device unit, direct low-level, direct device unit.
+expect(len(marks) == 20, f'expected 20 marks on Paula channel 3, found {len(marks)}')
+if len(marks) == 20:
+    for g, (name, target) in enumerate((('through ari.audio', 80), ('device unit through ari.audio', None),
+                                        ('directly', None), ('device unit directly', None))):
+        lat = []
+        for m in marks[g * 5:g * 5 + 5]:
+            nxt = [e for e in heard if e >= m]
+            if nxt and nxt[0] - m < 22050:
+                lat.append((nxt[0] - m) / 44.1)
+        if len(lat) != 5:
+            fail.append(f'latency {name}: {5 - len(lat)} bursts not heard')
+            continue
+        print(f'ahiaudiotest: {host}: latency {name}: {min(lat):.1f} to {max(lat):.1f} ms')
+        if target and max(lat) > target:
+            fail.append(f'latency {name}: {max(lat):.1f} ms, over {target} ms')
+for f in fail:
+    print('ahiaudiotest: FAIL:', f)
+print('ahiaudiotest: PASS' if not fail else f'ahiaudiotest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

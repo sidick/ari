@@ -1,0 +1,87 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Output latency on a Copperline machine with a Toccata (default
+# toccata-030): bench/latprobe commits bursts into an empty stream and marks
+# each commit on Paula channel 3; the captured audio gives the time from
+# commit to sound. Measured for the Toccata at 44,100 and 22,050 Hz and for
+# Paula (8-bit, so channel 3 is free for the mark). The target is 40 ms
+# (docs/phase0/targets.md); 22,050 Hz on the Toccata is reported only, as
+# the card's own byte-sized buffers hold twice as long there
+# (docs/phase4.md).
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/lattest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-toccata-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+cat > "$run/lattest" <<'EOF'
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=ahi:0x000A0003,44100 OUTPUT=paula MODE=8
+Wait 1
+ARI:amiga/bench/latprobe OUTPUT=1 COUNT=5
+Wait 1
+ARI:amiga/bench/latprobe OUTPUT=2 COUNT=5
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv2.txt OUTPUT=ahi:0x000A0003,22050
+Wait 1
+ARI:amiga/bench/latprobe OUTPUT=1 COUNT=5
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Echo "== server"
+Type ARI:run/srv.txt
+Type ARI:run/srv2.txt
+EOF
+
+rm -rf "$run/stems"
+mkdir -p "$run/stems"
+ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel" \
+    "$root/scripts/machine" run "$machine" -t 90 Execute ARI:run/lattest | tee "$run/lattest.txt"
+
+python3 - "$run" <<'EOF'
+import array, sys
+run = sys.argv[1]
+fail = []
+t = open(f'{run}/lattest.txt').read()
+if t.count(' 0 underruns') != 3:
+    fail.append('underruns during the test')
+
+# Stems are float32 stereo at 44.1 kHz after a 68-byte header.
+def load(name):
+    b = open(f'{run}/stems/{name}.wav', 'rb').read()[0x44:]
+    return array.array('f', b[:len(b) // 8 * 8])[0::2]
+def edges(x):
+    return [i for i in range(1, len(x)) if abs(x[i]) > 0.05 and abs(x[i - 1]) <= 0.05]
+marks = edges(load('paula-3'))
+heard = {'toccata': edges(load('toccata')), 'paula': edges(load('paula-0'))}
+if len(marks) != 15:
+    fail.append(f'expected 15 marks on Paula channel 3, found {len(marks)}')
+else:
+    for name, src, ms, target in (('Toccata at 44,100 Hz', 'toccata', marks[0:5], 40),
+                                  ('Paula 8-bit', 'paula', marks[5:10], 40),
+                                  ('Toccata at 22,050 Hz', 'toccata', marks[10:15], None)):
+        lat = []
+        for m in ms:
+            nxt = [e for e in heard[src] if e >= m]
+            if nxt and nxt[0] - m < 22050:
+                lat.append((nxt[0] - m) / 44.1)
+        if len(lat) != 5:
+            fail.append(f'{name}: {5 - len(lat)} bursts not heard')
+            continue
+        print(f'lattest: {name}: {min(lat):.1f} to {max(lat):.1f} ms')
+        if target and max(lat) > target:
+            fail.append(f'{name}: {max(lat):.1f} ms, over {target} ms')
+for f in fail:
+    print('lattest: FAIL:', f)
+print('lattest: PASS' if not fail else f'lattest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

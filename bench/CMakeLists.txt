@@ -13,3 +13,8 @@ add_executable(idlecpu idlecpu.c)
 # The core engine alone, for cycle counts under volamos --clock-mhz.
 add_executable(enginebench enginebench.c)
 target_link_libraries(enginebench PRIVATE ari_core)
+
+# Output latency under Copperline, against a mark on Paula channel 3
+# (docs/phase4.md).
+add_executable(latprobe latprobe.c)
+target_link_libraries(latprobe PRIVATE ari_api)

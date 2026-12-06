@@ -89,6 +89,16 @@ Simon: PiStorm PPC support details.
 - **Not measured:** the `ari.audio` path's latency, partial channel steals,
   and AHI 6.
 
+## Measured since
+
+No target is changed by these.
+
+| Target | Result | Record |
+| --- | --- | --- |
+| Native stream latency 40 ms or less | Met for Paula (30–38 ms) and the Toccata at 44,100 Hz (37–40 ms). The Toccata at 22,050 Hz is 49–58 ms: `toccata.audio`'s buffers and the board's FIFO are fixed in bytes, so they hold twice as long at half the rate, and ARI cannot change them | `../phase4.md` |
+| `ari.audio` path latency 80 ms or less | Met: 57–62 ms for a low-level AHI program on the 68030/50 at 44.1 kHz on the Toccata; device units 54–60 ms under AHI 4.18 (76–87 ms under AHI 6.6, measured on a 68060) | `../phase4.md` |
+| `ari.audio` differential threshold 60 dB | Met: identical to stock AHI for the 16-bit, HiFi and device-unit paths under AHI 4.18 and 6.6 | `../phase4.md` |
+
 ## Estimate
 
 The 1.0 estimate in `docs/proposal.md` stands; no Phase 0 result adds a

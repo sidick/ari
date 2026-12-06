@@ -44,7 +44,7 @@
 
 #include "server.h"
 
-#define PLAYER_HZ        100     /* driver buffer of 10 ms */
+#define PLAYER_HZ        200     /* driver buffers of 5 ms */
 #define MODE_DIR         "DEVS:AudioModes"
 #define MODE_FILE_MAX    (1024 * 1024)  /* larger is not a mode file */
 
@@ -542,8 +542,10 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     d->hold_us = server_hold_s * 1000000;
     d->quantum = d->rate * ms / 1000;
     d->quantum_us = (ULONG)((uint64_t)d->quantum * 1000000 / d->rate);
-    /* Keep the driver's next buffer and two quanta mixed ahead. */
-    d->target = (d->buff_samples + 2 * d->quantum) * 4;
+    /* The server tops the ring up in quanta after each hook call, so it
+     * holds more than target - quantum after a refill. Two driver buffers
+     * there leave a whole driver period of slack for a late server. */
+    d->target = (2 * d->buff_samples + d->quantum) * 4;
     bytes = d->target + d->quantum * 4;
     size = ari_ring_size_for(bytes, 4);
     d->ring = size ? AllocVec(sizeof(struct ari_ring) + size, MEMF_PUBLIC | MEMF_CLEAR) : NULL;

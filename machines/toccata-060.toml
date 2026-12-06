@@ -1,0 +1,24 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Phase 4 machine: toccata-030 on a 68060 (clocked at 50 MHz by
+# scripts/machine), for scripts/ahiaudiotest: at 44.1 kHz an 030/50 has
+# no CPU left for ARI, AHI's mixer and the card together (docs/phase4.md).
+#
+#   scripts/machine build toccata-060
+#   scripts/ahiaudiotest v4 toccata-060
+
+base     = "os3.2.2"
+machine  = { cpu = "68060", fpu = true, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = [
+  "toccata",
+  "mmulibs",
+  { name = "ahi", toccata = true },
+]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"
