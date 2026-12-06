@@ -1,0 +1,26 @@
+; Paula ring scenarios for docs/phase0/paula-ring.md.
+; Run with: scripts/machine run bench-030 Execute ARI:amiga/proto/paularing-scenarios
+; Arguments: MODE PERIOD BLOCK_MS AHEAD LOADSTREAMS FORBID_MS SECS
+; Period 161 = 22030 Hz, 124 = 28604 Hz (PAL colour clock / period, rounded).
+
+Echo "== block size and depth, no load"
+ARI:amiga/proto/paularing 14 161 20 2 0 0 10
+ARI:amiga/proto/paularing 14 161 10 2 0 0 10
+ARI:amiga/proto/paularing 14 161 10 1 0 0 10
+ARI:amiga/proto/paularing 14 161 5 2 0 0 10
+
+Echo "== mix load: 2 resampled 44.1 kHz streams"
+ARI:amiga/proto/paularing 14 161 10 2 2 0 10
+ARI:amiga/proto/paularing 14 161 10 1 2 0 10
+
+Echo "== Forbid() disturbance every 100 ms, with load"
+ARI:amiga/proto/paularing 14 161 10 2 2 10 10
+ARI:amiga/proto/paularing 14 161 10 2 2 20 10
+ARI:amiga/proto/paularing 14 161 10 3 2 20 10
+ARI:amiga/proto/paularing 14 161 10 2 2 40 10
+ARI:amiga/proto/paularing 14 161 20 2 2 40 10
+
+Echo "== 28.6 kHz and 8-bit"
+ARI:amiga/proto/paularing 14 124 10 2 2 0 10
+ARI:amiga/proto/paularing 8 161 10 2 2 0 10
+ARI:amiga/proto/paularing 8 124 10 2 2 0 10

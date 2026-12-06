@@ -14,7 +14,9 @@
 #       is stopped when the script finishes, or after SECS emulated seconds
 #       (default 600).
 #
-# Environment: AMIBAKE_DIR (default ~/src/amibake), ARI_CPU_MHZ (default 50).
+# Environment: AMIBAKE_DIR (default ~/src/amibake), ARI_CPU_MHZ (default 50),
+# ARI_COPPERLINE_ARGS (extra Copperline flags for `run`, word-split, e.g.
+# "--audio-stems build/run/stems --audio-stems-mode channel").
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -68,8 +70,9 @@ run)
         echo "Echo >ARI:run/done \"rc=\$RC\""
     } > "$run/autorun"
 
+    # shellcheck disable=SC2086 # ARI_COPPERLINE_ARGS is meant to word-split
     copperline -c "$out/$name.run.toml" --cpu-clock "$mhz" --no-jit --noaudio \
-        --benchmark-until "$limit" >"$run/copperline.log" 2>&1 &
+        --benchmark-until "$limit" ${ARI_COPPERLINE_ARGS:-} >"$run/copperline.log" 2>&1 &
     pid=$!
 
     while kill -0 "$pid" 2>/dev/null && [ ! -s "$run/done" ]; do
