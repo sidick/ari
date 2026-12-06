@@ -10,6 +10,14 @@ which in the commit.
 
 Figures are from Copperline unless marked otherwise.
 
+Where C cannot be made fast enough, a critical routine may be replaced
+with 68k assembler if the difference justifies it. `core/` stays
+portable C: an assembler version goes in beside it, chosen through the
+existing ops tables (the mix loops are already `ari_mix_ops`), and must
+give bit-identical results to the C version (the golden vectors in
+`tests/`, run on m68k by `scripts/amiga-test`). The gain is measured
+with `mixbench` or `enginebench`, before and after.
+
 ## Latency
 
 | Lead | Figures | Found in |
