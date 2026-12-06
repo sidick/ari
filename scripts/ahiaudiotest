@@ -112,7 +112,7 @@ Run >NIL: $C play 00480001 44100 3 2
 Run >NIL: $C play 00480001 44100 3 3
 Wait 1
 Echo "== two"
-ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriCtl LIST >ARI:run/two.txt
 Wait 4
 $C dev 0 44100 3 1
 Wait 1
@@ -135,6 +135,8 @@ $C mark 000A0001 44100 5
 $C devmark 1 44100 5
 Echo "== server"
 Type ARI:run/srv.txt
+Echo "== two listed"
+Type ARI:run/two.txt
 EOF
 
 rm -rf "$run/stems"
@@ -144,7 +146,7 @@ ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel"
     | tee "$run/ahiaudiotest.txt"
 
 python3 - "$run" "$host" <<'EOF'
-import array, math, sys
+import array, math, re, sys
 run, host = sys.argv[1], sys.argv[2]
 fail = []
 t = open(f'{run}/ahiaudiotest.txt').read()
@@ -157,8 +159,8 @@ expect('AHI_AllocAudio failed' in t and 'rc=20' in t, 'allocation fails cleanly 
 od = t.split('== on demand')[1].split('== started')[0] if '== on demand' in t else ''
 expect('rc=0' in od and 'output 1 null (default): active' in od and 'quit rc=0' in od,
        'an AHI program starts the server through ari.audio')
-two = t.split('== two')[1].split('ahiclient: writing')[0]
-expect(two.count('"ahiclient" (') == 2, 'two AHI programs, two ARI streams')
+two = t.split('== two listed')[-1]
+expect(len(re.findall(r'stream \d+ "ahiclient" \(', two)) == 2, 'two AHI programs, two ARI streams')
 expect(' 0 underruns' in t and 'underruns 1' not in t, 'no underruns')
 expect('== survived the server' in t, 'a device unit outlives the server')
 
@@ -220,7 +222,7 @@ if len(runs) == 7:
     one, both = rms(L[runs[0][0]:runs[0][1]]), rms(L[runs[2][0]:runs[2][1]])
     print(f'ahiaudiotest: {host}: two programs at {both / one:.2f} times the level of one')
     expect(both > 1.2 * one, 'two programs: the second is not heard')
-    expect(t.count(' underruns 0') >= 2, 'two programs: a stream underran')
+    expect(two.count(' underruns 0,') == 2, 'two programs: a stream underran')
 
 # Latency: the marks on Paula channel 3, in groups of five: ARI low-level,
 # ARI device unit, direct low-level, direct device unit.

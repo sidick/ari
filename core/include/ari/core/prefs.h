@@ -73,6 +73,10 @@ uint32_t ari_prefs_parse_streams(struct ari_prefs *p, const char *text, uint32_t
 const struct ari_prefs_stream *ari_prefs_find_stream(const struct ari_prefs *p,
                                                      const char *name);
 
+/* Do two names match as the server keeps them: ignoring ASCII case and
+ * anything past ARI_NAME_LEN - 1 characters? */
+int ari_prefs_same_name(const char *a, const char *b);
+
 /* Add or update a stream's entry. 0 if the table is full or the name empty. */
 int ari_prefs_set_stream(struct ari_prefs *p, const char *name,
                          int has_gain, uint32_t gain, int has_mute, int mute);

@@ -2,8 +2,9 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Phase 1 tools: AriPlay plays a WAV or 8SVX file, AriCtl lists, sets,
-# watches and quits.
+# AriPlay plays a WAV or 8SVX file; AriCtl is the Shell command: it lists,
+# sets by name or ID, keeps stream settings, starts, watches and quits.
+# AriCtl links the core for the prefs format (ari/core/prefs.h).
 
 add_executable(AriPlay ariplay.c)
 target_link_libraries(AriPlay PRIVATE ari_core ari_api)

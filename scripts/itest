@@ -9,7 +9,9 @@
 # quit. Phase 5: the server started on demand by AriPlay, its outputs from
 # ENV:ARI/Settings (one that cannot open is listed with its reason), gains
 # from ENV:ARI/Streams read at start and live, owners named for their
-# commands, and Ctrl-C breaking a blocking write and drain. IDs are fixed by the order objects are made in: each AriPlay
+# commands, Ctrl-C breaking a blocking write and drain, and AriCtl's
+# forms: objects by name, gains in percent and decibels, MASTER, SAVE to
+# ENVARC: and ENV:, an unknown name refused, START. IDs are fixed by the order objects are made in: each AriPlay
 # makes a stream and a notify handle. Checks the transcript, and that the WAV played alone comes out of
 # the file output byte for byte.
 #
@@ -45,7 +47,7 @@ EOF
 rm -f "$run/out.wav"
 cat > "$run/itest" <<'EOF'
 Copy ARI:amiga/library/ari.library LIBS: QUIET
-Delete ENV:ARI C:ARI ALL QUIET >NIL:
+Delete ENV:ARI ENVARC:ARI C:ARI ALL QUIET >NIL:
 Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=file FILE=ARI:run/out.wav
 Wait 1
 Run >NIL: ARI:amiga/tools/AriCtl >ARI:run/watch.txt WATCH
@@ -58,7 +60,7 @@ Wait 1
 Echo "== list"
 ARI:amiga/tools/AriCtl LIST
 Echo "== set"
-ARI:amiga/tools/AriCtl SET ID=5 GAIN=1000
+ARI:amiga/tools/AriCtl SET ID=5 GAIN=25 PAN=-50
 ARI:amiga/tools/AriCtl LIST
 Echo "== quit refused"
 ARI:amiga/tools/AriCtl QUIT
@@ -85,7 +87,7 @@ Echo "== play3"
 Type ARI:run/play3.txt
 Echo "== prefs"
 Copy ARI:amiga/server/ARI C: QUIET
-MakeDir ENV:ARI
+MakeDir ENV:ARI >NIL:
 Copy ARI:run/p5-settings ENV:ARI/Settings QUIET
 Copy ARI:run/p5-streams ENV:ARI/Streams QUIET
 Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/p5-play.txt ARI:run/tone.wav LOOP
@@ -104,11 +106,35 @@ Status >ENV:bw COMMAND=ARI:amiga/bench/blockwrite
 Break $bw C
 Wait 2
 Type ARI:run/p5-block.txt
+Echo "== by name"
+ARI:amiga/tools/AriCtl tone.wav GAIN=-6dB
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl MASTER=50
+ARI:amiga/tools/AriCtl LIST
+Echo "== name alone"
+ARI:amiga/tools/AriCtl TONE.WAV
+Echo "== unknown name"
+ARI:amiga/tools/AriCtl nonsuch GAIN=10
+Echo "rc=$RC"
+Echo "== save"
+ARI:amiga/tools/AriCtl tone.wav SAVE
+Echo "rc=$RC"
+Echo "-- envarc"
+Type ENVARC:ARI/Streams
+Echo "-- env"
+Type ENV:ARI/Streams
 Echo "== quit 2"
 ARI:amiga/tools/AriCtl QUIT FORCE
 Echo "rc=$RC"
 Wait 2
-Delete C:ARI ENV:ARI ALL QUIET
+Echo "== start"
+ARI:amiga/tools/AriCtl START
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl
+ARI:amiga/tools/AriCtl QUIT
+Echo "rc=$RC"
+Wait 1
+Delete C:ARI ENV:ARI ENVARC:ARI ALL QUIET
 EOF
 
 "$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/itest | tee "$run/itest.txt"
@@ -123,7 +149,7 @@ def expect(s):
         fail.append(f'transcript lacks: {s!r}')
 expect('== play WAV\nrc=0')
 expect('stream 5 "tone.8svx"')
-expect('gain 1000 pan 0')
+expect('gain 25%, pan 50% left')
 expect('AriCtl: streams are open (QUIT FORCE quits anyway)\nrc=5')
 expect('== forced quit\nrc=0')
 expect(' added stream 3')
@@ -143,22 +169,42 @@ def section(a, b):
 p = section('== prefs', '== streams changed')
 if not re.search(r'output 1 file \(default\): active', p):
     fail.append("the server started on demand did not open ENV:ARI/Settings's file output first")
-if not re.search(r'output 2 nonesuch: failed.*unknown output', p):
+if not re.search(r'output 2 nonesuch: failed: unknown output', p):
     fail.append('the output that cannot open is not listed as failed with its reason')
 if not re.search(r'output 3 null: active', p):
     fail.append('the output after the failed one did not open')
-if not re.search(r'stream \d+ "tone.wav" \(AriPlay\).*gain 1024 ', p):
+if not re.search(r'stream \d+ "tone.wav" \(AriPlay\).*gain 25%,', p):
     fail.append('tone.wav: not owned by "AriPlay", or not at its saved gain of 25%')
 c = section('== streams changed', '== break')
-if not re.search(r'stream \d+ "tone.8svx" \(AriPlay\).*gain 2053 .* muted', c):
+if not re.search(r'stream \d+ "tone.8svx" \(AriPlay\).*gain 50.1% muted', c):
     fail.append('tone.8svx: not at the gain and mute saved after the server started')
 b = section('== break', '== quit 2')
 for s in ('blockwrite: write took', 'blockwrite: break not set',
           'blockwrite: drain: interrupted by Ctrl-C'):
     if s not in b:
         fail.append(f'break: lacks {s!r}')
-if 'rc=0' not in t.split('== quit 2')[-1]:
+a = section('== name alone', '== unknown name').strip().split('\n')
+if len(a) != 1 or not a[0].startswith('stream 4 "tone.wav"'):
+    fail.append(f'AriCtl TONE.WAV did not list just that stream: {a}')
+n = section('== by name', '== name alone')
+if not n.startswith('\nrc=0') or not re.search(r'"tone.wav" \(AriPlay\).*gain 50.1%,', n):
+    fail.append('AriCtl tone.wav GAIN=-6dB did not set the stream by name')
+if not re.search(r'output 1 file \(default\): active, .*gain 50%,', n):
+    fail.append('AriCtl MASTER=50 did not set the default output')
+u = section('== unknown name', '== save')
+if 'AriCtl: no stream or output named "nonsuch"' not in u or 'rc=10' not in u:
+    fail.append('an unknown name is not refused')
+s = section('== save', '== quit 2')
+if '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- env\n')[1] or \
+   '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- envarc')[1].split('-- env')[0] or \
+   '"tone.8svx" GAIN=50.1 MUTE=YES' not in s.split('-- env\n')[-1]:
+    fail.append('AriCtl SAVE did not keep the stream in ENVARC: and ENV: (and the rest in ENV:)')
+if 'rc=0' not in section('== quit 2', '== start'):
     fail.append('the server started on demand did not quit')
+st = t.split('== start')[-1]
+if not st.startswith('\nrc=0') or 'output 1 file (default): active' not in st or \
+   st.count('rc=0') < 2:
+    fail.append('AriCtl START did not start the server, or it did not quit')
 
 w = open(f'{run}/out.wav', 'rb').read()
 tone = open(f'{run}/tone.wav', 'rb').read()[44:]

@@ -34,8 +34,7 @@ static int same(const char *a, const char *b)
     return upper((unsigned char)*a) == upper((unsigned char)*b);
 }
 
-/* Names as the server keeps them: ARI_NAME_LEN - 1 characters at most. */
-static int same_name(const char *a, const char *b)
+int ari_prefs_same_name(const char *a, const char *b)
 {
     uint32_t i;
 
@@ -370,7 +369,7 @@ const struct ari_prefs_stream *ari_prefs_find_stream(const struct ari_prefs *p,
     uint32_t i;
 
     for (i = 0; i < p->n_streams; i++)
-        if (same_name(p->stream[i].name, name))
+        if (ari_prefs_same_name(p->stream[i].name, name))
             return &p->stream[i];
     return 0;
 }

@@ -145,6 +145,10 @@ static void test_streams(void)
     CHECK(ari_prefs_set_stream(&p, "A player with a very long name - track 2", 1, 200, 0, 0));
     CHECK(p.n_streams == 4 && s->gain == 200);   /* the same 31 characters */
     p.n_streams = 3;
+    CHECK(ari_prefs_same_name("A player with a very long name - track 1",
+                              "a PLAYER with a very long name "));
+    CHECK(!ari_prefs_same_name("AmigaAMP", "AmigaAMP2"));
+    CHECK(!ari_prefs_same_name("AmigaAM", "AmigaAMP"));
 
     CHECK(ari_prefs_set_stream(&p, "hippoplayer", 0, 0, 1, 1));
     CHECK(ari_prefs_set_stream(&p, "AriPlay", 1, 4096, 0, 0));

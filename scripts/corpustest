@@ -386,7 +386,7 @@ def expect(cond, what):
 def section(name):
     return t.split(f'== {name}')[1].split('== ')[0] if f'== {name}' in t else ''
 def streams(text):
-    return re.findall(r'stream \d+ "([^"]*)" \(([^)]*)\)[^\n]*peak (\d+)/(\d+)[^\n]*underruns (\d+)', text)
+    return re.findall(r'stream \d+ "([^"]*)" \(([^)]*)\)[^\n]*peak (\d+)%/(\d+)%[^\n]*underruns (\d+)', text)
 
 expect('ahi.device 4.' in t, 'ahi.device 4 in use')
 # Each program is its own ARI stream from ari.audio while it plays:
