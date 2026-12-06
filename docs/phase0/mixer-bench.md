@@ -1,7 +1,7 @@
 # Mixer benchmark
 
-Status: Copperline gate figures taken (below). The error band from
-`copperline-timing.md` is still to be applied formally.
+Status: complete. **Stop condition passes**: 34.9% in Copperline, 31.8–46.3%
+across the error band in `copperline-timing.md`.
 
 ## Copperline (gate figures)
 
@@ -36,10 +36,9 @@ booted OS's interrupts and the different cycle model. On the 68060 Copperline is
 (10.2% against 6.2%), in line with its documented deliberately pessimistic
 060 pairing.
 
-**Provisional verdict for the stop condition:** 34.9% in Copperline. Adding
-the memory-latency cost volamos measured for CPU-card RAM (+3.3 to +11.4
-points between 8 and 32.6 clocks per line fill) gives 38–46%, still under
-50%. Final once `copperline-timing.md` fixes the band.
+**Verdict for the stop condition:** pass. 34.9% in Copperline; the error
+band in `copperline-timing.md` puts it at 31.8–46.3%, under 50% at the
+unfavourable end.
 
 ## volamos (first pass)
 
@@ -110,7 +109,9 @@ Stop-condition configuration on the 68030/50 against memory latency
   condition at risk.
 - The 68060 is not a concern: under 15% for every configuration.
 
-## Still to do
+## Carried forward
 
-- Apply the error band from `copperline-timing.md` to the Copperline figures.
-- Cross-check Copperline's profiler cycle counts against `ReadEClock`.
+- Four streams (61%), 28 kHz Paula 14-bit (48%) and dither (44%) leave little
+  or no room on a 68030/50. The proposal's overload policy and quality
+  settings are needed there, and the performance guide should say so.
+- 68k assembly for the linear loop is the first lever (`copperline-timing.md`).
