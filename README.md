@@ -40,6 +40,11 @@ scripts/toolchain cmake --build --preset amiga
 
 The result is in `build/amiga/`, for example `build/amiga/server/ARI`. It needs
 a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
+The core tests are built for m68k too; `scripts/amiga-test` runs them under
+volamos (`ARI_TEST_CPU=68060` to change CPU).
+
+The mixer's golden vectors in `tests/mix_vectors.h` come from an independent
+Python model, `tests/gen_vectors.py`; a host test fails if the header is stale.
 
 With a native `m68k-amigaos-gcc` 16.2 on `PATH` the same two `cmake` commands
 work without the wrapper. Do not mix the two in one `build/amiga`: the CMake

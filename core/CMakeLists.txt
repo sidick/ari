@@ -4,6 +4,7 @@ configure_file(include/ari/core/version.h.in include/ari/core/version.h @ONLY)
 
 add_library(ari_core STATIC
     src/clip.c
+    src/mix.c
 )
 
 target_include_directories(ari_core PUBLIC

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run the m68k test binaries from build/amiga/tests under volamos, on a 68030
+# (the reference CPU) unless ARI_TEST_CPU says otherwise.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/amiga-test
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cpu="${ARI_TEST_CPU:-68030}"
+failed=0
+
+for t in "$root"/build/amiga/tests/test_*; do
+    case "$t" in *.*) continue ;; esac
+    [ -x "$t" ] || continue
+    if volamos --cpu "$cpu" "$t"; then
+        echo "PASS $(basename "$t") ($cpu)"
+    else
+        echo "FAIL $(basename "$t") ($cpu)"
+        failed=1
+    fi
+done
+
+exit $failed

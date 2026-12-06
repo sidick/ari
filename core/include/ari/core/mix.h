@@ -1,0 +1,88 @@
+#ifndef ARI_CORE_MIX_H
+#define ARI_CORE_MIX_H
+
+/* Mixer inner loops.
+ *
+ * Streams are mixed into an interleaved stereo accumulator of int32_t, at
+ * ARI_MIX_SHIFT bits above 16-bit sample scale. A full-scale 16-bit sample at
+ * unity gain is 2^27, so the accumulator holds sixteen such streams before it
+ * can overflow. Output stages shift back down and clip.
+ *
+ * Arithmetic is limited to 16x16->32 multiplies (plus one 32x32->32 multiply
+ * per sample in the dither generator), so it maps onto muls.w on any 68k and
+ * avoids the 64-bit forms the 68060 lacks. Right shifts of negative values
+ * are assumed to be arithmetic, as they are with GCC on every target.
+ *
+ * The results are bit-exact across hosts; tests/gen_vectors.py is an
+ * independent model of the same arithmetic. */
+
+#include <stdint.h>
+
+#define ARI_MIX_SHIFT 12
+#define ARI_GAIN_UNITY (1 << ARI_MIX_SHIFT)  /* gain is Q12: 4096 = 1.0, max ~8.0 */
+
+struct ari_mix_src {
+    const void *data;   /* interleaved samples: int16_t or int8_t, mono or stereo */
+    uint32_t pos;       /* read position in frames, 16.16 fixed point */
+    uint32_t step;      /* source frames per output frame, 16.16; linear loops only */
+    int16_t gain_l;     /* Q12 */
+    int16_t gain_r;     /* Q12; for mono sources, the gain into the right channel */
+};
+
+/* Frames a linear-resampling loop reads to produce n output frames from
+ * src->pos, including the extra frame that interpolation looks ahead to. */
+uint32_t ari_mix_frames_needed(const struct ari_mix_src *src, uint32_t n);
+
+/* Direct loops: source rate equals output rate. Read frames pos>>16 onward
+ * and advance pos by n frames. The fractional part of pos is ignored. */
+void ari_mix_s16_stereo(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+
+/* Linear-interpolation loops: advance pos by step per output frame. */
+void ari_mix_s16_stereo_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+
+/* Output stages. All read n stereo frames from acc. */
+
+/* Interleaved 16-bit stereo. */
+void ari_out_s16(int16_t *dst, const int32_t *acc, uint32_t n);
+
+/* Planar 8-bit, one buffer per channel (Paula). With dither non-null, adds
+ * TPDF dither of +-1 8-bit LSB from the generator state *dither; with
+ * dither null, truncates. */
+void ari_out_s8(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
+                uint32_t *dither);
+
+/* Paula 14-bit: per channel a coarse byte (played at volume 64) and a fine
+ * byte (volume 1) holding the next 6 bits. No calibration table. */
+void ari_out_paula14(int8_t *left_hi, int8_t *left_lo,
+                     int8_t *right_hi, int8_t *right_lo,
+                     const int32_t *acc, uint32_t n);
+
+/* The loops behind a table, so CPU-specific variants can replace them. */
+struct ari_mix_ops {
+    uint16_t version;
+    void (*mix_s16_stereo)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_mono)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_stereo_linear)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_mono_linear)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo_linear)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono_linear)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*out_s16)(int16_t *, const int32_t *, uint32_t);
+    void (*out_s8)(int8_t *, int8_t *, const int32_t *, uint32_t, uint32_t *);
+    void (*out_paula14)(int8_t *, int8_t *, int8_t *, int8_t *,
+                        const int32_t *, uint32_t);
+};
+
+#define ARI_MIX_OPS_VERSION 1
+
+/* The portable C implementation. */
+extern const struct ari_mix_ops ari_mix_ops_c;
+
+#endif

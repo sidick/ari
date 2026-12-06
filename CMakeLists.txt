@@ -24,9 +24,9 @@ endif()
 # The portable core builds everywhere; it is the only part tested on the host.
 add_subdirectory(core)
 
+enable_testing()
+add_subdirectory(tests)
+
 if(AMIGA)
     add_subdirectory(server)
-else()
-    enable_testing()
-    add_subdirectory(tests)
 endif()

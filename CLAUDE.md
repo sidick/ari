@@ -9,7 +9,15 @@ release plan; read the relevant section before working on a component.
 cmake --preset host && cmake --build --preset host && ctest --preset host
 scripts/toolchain cmake --preset amiga && scripts/toolchain cmake --build --preset amiga
 volamos --cpu 68030 build/amiga/server/ARI
+scripts/amiga-test                      # core tests on m68k under volamos
+python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
+
+Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
+020+ instructions (`muls.l`, `bfextu`) as `.short`.
+
+Phase 0 plan and records: `docs/phase0/`. `targets.md` there is fixed; changes
+to a target go in `verdict.md` with the reason.
 
 `scripts/toolchain` runs a command in the pinned AmigaPorts GCC 16.2 image. The
 image has CMake and Make but no Ninja. `/opt/amiga` on this machine holds an

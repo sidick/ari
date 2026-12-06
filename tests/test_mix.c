@@ -1,0 +1,121 @@
+#include <string.h>
+
+#include <ari/core/mix.h>
+
+#include "test.h"
+#include "mix_vectors.h"
+
+#define NCASES (sizeof(mix_cases) / sizeof(mix_cases[0]))
+
+static int32_t acc[2 * 64];
+
+static void test_mix_cases(void)
+{
+    unsigned c;
+
+    for (c = 0; c < NCASES; c++) {
+        const struct mix_case *mc = &mix_cases[c];
+        struct ari_mix_src src;
+        uint32_t i;
+        int ok = 1;
+
+        src.data = mc->is_s8 ? (const void *)vec_in_s8 : (const void *)vec_in_s16;
+        src.pos = mc->pos;
+        src.step = mc->step;
+        src.gain_l = mc->gain_l;
+        src.gain_r = mc->gain_r;
+
+        if (mc->needed)
+            CHECK(ari_mix_frames_needed(&src, mc->n) == mc->needed);
+
+        memset(acc, 0, sizeof(acc));
+        mc->fn(acc, &src, mc->n);
+
+        for (i = 0; i < mc->n * 2; i++) {
+            if (acc[i] != mc->expect[i]) {
+                fprintf(stderr, "%s: acc[%lu] = %ld, expected %ld\n", mc->name,
+                        (unsigned long)i, (long)acc[i], (long)mc->expect[i]);
+                ok = 0;
+                break;
+            }
+        }
+        CHECK(ok);
+        CHECK(src.pos == mc->end_pos);
+    }
+}
+
+/* Two sources into one accumulator add exactly. */
+static void test_mix_accumulates(void)
+{
+    const struct mix_case *a = &mix_cases[0], *b = &mix_cases[NCASES - 1];
+    struct ari_mix_src sa = { vec_in_s16, 0, 0, 0, 0 };
+    struct ari_mix_src sb = { vec_in_s8, 0, 0, 0, 0 };
+    uint32_t i, n = a->n < b->n ? a->n : b->n;
+
+    sa.pos = a->pos; sa.step = a->step; sa.gain_l = a->gain_l; sa.gain_r = a->gain_r;
+    sb.pos = b->pos; sb.step = b->step; sb.gain_l = b->gain_l; sb.gain_r = b->gain_r;
+    CHECK(!a->is_s8 && b->is_s8);
+
+    memset(acc, 0, sizeof(acc));
+    a->fn(acc, &sa, n);
+    b->fn(acc, &sb, n);
+    for (i = 0; i < n * 2; i++)
+        CHECK(acc[i] == a->expect[i] + b->expect[i]);
+}
+
+static void test_ops_table(void)
+{
+    CHECK(ari_mix_ops_c.version == ARI_MIX_OPS_VERSION);
+    CHECK(ari_mix_ops_c.mix_s16_stereo == ari_mix_s16_stereo);
+    CHECK(ari_mix_ops_c.mix_s8_mono_linear == ari_mix_s8_mono_linear);
+    CHECK(ari_mix_ops_c.out_paula14 == ari_out_paula14);
+}
+
+static void test_out_s16(void)
+{
+    static int16_t out[VEC_OUT_FRAMES * 2];
+
+    ari_out_s16(out, vec_acc, VEC_OUT_FRAMES);
+    CHECK(memcmp(out, vec_out_s16, sizeof(out)) == 0);
+}
+
+static void test_out_s8(void)
+{
+    static int8_t l[VEC_OUT_FRAMES], r[VEC_OUT_FRAMES];
+    uint32_t seed = VEC_DITHER_SEED;
+
+    ari_out_s8(l, r, vec_acc, VEC_OUT_FRAMES, NULL);
+    CHECK(memcmp(l, vec_out_s8_trunc_l, sizeof(l)) == 0);
+    CHECK(memcmp(r, vec_out_s8_trunc_r, sizeof(r)) == 0);
+
+    ari_out_s8(l, r, vec_acc, VEC_OUT_FRAMES, &seed);
+    CHECK(memcmp(l, vec_out_s8_dither_l, sizeof(l)) == 0);
+    CHECK(memcmp(r, vec_out_s8_dither_r, sizeof(r)) == 0);
+    CHECK(seed == VEC_DITHER_END);
+}
+
+static void test_out_paula14(void)
+{
+    static int8_t lh[VEC_OUT_FRAMES], ll[VEC_OUT_FRAMES];
+    static int8_t rh[VEC_OUT_FRAMES], rl[VEC_OUT_FRAMES];
+
+    ari_out_paula14(lh, ll, rh, rl, vec_acc, VEC_OUT_FRAMES);
+    CHECK(memcmp(lh, vec_out_p14_lh, sizeof(lh)) == 0);
+    CHECK(memcmp(ll, vec_out_p14_ll, sizeof(ll)) == 0);
+    CHECK(memcmp(rh, vec_out_p14_rh, sizeof(rh)) == 0);
+    CHECK(memcmp(rl, vec_out_p14_rl, sizeof(rl)) == 0);
+}
+
+int main(void)
+{
+    test_mix_cases();
+    test_mix_accumulates();
+    test_ops_table();
+    test_out_s16();
+    test_out_s8();
+    test_out_paula14();
+
+    if (!test_failures)
+        printf("test_mix: %u mix cases, all passed\n", (unsigned)NCASES);
+    return TEST_RESULT();
+}
