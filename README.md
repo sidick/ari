@@ -77,7 +77,9 @@ and the hold time. `scripts/ahitest` does the same for a hosted AHI
 driver on `machines/toccata-030`, which has a Toccata.
 `scripts/ahiaudiotest [v4|v6]` plays AHI programs through `ari.audio` and
 directly on the Toccata, under AHI 4.18 or 6.0, and compares the two.
-`scripts/lattest` measures output latency.
+`scripts/lattest` measures output latency. `scripts/corpustest` runs real
+AHI programs (Play16, HippoPlayer, DeliTracker, AmigaAMP), fetched from
+Aminet, the same two ways.
 
 ## Trying it
 

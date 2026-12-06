@@ -15,6 +15,7 @@ scripts/paulatest                       # the Paula output on bench-030
 scripts/ahitest                         # a hosted AHI driver on toccata-030
 scripts/ahiaudiotest [v4|v6]            # ari.audio against stock AHI on toccata-060
 scripts/lattest                         # native output latency on toccata-030
+scripts/corpustest                      # real AHI programs through ari.audio on corpus-060
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 

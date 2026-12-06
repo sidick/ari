@@ -1,0 +1,27 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Phase 4 application corpus: toccata-060 plus the libraries the corpus
+# programs need from AmiBake's own recipes (reqtools for HippoPlayer and
+# DeliTracker). The programs themselves, and the libraries no recipe
+# covers, are fetched by scripts/corpustest into build/corpus and run
+# from there.
+#
+#   scripts/machine build corpus-060
+#   scripts/corpustest
+
+base     = "os3.2.2"
+machine  = { cpu = "68060", fpu = true, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = [
+  "toccata",
+  "mmulibs",
+  { name = "ahi", toccata = true },
+  "reqtools",
+]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

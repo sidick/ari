@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include <devices/ahi.h>
+#include <devices/timer.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/dostags.h>
@@ -211,6 +212,23 @@ static ULONG mix_pass(struct alloc *a)
 
 /* ---- the puller ---------------------------------------------------------- */
 
+/* Waits up to us microseconds for any of mask; returns those that came. */
+static ULONG timed_wait(struct timerequest *tr, ULONG us, ULONG mask)
+{
+    ULONG tmask = 1UL << tr->tr_node.io_Message.mn_ReplyPort->mp_SigBit, sigs;
+
+    tr->tr_node.io_Command = TR_ADDREQUEST;
+    tr->tr_time.tv_secs = us / 1000000;
+    tr->tr_time.tv_micro = us % 1000000;
+    SendIO(&tr->tr_node);
+    sigs = Wait(mask | tmask) & mask;
+    if (!CheckIO(&tr->tr_node))
+        AbortIO(&tr->tr_node);
+    WaitIO(&tr->tr_node);
+    SetSignal(0, tmask);
+    return sigs;
+}
+
 static void puller_main(void)
 {
     struct Process *me = (struct Process *)FindTask(NULL);
@@ -222,12 +240,15 @@ static void puller_main(void)
     LONG err;
     BYTE kbit = AllocSignal(-1);
     int want = 1, closed = 0, ahead = 0;
+    struct MsgPort *tport = CreateMsgPort();
+    struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
+    int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
 
     WaitPort(&me->pr_MsgPort);
     m = GetMsg(&me->pr_MsgPort);
     a = (struct alloc *)((UBYTE *)m - offsetof(struct alloc, start));
     ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
-    if (ari) {
+    if (ari && timer && kbit >= 0) {
         AriBase = ari;
         s = AriOpenStream(ARIA_Format, a->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO,
                           ARIA_Rate, a->ac->ahiac_MixFreq,
@@ -239,17 +260,10 @@ static void puller_main(void)
                           TAG_DONE);
     }
     a->started = s != NULL;
-    if (!s) {
-        if (kbit >= 0)
-            FreeSignal(kbit);
-        if (ari)
-            CloseLibrary(ari);
-        Forbid();               /* gone before the code can be unloaded */
-        ReplyMsg(m);
-        return;
-    }
+    if (!s)
+        goto out;               /* m is the start message */
     smask = s->as_SignalMask;
-    kmask = kbit >= 0 ? 1UL << kbit : 0;
+    kmask = 1UL << kbit;
     a->kick_task = &me->pr_Task;
     a->kick_mask = kmask;
     ReplyMsg(m);
@@ -262,8 +276,8 @@ static void puller_main(void)
              * unheard: AHI 4.18's device units wait for the mixer. */
             ULONG n = mix_pass(a) / a->out_frame;
 
-            Delay(n * TICKS_PER_SECOND / a->ac->ahiac_MixFreq + 1);
-            if ((m = GetMsg(&me->pr_MsgPort)) != NULL)
+            if (timed_wait(tr, n * 1000 / a->ac->ahiac_MixFreq * 1000, pmask) &&
+                (m = GetMsg(&me->pr_MsgPort)) != NULL)
                 break;
             continue;
         }
@@ -278,28 +292,24 @@ static void puller_main(void)
                 closed = 1;
                 pend = 0;
                 continue;
-            } else {
-                off += n * a->out_frame;
-                pend -= n * a->out_frame;
             }
+            off += n * a->out_frame;
+            pend -= n * a->out_frame;
         }
         /* Another pass each time the server finds the stream below its
          * watermark; it says so every quantum until it is above. A kick
          * gets a pass ahead (kick()). Another kick before the server next
-         * asks waits for the server for a pass and two ticks: a server
-         * that is only ahead asks by then, and the pass is its own; one
-         * that is starved does not, and the puller mixes anyway. */
+         * asks waits for the server for a pass and 40 ms: a server that
+         * is only ahead asks by then, and the pass is its own; one that is
+         * starved does not, and the puller mixes anyway. The wait is on a
+         * timer, so the server's signal is heard at once. */
         want = 0;
         if (!pend)
             SetSignal(0, smask);    /* a signal from before this write is stale */
         sigs = Wait(smask | pmask | kmask);
-        if (!(sigs & smask) && (sigs & kmask) && ahead) {
-            ULONG t = a->ac->ahiac_BuffSamples * TICKS_PER_SECOND / a->ac->ahiac_MixFreq + 2;
-
-            while (t-- && !(SetSignal(0, 0) & smask))
-                Delay(1);
-            sigs |= SetSignal(0, smask) & smask;
-        }
+        if (!(sigs & smask) && (sigs & kmask) && ahead)
+            sigs |= timed_wait(tr, a->ac->ahiac_BuffSamples * 1000 / a->ac->ahiac_MixFreq * 1000 +
+                               40000, smask | pmask);
         if (sigs & smask) {
             want = 1;
             ahead = 0;
@@ -313,11 +323,18 @@ static void puller_main(void)
     Disable();
     a->kick_mask = 0;
     Enable();
+    AriCloseStream(s);
+
+out:
+    if (timer)
+        CloseDevice(&tr->tr_node);
+    DeleteIORequest(&tr->tr_node);
+    DeleteMsgPort(tport);
     if (kbit >= 0)
         FreeSignal(kbit);
-    AriCloseStream(s);
-    CloseLibrary(ari);
-    Forbid();
+    if (ari)
+        CloseLibrary(ari);
+    Forbid();                   /* gone before the code can be unloaded */
     ReplyMsg(m);
 }
 
@@ -453,7 +470,7 @@ static ULONG DrvStart(REG(d0, ULONG flags), REG(a2, struct AHIAudioCtrlDrv *ac),
         return AHIE_NOMEM;
     }
     ask_puller(a, &a->start);
-    if (!a->started) {          /* no stream: the server has gone */
+    if (!a->started) {          /* no stream (no server), or no timer or signal */
         a->puller = NULL;
         FreeVec(a->mix);
         a->mix = NULL;
