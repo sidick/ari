@@ -10,6 +10,7 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 scripts/toolchain cmake --preset amiga && scripts/toolchain cmake --build --preset amiga
 volamos --cpu 68030 build/amiga/server/ARI
 scripts/amiga-test                      # core tests on m68k under volamos
+scripts/itest                           # server, library and tools on bench-030
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
@@ -22,6 +23,13 @@ Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 020+ instructions (`muls.l`, `bfextu`) as `.short`.
 
 Phase 0 is complete (go); records in `docs/phase0/`, summary in `verdict.md`.
+Phase 1 is complete; record in `docs/phase1.md`. `docs/api.md` is the API
+reference: anything it marks frozen changes only by appending, and the
+function order in `sfd/ari_lib.sfd` must match the table in
+`library/library.c`, which is built without startup code (no libinit.o).
+The engine's cost per pass: `volamos --cpu 68030 --clock-mhz 50 --cache
+build/amiga/bench/enginebench PASSES [RATE]`; the running server prints its
+mixing time when it quits.
 `targets.md` there is fixed; changes to a target go in `verdict.md` with the
 reason. `machines/ahi-030` is `bench-030` plus AHI 4.18.
 

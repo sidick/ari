@@ -4,7 +4,9 @@ A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
 applications and AHI drivers. The design, scope and release plan are in
 [docs/proposal.md](docs/proposal.md).
 
-Status: pre-Phase 0. This is a build skeleton; nothing plays sound yet.
+Status: Phase 1 done ([docs/phase1.md](docs/phase1.md)). The server mixes
+streams from `ari.library` clients to a null or WAV-file output; Paula and
+AHI-driver outputs come next. The API is in [docs/api.md](docs/api.md).
 
 ## Layout
 
@@ -12,9 +14,11 @@ Status: pre-Phase 0. This is a build skeleton; nothing plays sound yet.
 | --- | --- |
 | `core/` | Portable core (mixer, resampler, rings, conversion): plain C, no OS calls, built for host and m68k |
 | `server/` | The server program, `ARI` |
+| `include/`, `sfd/` | Public API headers and the library's SFD ([docs/api.md](docs/api.md)) |
 | `library/` | `ari.library`, the stream and control API |
 | `drivers/` | Paula, AHI-driver adapter, null and file outputs, `ari.audio` |
-| `tools/` | Shell command, play tool, mixer window |
+| `tools/` | `AriPlay` and `AriCtl`; later the Shell command and mixer window |
+| `bench/`, `proto/` | Benchmarks and Phase 0 prototypes |
 | `tests/` | Host tests for the core |
 | `cmake/`, `scripts/` | Toolchain file and the pinned-toolchain wrapper |
 
@@ -38,7 +42,8 @@ scripts/toolchain cmake --preset amiga
 scripts/toolchain cmake --build --preset amiga
 ```
 
-The result is in `build/amiga/`, for example `build/amiga/server/ARI`. It needs
+The result is in `build/amiga/`: `server/ARI`, `library/ari.library`,
+`tools/AriPlay` and `tools/AriCtl`. It needs
 a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
 The core tests are built for m68k too; `scripts/amiga-test` runs them under
 volamos (`ARI_TEST_CPU=68060` to change CPU).
@@ -58,6 +63,21 @@ scripts/machine run bench-030 ARI:amiga/bench/mixbench 10
 Each manifest's boot ends in `C:Execute ARI:run/autorun`, which
 `scripts/machine run` writes for each run; output comes back in
 `build/run/out.txt`.
+
+`scripts/itest` runs the integration test on one: the server, `AriPlay`
+and `AriCtl` together, checked against a transcript and a byte compare of
+the recorded output.
+
+## Trying it
+
+Copy `library/ari.library` to `LIBS:`, then:
+
+```
+Run >NIL: ARI OUTPUT=file FILE=RAM:out.wav
+AriPlay sound.wav
+AriCtl LIST
+AriCtl QUIT
+```
 
 ## Tests
 

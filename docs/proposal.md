@@ -329,9 +329,9 @@ AmigaOS has no resource tracking, so the rules are explicit:
 
 ### API and versioning
 
-Not yet written, and required before Phase 1 ends: the `ari.library`
-function list as an SFD, the stream-open tag list, the ring structure,
-the driver interface, and the notification message format. Rules: tag-based
+Written in Phase 1: [api.md](api.md) is the reference, with the SFD
+(`sfd/ari_lib.sfd`), the headers and the list of what is frozen at 1.0.
+The rules it follows, as proposed: tag-based
 calls, `struct Hook` for any callback, `IPTR`-sized tag data, a version in
 every structure, and a statement of what is frozen at 1.0. Tags and
 attributes for inputs, compressed streams, requirements, roles and
