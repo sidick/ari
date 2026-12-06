@@ -1,0 +1,17 @@
+# Phase 0 AHI machine: bench-030 plus AHI 4.18 (paula.audio and
+# filesave.audio, AmiBake's default-path install), for
+# docs/phase0/ahi-mixer-cost.md.
+#
+# Built and run with scripts/machine like bench-030, under its own name:
+#   scripts/machine build ahi-030
+#   scripts/machine run ahi-030 Execute ARI:amiga/proto/ahicost-scenarios
+
+base     = "os3.2.2"
+machine  = { cpu = "68030", fpu = false, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = ["mmulibs", "ahi"]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"
