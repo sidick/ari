@@ -32,7 +32,6 @@ enum ari_cmd {
     ARICMD_SET_ATTRS,           /* id, tags */
     ARICMD_ADD_NOTIFY,          /* tags; returns handle id */
     ARICMD_REM_NOTIFY,          /* handle id */
-    ARICMD_DRAIN,               /* id: reply when drained (or at once with ARIDF_NOWAIT) */
     ARICMD_QUIT                 /* arg[0]: 1 = force even with streams open */
 };
 

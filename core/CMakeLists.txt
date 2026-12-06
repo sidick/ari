@@ -8,8 +8,15 @@ configure_file(include/ari/core/version.h.in include/ari/core/version.h @ONLY)
 
 add_library(ari_core STATIC
     src/clip.c
+    src/audiofile.c
+    src/engine.c
     src/mix.c
+    src/overload.c
+    src/ring.c
 )
+
+# The driver interface's types (include/ari/driver.h).
+target_link_libraries(ari_core PUBLIC ari_api)
 
 target_include_directories(ari_core PUBLIC
     include

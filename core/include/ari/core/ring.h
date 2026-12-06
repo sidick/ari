@@ -81,7 +81,8 @@ uint32_t ari_ring_write(struct ari_ring *r, const void *src, uint32_t bytes);
  * wrapping as needed. The caller has checked the fill. */
 void ari_ring_peek(const struct ari_ring *r, uint32_t offset, void *dst,
                    uint32_t bytes);
-/* Contiguous readable run at the read position (at most `bytes`). */
+/* Contiguous readable run at the read position: the fill, or less where
+ * the data wraps. */
 uint32_t ari_ring_read_span(const struct ari_ring *r, const uint8_t **ptr);
 /* Consume `bytes`. */
 void ari_ring_consume(struct ari_ring *r, uint32_t bytes);

@@ -123,12 +123,16 @@ output, name) and fails with `ARIERR_READONLY` on others.
 
 Peak meters run from 0 to 32767 with a release of about 20 dB per second.
 
-**Overload.** The server times each mix pass. When passes take more than
-their budget it degrades in a fixed order: first linear resampling becomes
-nearest-sample, then the lowest-priority streams are dropped
-(`ARIS_DROPPED`, silent but still consuming). It recovers in the reverse
-order once passes are back under budget. `ARIA_Degraded` on the output
-reports the level.
+**Overload.** The server times each mix pass against the time its
+quantum plays for. After three passes in a row over 75% it degrades one
+level, in a fixed order: level 1 turns linear resampling into
+nearest-sample; each level above drops one more of the lowest-priority
+streams (`ARIS_DROPPED`: silent, still consuming its ring; equal
+priorities drop the newest first). The highest-priority stream is never
+dropped, so an output does not go silent for overload alone. After 100
+passes in a row under 40% it recovers one level. The dropped set is
+recomputed every pass, so a priority change or a new stream takes effect
+at once. `ARIA_Degraded` on the output reports the level.
 
 ## Notification
 
@@ -181,8 +185,9 @@ with respect to task switches and interrupts. The fill is
 
 `ari.library` sends a `struct AriCommand` (`include/ari/private/protocol.h`)
 to the public port `ARI` and waits for the reply on a port of its own.
-Commands: open, close, next, get, set, add and remove notify, drain,
-quit. The server reads the caller's tag lists in place and copies what it
+Commands: open, close, next, get, set, add and remove notify, quit.
+Writes and drains need no command: the library works on the ring and
+waits on the stream's signal. The server reads the caller's tag lists in place and copies what it
 keeps. A version mismatch fails with `ARIERR_VERSION`.
 
 ## Driver interface

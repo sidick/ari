@@ -3,7 +3,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-"""Generate tests/mix_vectors.h: golden vectors for core/src/mix.c.
+"""Generate tests/mix_vectors.h: golden vectors for core/src/mix.c and an
+end-to-end case for core/src/engine.c.
 
 This is an independent model of the mixer arithmetic described in
 core/include/ari/core/mix.h, written from that description rather than from
@@ -54,15 +55,17 @@ def lerp16(a, b, pos):
     return a + ((diff * frac) >> 14)
 
 
-def mix(fmt, channels, linear, gain_l, gain_r, pos, step, n):
-    data = IN_S16 if fmt == "s16" else IN_S8
+def mix(fmt, channels, mode, gain_l, gain_r, pos, step, n, data=None):
+    """mode: 'direct', 'linear' or 'nearest'."""
+    if data is None:
+        data = IN_S16 if fmt == "s16" else IN_S8
     conv = (lambda v: v) if fmt == "s16" else (lambda v: v * 256)
     acc = [0] * (n * 2)
 
     def sample(frame, ch):
         return conv(data[frame * channels + ch])
 
-    if not linear:
+    if mode == "direct":
         first = pos >> 16
         for i in range(n):
             if channels == 2:
@@ -77,7 +80,10 @@ def mix(fmt, channels, linear, gain_l, gain_r, pos, step, n):
     rel = pos & 0xFFFF
     for i in range(n):
         f = first + (rel >> 16)
-        if channels == 2:
+        if mode == "nearest":
+            l = sample(f, 0)
+            r = sample(f, 1) if channels == 2 else l
+        elif channels == 2:
             l = lerp16(sample(f, 0), sample(f + 1, 0), rel)
             r = lerp16(sample(f, 1), sample(f + 1, 1), rel)
         else:
@@ -88,33 +94,34 @@ def mix(fmt, channels, linear, gain_l, gain_r, pos, step, n):
     return acc, ((pos & ~0xFFFF) + rel) & 0xFFFFFFFF
 
 
-# (function name, format, channels, linear, gain_l, gain_r, pos, step, n)
+# (function name, format, channels, mode, gain_l, gain_r, pos, step, n)
 MIX_CASES = []
 for fmt in ("s16", "s8"):
     for channels, layout in ((2, "stereo"), (1, "mono")):
         name = f"ari_mix_{fmt}_{layout}"
         MIX_CASES += [
-            (name, fmt, channels, False, 4096, 4096, 0, 0, 32),
-            (name, fmt, channels, False, 32767, -32768, 3 << 16 | 0x1234, 0, 24),
+            (name, fmt, channels, "direct", 4096, 4096, 0, 0, 32),
+            (name, fmt, channels, "direct", 32767, -32768, 3 << 16 | 0x1234, 0, 24),
         ]
-        name += "_linear"
-        MIX_CASES += [
-            (name, fmt, channels, True, 4096, 4096, 0, 0x20000, 40),
-            (name, fmt, channels, True, 3000, -5000, 0x8123, 0x18000, 40),
-            (name, fmt, channels, True, 32767, 32767, 2 << 16 | 0xFFFF, 0x0C000, 48),
-            (name, fmt, channels, True, -4096, 8192, 1 << 16, 0x1C0A0, 30),
-        ]
+        for mode in ("linear", "nearest"):
+            MIX_CASES += [
+                (f"{name}_{mode}", fmt, channels, mode, 4096, 4096, 0, 0x20000, 40),
+                (f"{name}_{mode}", fmt, channels, mode, 3000, -5000, 0x8123, 0x18000, 40),
+                (f"{name}_{mode}", fmt, channels, mode, 32767, 32767, 2 << 16 | 0xFFFF, 0x0C000, 48),
+                (f"{name}_{mode}", fmt, channels, mode, -4096, 8192, 1 << 16, 0x1C0A0, 30),
+            ]
 
 
-def frames_needed(pos, step, n):
-    if n == 0:
+def frames_needed(pos, step, n, mode):
+    if n == 0 or mode == "direct":
         return 0
-    return ((pos + step * (n - 1)) >> 16) - (pos >> 16) + 2
+    span = ((pos + step * (n - 1)) >> 16) - (pos >> 16)
+    return span + (2 if mode == "linear" else 1)
 
 
 for c in MIX_CASES:
-    _, _, _, linear, _, _, pos, step, n = c
-    last = (pos >> 16) + (frames_needed(pos, step, n) if linear else n)
+    _, _, _, mode, _, _, pos, step, n = c
+    last = (pos >> 16) + (frames_needed(pos, step, n, mode) if mode != "direct" else n)
     assert last <= FRAMES, c
 
 
@@ -164,6 +171,47 @@ def out_paula14(acc):
     return out
 
 
+# Engine: two streams on one output, mixed over several passes. The model
+# mixes each stream in one continuous run, so it also checks that the
+# engine's passes join without a seam. docs/api.md gives the pan law
+# (balance: the far side is scaled by (4096 - |pan|) / 4096) and the master
+# gain (floor(acc * gain / 4096), with acc clamped to +-2^27 first).
+ENG_RATE = 22050
+ENG_QUANTUM = 64
+ENG_PASSES = 3
+ENG_MASTER = 3000
+ENG_IN_S16 = noise(4, 256 * 2, s16, [32767, -32768])
+ENG_IN_S8 = noise(5, 256, s8, [127, -128])
+# (format, channels, rate, gain, pan, data)
+ENG_STREAMS = [
+    ("s16", 2, 22050, 3000, -1024, ENG_IN_S16),
+    ("s8", 1, 11025, 5000, 2048, ENG_IN_S8),
+]
+
+
+def pan_gains(gain, pan):
+    l = r = gain
+    if pan > 0:
+        l = gain * (4096 - pan) // 4096
+    elif pan < 0:
+        r = gain * (4096 + pan) // 4096
+    return l, r
+
+
+def engine():
+    n = ENG_QUANTUM * ENG_PASSES
+    acc = [0] * (n * 2)
+    for fmt, channels, rate, gain, pan, data in ENG_STREAMS:
+        step = (rate << 16) // ENG_RATE
+        mode = "direct" if step == 0x10000 else "linear"
+        gl, gr = pan_gains(gain, pan)
+        a, _ = mix(fmt, channels, mode, gl, gr, 0, step, n, data)
+        acc = [x + y for x, y in zip(acc, a)]
+    lim = 1 << 27
+    acc = [(max(-lim, min(lim, a)) * ENG_MASTER) >> MIX_SHIFT for a in acc]
+    return out_s16(acc)
+
+
 def c_int32(v):
     # -2^31 has no literal form in C.
     return "(-2147483647 - 1)" if v == -0x80000000 else str(v)
@@ -208,18 +256,20 @@ def main():
         "    int is_s8;",
         "    int16_t gain_l, gain_r;",
         "    uint32_t pos, step, n, end_pos, needed;",
+        "    int nearest;",
         "    const int32_t *expect;",
         "};",
         "",
         "static const struct mix_case mix_cases[] = {",
     ]
     for i, c in enumerate(MIX_CASES):
-        name, fmt, _, linear, gl, gr, pos, step, n = c
+        name, fmt, _, mode, gl, gr, pos, step, n = c
         _, end = mix(*c[1:])
-        needed = frames_needed(pos, step, n) if linear else 0
+        needed = frames_needed(pos, step, n, mode)
         out.append(
             f'    {{ "{name} #{i}", {name}, {int(fmt == "s8")}, {gl}, {gr}, '
-            f"0x{pos:x}u, 0x{step:x}u, {n}u, 0x{end:x}u, {needed}u, vec_mix_{i} }},"
+            f"0x{pos:x}u, 0x{step:x}u, {n}u, 0x{end:x}u, {needed}u, "
+            f"{int(mode == 'nearest')}, vec_mix_{i} }},"
         )
     out += ["};", ""]
 
@@ -238,6 +288,16 @@ def main():
         array("int8_t", "vec_out_p14_ll", p[1]),
         array("int8_t", "vec_out_p14_rh", p[2]),
         array("int8_t", "vec_out_p14_rl", p[3]),
+    ]
+    out += [
+        "",
+        f"#define ENG_RATE {ENG_RATE}",
+        f"#define ENG_QUANTUM {ENG_QUANTUM}",
+        f"#define ENG_PASSES {ENG_PASSES}",
+        f"#define ENG_MASTER {ENG_MASTER}",
+        array("int16_t", "eng_in_s16", ENG_IN_S16),
+        array("int8_t", "eng_in_s8", ENG_IN_S8),
+        array("int16_t", "eng_out", engine()),
     ]
     print("\n".join(out))
 

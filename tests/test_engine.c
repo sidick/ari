@@ -1,0 +1,495 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <ari/core/engine.h>
+
+#include "test.h"
+#include "mix_vectors.h"
+
+/* ---- fake OS ------------------------------------------------------------ */
+
+static uint32_t clock_us, pass_cost_us, allocs, signals, notifies;
+static struct ari_notify last_notify;
+
+static void *t_alloc(void *ctx, uint32_t bytes)
+{
+    (void)ctx;
+    allocs++;
+    return calloc(1, bytes);
+}
+
+static void t_free(void *ctx, void *p)
+{
+    (void)ctx;
+    if (p)
+        allocs--;
+    free(p);
+}
+
+/* Each pass reads the clock twice; the second read is pass_cost_us later. */
+static uint32_t t_now(void *ctx)
+{
+    static int odd;
+
+    (void)ctx;
+    odd = !odd;
+    if (!odd)
+        clock_us += pass_cost_us;
+    return clock_us;
+}
+
+static void t_signal(void *ctx, void *owner, uint32_t mask)
+{
+    (void)ctx;
+    (void)owner;
+    (void)mask;
+    signals++;
+}
+
+static void t_notify(void *ctx, struct ari_notify *n)
+{
+    (void)ctx;
+    notifies++;
+    last_notify = *n;
+}
+
+static const struct ari_core_ops ops = {
+    ARI_CORE_OPS_VERSION, NULL, t_alloc, t_free, t_now, t_signal, t_notify
+};
+
+static struct ari_output *add_out(struct ari_engine *e, uint32_t rate, uint32_t quantum)
+{
+    struct ari_output_info info;
+
+    memset(&info, 0, sizeof(info));
+    info.rate = rate;
+    info.quantum = quantum;
+    info.layout = ARI_OUT_S16_STEREO;
+    return ari_engine_add_output(e, "test", ARI_ST_ACTIVE, &info);
+}
+
+static struct ari_stream_params params(uint32_t format, uint32_t rate)
+{
+    struct ari_stream_params p;
+
+    memset(&p, 0, sizeof(p));
+    p.format = format;
+    p.rate = rate;
+    p.gain = 4096;
+    p.sigmask = 1;
+    return p;
+}
+
+static void mix_into(struct ari_engine *e, struct ari_output *o, int16_t *dst)
+{
+    struct ari_out_block blk;
+
+    memset(&blk, 0, sizeof(blk));
+    blk.plane[0] = dst;
+    blk.frames = o->quantum;
+    ari_engine_mix(e, o, &blk);
+}
+
+/* ---- tests ------------------------------------------------------------- */
+
+/* Two streams at different formats and rates, gains and pans, through the
+ * master gain, compared with the Python model over several passes. The
+ * client side keeps the rings topped up between passes. */
+static void test_engine_model(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *a, *b;
+    struct ari_stream_params p;
+    static int16_t out[ENG_QUANTUM * ENG_PASSES * 2];
+    uint32_t wa = 0, wb = 0, pass;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, ENG_RATE, ENG_QUANTUM);
+    CHECK(o != NULL);
+    p = params(ARI_FMT_S16_STEREO, 22050);
+    p.gain = 3000;
+    p.pan = -1024;
+    a = ari_engine_open_stream(&e, &p, &err);
+    p = params(ARI_FMT_S8_MONO, 11025);
+    p.gain = 5000;
+    p.pan = 2048;
+    b = ari_engine_open_stream(&e, &p, &err);
+    CHECK(a && b && err == ARI_E_OK);
+    CHECK(ari_engine_set(&e, o->id, ARI_A_GAIN, ENG_MASTER) == ARI_E_OK);
+
+    for (pass = 0; pass < ENG_PASSES; pass++) {
+        wa += ari_ring_write(a->ring, (const uint8_t *)eng_in_s16 + wa,
+                             sizeof(eng_in_s16) - wa);
+        wb += ari_ring_write(b->ring, (const uint8_t *)eng_in_s8 + wb,
+                             sizeof(eng_in_s8) - wb);
+        mix_into(&e, o, out + pass * ENG_QUANTUM * 2);
+    }
+    CHECK(memcmp(out, eng_out, sizeof(out)) == 0);
+    CHECK(a->state == ARI_ST_PLAYING && b->state == ARI_ST_PLAYING);
+    CHECK(a->position == ENG_QUANTUM * ENG_PASSES);
+    CHECK(b->position == ENG_QUANTUM * ENG_PASSES / 2);
+
+    ari_engine_free(&e, 1);
+    CHECK(allocs == 0);
+}
+
+/* A stream's data wraps round the end of its ring: the output is the same. */
+static void test_engine_wrap(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    int16_t src[4096], out[64 * 2];
+    uint32_t w = 0, frames = 0, pass, i;
+    int32_t err;
+    int ok = 1;
+
+    for (i = 0; i < 4096; i++)
+        src[i] = (int16_t)(i * 7 - 9000);
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    CHECK(s != NULL);
+    /* Odd top-up sizes walk the write position through every alignment. */
+    for (pass = 0; pass < 100 && ok; pass++) {
+        uint32_t want = ari_ring_space(s->ring);
+
+        if (want > 2 * 37 * (pass % 5 + 1))
+            want = 2 * 37 * (pass % 5 + 1);
+        if (want < 128 - ari_ring_fill(s->ring))
+            want = 128 - ari_ring_fill(s->ring);
+        w += ari_ring_write(s->ring, (const uint8_t *)src + w % 8192, want);
+        mix_into(&e, o, out);
+        for (i = 0; i < 64; i++, frames++)
+            if (out[2 * i] != src[frames % 4096] || out[2 * i + 1] != src[frames % 4096])
+                ok = 0;
+    }
+    CHECK(ok);
+    CHECK(s->underruns == 0);
+    ari_engine_free(&e, 1);
+}
+
+/* Draining: a partial last quantum is mixed, then the stream reports drained. */
+static void test_engine_drain(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    int16_t src[100], out[64 * 2];
+    uint32_t i;
+    int32_t err;
+
+    for (i = 0; i < 100; i++)
+        src[i] = 1000;
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    CHECK(ari_ring_write(s->ring, src, sizeof(src)) == sizeof(src));
+    s->ring->client_flags |= ARI_RING_C_DRAIN;
+    mix_into(&e, o, out);
+    CHECK(s->state == ARI_ST_PLAYING);
+    mix_into(&e, o, out);
+    CHECK(out[2 * 35] == 1000 && out[2 * 36] == 0);   /* 100 - 64 = 36 left */
+    CHECK(s->state == ARI_ST_DRAINED);
+    CHECK(s->ring->server_flags & ARI_RING_DRAINED);
+    CHECK(s->position == 100);
+    CHECK(ari_ring_fill(s->ring) == 0);
+    ari_engine_free(&e, 1);
+}
+
+/* Linear resampling through the end of a drain repeats the last frame. */
+static void test_engine_drain_linear(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 4000);
+    int16_t src[10], out[64 * 2];
+    uint32_t i;
+    int32_t err;
+
+    for (i = 0; i < 10; i++)
+        src[i] = 2000;
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    ari_ring_write(s->ring, src, sizeof(src));
+    s->ring->client_flags |= ARI_RING_C_DRAIN;
+    mix_into(&e, o, out);
+    for (i = 0; i < 20; i++)
+        CHECK(out[2 * i] == 2000);
+    CHECK(out[2 * 20] == 0);
+    CHECK(s->state == ARI_ST_DRAINED && s->position == 10);
+    ari_engine_free(&e, 1);
+}
+
+static void test_engine_underrun(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 8000);
+    int16_t src[64 * 2], out[64 * 2];
+    int32_t err;
+
+    memset(src, 0, sizeof(src));
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    mix_into(&e, o, out);
+    CHECK(s->state == ARI_ST_WAITING && s->underruns == 0);
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);
+    CHECK(s->state == ARI_ST_PLAYING);
+    signals = 0;
+    mix_into(&e, o, out);
+    CHECK(s->state == ARI_ST_UNDERRUN && s->underruns == 1);
+    CHECK(signals == 1);
+    ari_engine_free(&e, 1);
+}
+
+static void test_engine_attrs(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S8_STEREO, 11025);
+    uint32_t v;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    CHECK(ari_engine_open_stream(&e, &p, &err) == NULL && err == ARI_E_NOOUTPUT);
+    o = add_out(&e, 22050, 441);
+    p.name = "a name longer than thirty-one characters";
+    s = ari_engine_open_stream(&e, &p, &err);
+    CHECK(s != NULL);
+    CHECK(strlen(ari_engine_get_string(&e, s->id, ARI_A_NAME)) == ARI_NAME_LEN - 1);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_TYPE, &v) == 0 && v == ARI_OBJ_STREAM);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_OUTPUT, &v) == 0 && v == o->id);
+    CHECK(ari_engine_get(&e, o->id, ARI_A_DEFAULT, &v) == 0 && v == 1);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_BUFFER_MS, &v) == 0 && v >= 40);
+    CHECK(ari_engine_set(&e, s->id, ARI_A_PAN, (uint32_t)-4096) == 0);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_PAN, &v) == 0 && (int32_t)v == -4096);
+    CHECK(ari_engine_set(&e, s->id, ARI_A_PAN, 4097) == ARI_E_BADTAG);
+    CHECK(ari_engine_set(&e, s->id, ARI_A_GAIN, 40000) == ARI_E_BADTAG);
+    CHECK(ari_engine_set(&e, s->id, ARI_A_RATE, 8000) == ARI_E_READONLY);
+    CHECK(ari_engine_set(&e, s->id, ARI_TAG(999), 0) == ARI_E_BADTAG);
+    CHECK(ari_engine_set(&e, 12345, ARI_A_GAIN, 0) == ARI_E_NOOBJECT);
+    CHECK(ari_engine_remove_output(&e, o) == ARI_E_BUSY);
+
+    p = params(ARI_FMT_S16_STEREO, 3999);
+    CHECK(ari_engine_open_stream(&e, &p, &err) == NULL && err == ARI_E_FORMAT);
+    p = params(7, 22050);
+    CHECK(ari_engine_open_stream(&e, &p, &err) == NULL && err == ARI_E_FORMAT);
+
+    CHECK(ari_engine_next(&e, ARI_OBJ_STREAM, 0) == s->id);
+    CHECK(ari_engine_next(&e, ARI_OBJ_STREAM, s->id) == 0);
+    CHECK(ari_engine_next(&e, ARI_OBJ_OUTPUT, 0) == o->id);
+    ari_engine_close_stream(&e, s, 1);
+    CHECK(ari_engine_remove_output(&e, o) == ARI_E_OK);
+    ari_engine_free(&e, 1);
+    CHECK(allocs == 0);
+}
+
+/* A message handle gets one message; events while it is out are merged. */
+static void test_engine_notify(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s, *t;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 22050);
+    struct ari_notify *n;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 22050, 441);
+    n = ari_engine_add_notify(&e, NULL, NULL, ARI_EV_ADDED | ARI_EV_CHANGED,
+                              1u << ARI_OBJ_STREAM, 0);
+    notifies = 0;
+    s = ari_engine_open_stream(&e, &p, &err);
+    ari_engine_flush(&e);
+    CHECK(notifies == 1);
+    CHECK(last_notify.sent_events == ARI_EV_ADDED && last_notify.sent_id == s->id &&
+          last_notify.sent_count == 1);
+
+    /* Outstanding: two changes to one stream merge, keeping its ID. */
+    ari_engine_set(&e, s->id, ARI_A_GAIN, 100);
+    ari_engine_set(&e, s->id, ARI_A_MUTE, 1);
+    ari_engine_set(&e, o->id, ARI_A_GAIN, 100);     /* an output: not wanted */
+    ari_engine_flush(&e);
+    CHECK(notifies == 1);
+    ari_engine_notify_replied(&e, n);
+    ari_engine_flush(&e);
+    CHECK(notifies == 2);
+    CHECK(last_notify.sent_events == ARI_EV_CHANGED && last_notify.sent_id == s->id &&
+          last_notify.sent_count == 2);
+
+    /* Two objects merge to ID 0: re-enumerate. */
+    t = ari_engine_open_stream(&e, &p, &err);
+    ari_engine_set(&e, s->id, ARI_A_GAIN, 200);
+    ari_engine_notify_replied(&e, n);
+    ari_engine_flush(&e);
+    CHECK(notifies == 3);
+    CHECK(last_notify.sent_events == (ARI_EV_ADDED | ARI_EV_CHANGED) &&
+          last_notify.sent_id == 0 && last_notify.sent_count == 2);
+    (void)t;
+    ari_engine_free(&e, 1);
+    CHECK(allocs == 0);
+}
+
+/* Slow passes switch to nearest-sample, then drop the lowest priority;
+ * fast passes recover, step by step. */
+static void test_engine_overload(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *hi, *lo;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 11025);
+    static int16_t src[8192], out[64 * 2];
+    uint32_t i, v;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 22050, 64);            /* a quantum is 2902 us */
+    p.priority = 5;
+    hi = ari_engine_open_stream(&e, &p, &err);
+    p.priority = -5;
+    lo = ari_engine_open_stream(&e, &p, &err);
+
+    pass_cost_us = 2500;
+    for (i = 0; i < ARI_OVERLOAD_UP_PASSES; i++) {
+        ari_ring_write(hi->ring, src, ari_ring_space(hi->ring));
+        ari_ring_write(lo->ring, src, ari_ring_space(lo->ring));
+        mix_into(&e, o, out);
+    }
+    CHECK(o->overload.level == 1 && !lo->dropped);
+    for (i = 0; i < ARI_OVERLOAD_UP_PASSES; i++) {
+        ari_ring_write(hi->ring, src, ari_ring_space(hi->ring));
+        ari_ring_write(lo->ring, src, ari_ring_space(lo->ring));
+        mix_into(&e, o, out);
+    }
+    CHECK(o->overload.level == 2 && lo->dropped && !hi->dropped);
+    CHECK(ari_engine_get(&e, lo->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_DROPPED);
+    /* The top level: one stream always plays. */
+    for (i = 0; i < 3 * ARI_OVERLOAD_UP_PASSES; i++) {
+        ari_ring_write(hi->ring, src, ari_ring_space(hi->ring));
+        ari_ring_write(lo->ring, src, ari_ring_space(lo->ring));
+        mix_into(&e, o, out);
+    }
+    CHECK(o->overload.level == 2 && !hi->dropped);
+    /* Raise lo above hi: they change places on the next pass. */
+    CHECK(ari_engine_set(&e, lo->id, ARI_A_PRIORITY, 10) == 0);
+    ari_ring_write(hi->ring, src, ari_ring_space(hi->ring));
+    ari_ring_write(lo->ring, src, ari_ring_space(lo->ring));
+    mix_into(&e, o, out);
+    CHECK(hi->dropped && !lo->dropped);
+    CHECK(ari_engine_set(&e, lo->id, ARI_A_PRIORITY, -5) == 0);
+
+    pass_cost_us = 100;
+    for (i = 0; i < ARI_OVERLOAD_DOWN_PASSES; i++) {
+        ari_ring_write(hi->ring, src, ari_ring_space(hi->ring));
+        ari_ring_write(lo->ring, src, ari_ring_space(lo->ring));
+        mix_into(&e, o, out);
+    }
+    CHECK(o->overload.level == 1 && !lo->dropped && !hi->dropped);
+    CHECK(ari_engine_get(&e, lo->id, ARI_A_STATE, &v) == 0 && v == ARI_ST_PLAYING);
+    pass_cost_us = 0;
+    ari_engine_free(&e, 1);
+}
+
+/* A step of 2.0 in nearest mode moves past one more frame than it reads:
+ * with only the frames read in the ring, the pass must wait, not consume
+ * frames that were never written. */
+static void test_engine_fast_step(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 44100);
+    static int16_t src[256], out[64 * 2];
+    uint32_t i;
+    int32_t err;
+
+    for (i = 0; i < 256; i++)
+        src[i] = (int16_t)i;
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 22050, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    o->overload.level = 1;
+    ari_ring_write(s->ring, src, 127 * 2);
+    mix_into(&e, o, out);
+    CHECK(ari_ring_fill(s->ring) == 127 * 2 && s->state == ARI_ST_WAITING);
+    ari_ring_write(s->ring, src + 127, 2);
+    mix_into(&e, o, out);
+    CHECK(ari_ring_fill(s->ring) == 0 && s->state == ARI_ST_PLAYING);
+    CHECK(out[0] == 0 && out[2 * 63] == 126);
+    ari_engine_free(&e, 1);
+}
+
+/* Master gain splits its multiply: check it against 64-bit arithmetic. */
+static void test_engine_master(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    int16_t src[64], out[64 * 2];
+    static const uint16_t gains[] = { 0, 1, 4095, 4097, 12345, 32767 };
+    uint32_t g, i;
+    int32_t err;
+    int ok = 1;
+
+    for (i = 0; i < 64; i++)
+        src[i] = (int16_t)((i * 1031) - 32768);
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    p.gain = 32767;
+    s = ari_engine_open_stream(&e, &p, &err);
+    for (g = 0; g < sizeof(gains) / sizeof(gains[0]); g++) {
+        ari_engine_set(&e, o->id, ARI_A_GAIN, gains[g]);
+        ari_ring_write(s->ring, src, sizeof(src));
+        mix_into(&e, o, out);
+        for (i = 0; i < 64; i++) {
+            int64_t a = (int64_t)src[i] * 32767;
+
+            if (a > (1 << 27))
+                a = 1 << 27;
+            if (a < -(1 << 27))
+                a = -(1 << 27);
+            a = (a * gains[g]) >> 24;
+            if (a > 32767)
+                a = 32767;
+            if (a < -32768)
+                a = -32768;
+            if (out[2 * i] != a)
+                ok = 0;
+        }
+    }
+    CHECK(ok);
+    ari_engine_free(&e, 1);
+}
+
+int main(void)
+{
+    test_engine_model();
+    test_engine_wrap();
+    test_engine_drain();
+    test_engine_drain_linear();
+    test_engine_underrun();
+    test_engine_attrs();
+    test_engine_notify();
+    test_engine_overload();
+    test_engine_fast_step();
+    test_engine_master();
+    if (!test_failures)
+        printf("test_engine: all passed\n");
+    return TEST_RESULT();
+}

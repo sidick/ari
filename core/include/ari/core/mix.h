@@ -50,6 +50,15 @@ void ari_mix_s16_mono_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s8_stereo_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s8_mono_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 
+/* Nearest-sample resampling with the same 16.16 indexing as the linear loops,
+ * for the overload policy. They read one frame fewer than the linear loops:
+ * ari_mix_frames_needed_nearest() frames. */
+uint32_t ari_mix_frames_needed_nearest(const struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_stereo_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+
 /* Output stages. All read n stereo frames from acc. */
 
 /* Interleaved 16-bit stereo. */
@@ -82,9 +91,14 @@ struct ari_mix_ops {
     void (*out_s8)(int8_t *, int8_t *, const int32_t *, uint32_t, uint32_t *);
     void (*out_paula14)(int8_t *, int8_t *, int8_t *, int8_t *,
                         const int32_t *, uint32_t);
+    /* Version 2 */
+    void (*mix_s16_stereo_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_mono_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono_nearest)(int32_t *, struct ari_mix_src *, uint32_t);
 };
 
-#define ARI_MIX_OPS_VERSION 1
+#define ARI_MIX_OPS_VERSION 2
 
 /* The portable C implementation. */
 extern const struct ari_mix_ops ari_mix_ops_c;
