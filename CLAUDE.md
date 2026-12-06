@@ -35,6 +35,9 @@ application corpus still to do; record in `docs/phase4.md`. `docs/api.md` is the
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in
 `library/library.c`, which is built without startup code (no libinit.o).
+Latency and CPU tuning waits until ARI is complete; meanwhile record
+every lead (a regression, a high cost, an idea) in `docs/optimisation.md`
+as it is found.
 The engine's cost per pass: `volamos --cpu 68030 --clock-mhz 50 --cache
 build/amiga/bench/enginebench PASSES [RATE]`; the running server prints its
 mixing time when it quits.

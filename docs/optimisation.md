@@ -1,0 +1,37 @@
+# Optimisation leads
+
+Latency and CPU work is deferred until ARI is complete and in a known
+good state; then it is profiled and optimised from a fixed baseline.
+Until then, every lead found along the way goes here, with its figures
+and where it was found, so none is forgotten. Add to this list whenever
+a measurement shows a regression, a cost that looks high, or an idea
+worth trying; remove an entry only when it is done or disproved, saying
+which in the commit.
+
+Figures are from Copperline unless marked otherwise.
+
+## Latency
+
+| Lead | Figures | Found in |
+| --- | --- | --- |
+| `ari.audio` path 5 ms slower since the Toccata buffers went to 120 frames | Low-level program 64–67 ms, was 58–60 (68060, AHI 4.18 and 6.6). Not the hook waking the server less often, not the server's priority; total output buffering unchanged, native streams faster | `phase4.md`, "Latency" |
+| AHI 6.6 device unit through `ari.audio` over the 80 ms target at the top end | 81–91 ms (76–87 before the buffer change); AHI 4.18 52–71 ms. A unit mixes 20 ms passes (no player rate), and 6.6 adds more of its own | `phase4.md`, "Latency" |
+| Toccata at 22,050 Hz misses the 40 ms native target | 50–58 ms. `toccata.audio`'s swap buffers and the board's FIFO are fixed in bytes; ARI's own part may still shrink | `phase4.md`, "Native streams" |
+| `ari.audio` stream buffering | Ring is watermark 20 ms + 2 passes + 20 ms; the kick lets the puller mix a pass ahead. Both sized for safety, not measured for the minimum | `ahi/ari_audio.c`, `phase4.md` |
+
+## CPU
+
+| Lead | Figures | Found in |
+| --- | --- | --- |
+| Resampling loop in 68k assembly | AHI's hand-written mixer costs about 40% of ARI's C loop per voice; the first lever named in Phase 0 | `phase0/verdict.md`, "Risks" |
+| An AHI program through `ari.audio` costs about twice playing it directly | 68060/50 at 44.1 kHz: Play16 32% / 17%, HippoPlayer 35% / 19%, AmigaAMP 75% / 58%. 68030/50 at 22,050 Hz: 35% / 14%, HiFi 50% | `phase4.md`, corpus and CPU |
+| 44.1 kHz on a 68030 | One stream to the Toccata 57–60%; 5 ms driver buffers raised it from 57.0% to 59.9%. Not measured since the buffers went to 120 frames (hook called about 368 times a second) | `phase3.md`, `phase4.md` |
+| The Toccata's own cost while held | `toccata.library` feeding the FIFO: about 10% at 22,050 Hz, 20% at 44.1 kHz. ARI frees the card when idle; the hold time could be tuned | `phase3.md` |
+| Thin 68030/50 margin | Four streams 61%, 28 kHz 14-bit 48%, dither 44% | `phase0/verdict.md`, "Risks" |
+| `adjust_pri` walks exec's ready list under `Disable()` on every wake with streams open | Usually stops at the first entry; not measured | `server/main.c` |
+
+## Test tooling
+
+| Lead | Figures | Found in |
+| --- | --- | --- |
+| Corpus analysis in pure Python | The coarse alignment search (8001 × 959 multiplies per program) is the slowest part; `scripts/ahiaudiotest` has a near copy | `scripts/corpustest` |
