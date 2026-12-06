@@ -369,12 +369,19 @@ estimate.
 
 - There is no central MHI library: each MHI driver is a library in
   `LIBS:MHI/` and the user picks one in their player. The server adds one
-  more file there that decodes in software and plays through the server.
-- Hardware MHI decoders become compressed-only outputs for native clients.
-  A player pointed directly at a hardware MHI driver bypasses the server
-  and the server cannot know; arbitration when both want the board is to
-  be designed.
-- MHI 1.2 extends beyond MPEG audio; scope is decided then.
+  more file there that decodes in software, with a plugin, and plays
+  through the server as an ordinary stream. Players query drivers
+  without allocating (`MHIQuery` takes no handle), so this library must
+  open and answer queries when the server is not running.
+- Hardware MHI decoders become compressed-only outputs for native clients:
+  MHI returns no decoded PCM (a driver decodes and plays itself), so the
+  server cannot mix their output (`docs/phase0/mhi-sdk.md`).
+  `MHIAllocDecoder` is the hardware claim: on a single-handle driver the
+  second allocation fails, whether the server or a player made the first.
+  Arbitration is designed from that.
+- MHI 1.2 extends beyond MPEG audio (`MHIQ_CAPABILITIES` lists MIME
+  types); ARI's driver advertises what its installed plugins decode, which
+  may be nothing.
 - Decoders are plugins and are distributed separately (see Licence).
 
 ### Routing policy (1.3)
@@ -519,7 +526,9 @@ with no output present.
   project's working position, not legal advice.)
 - Third-party AHI drivers and their support libraries are never
   redistributed; the adapter uses what the user has installed.
-- MHI SDK terms are to be read before 1.2.
+- MHI SDK: BSD-3-Clause-style terms, compatible with MPL-2.0; anything
+  built from its headers or the MAS driver source reproduces the authors'
+  notice in the release documentation (`docs/phase0/mhi-sdk.md`).
 
 ## Testing
 
@@ -621,6 +630,7 @@ Total: about 16–23 weekends.
 
 Phase 0 closed the Aminet name search, the `audio.device` model, the
 AHIsub autodoc and the soft-float default (`docs/phase0/verdict.md`).
+The MHI SDK's contents and licence were read just after the verdict
+(`docs/phase0/mhi-sdk.md`).
 
 - PiStorm PPC support: unreleased; details are Simon's information.
-- MHI SDK contents and licence: not yet read.

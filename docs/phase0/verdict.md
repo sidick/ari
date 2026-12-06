@@ -72,8 +72,9 @@ No target is changed.
   summarised (`ahi-prefs.md`).
 - AmigaPorts GCC soft-float default: yes in rc27 (above).
 
-Still open, unchanged: PiStorm PPC support details; the MHI SDK's contents
-and licence.
+Closed after the verdict: the MHI SDK's contents and licence
+(`mhi-sdk.md`, BSD-3-Clause-style, compatible). Still open, deferred by
+Simon: PiStorm PPC support details.
 
 ## Risks carried into Phase 1
 
