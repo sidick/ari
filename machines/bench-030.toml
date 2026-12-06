@@ -1,0 +1,20 @@
+# Phase 0 reference machine: 68030 (clocked at 50 MHz by scripts/machine),
+# no FPU, AGA, OS 3.2.2. See docs/phase0/targets.md.
+#
+# Built with scripts/machine, which runs AmiBake against its own recipe
+# library. Boot runs ARI:run/autorun, a script scripts/machine writes into
+# build/run/ for each run; ARI: is build/ mounted from the host.
+#
+# `mmulibs`: without a CPU support library OS 3.2.2's CPU CHECKINSTALL stops
+# the boot on a 68030 waiting for RETURN (as in AmiBake's
+# manifests/os32-toccata-ahi.toml).
+
+base     = "os3.2.2"
+machine  = { cpu = "68030", fpu = false, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = ["mmulibs"]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

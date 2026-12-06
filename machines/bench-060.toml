@@ -1,0 +1,15 @@
+# Phase 0 secondary machine: 68060 (clocked at 50 MHz by scripts/machine),
+# AGA, OS 3.2.2. Same boot arrangement as bench-030.toml.
+#
+# The 68060's FPU is on-die; ARI never uses it. `mmulibs` provides the
+# 68060.library that a real 060 needs to boot.
+
+base     = "os3.2.2"
+machine  = { cpu = "68060", fpu = true, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = ["mmulibs"]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

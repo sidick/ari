@@ -43,6 +43,24 @@ a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
 The core tests are built for m68k too; `scripts/amiga-test` runs them under
 volamos (`ARI_TEST_CPU=68060` to change CPU).
 
+## Test machines
+
+`machines/*.toml` are AmiBake manifests for Copperline test machines.
+`scripts/machine` builds them with an AmiBake checkout (`AMIBAKE_DIR`,
+default `~/src/amibake`, which supplies the recipes, licensed OS media and
+cache) and runs a command on them headless, with `build/` mounted as `ARI:`:
+
+```sh
+scripts/machine build bench-030
+scripts/machine run bench-030 ARI:amiga/bench/mixbench 10
+```
+
+Each manifest's boot ends in `C:Execute ARI:run/autorun`, which
+`scripts/machine run` writes for each run; output comes back in
+`build/run/out.txt`.
+
+## Tests
+
 The mixer's golden vectors in `tests/mix_vectors.h` come from an independent
 Python model, `tests/gen_vectors.py`; a host test fails if the header is stale.
 

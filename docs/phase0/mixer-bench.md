@@ -1,9 +1,49 @@
 # Mixer benchmark
 
-Status: first pass, volamos only. The Copperline runs (the gate figures, per
-`targets.md`) are still to do.
+Status: Copperline gate figures taken (below). The error band from
+`copperline-timing.md` is still to be applied formally.
 
-## Method
+## Copperline (gate figures)
+
+Copperline 1.2.0, cycle-exact (`--no-jit`), CPU at 50 MHz, machines
+`machines/bench-030.toml` (68030, no FPU) and `machines/bench-060.toml`
+(68060), both AGA with 2 MB chip and 8 MB fast RAM, OS 3.2.2 booted normally.
+10 s of audio per configuration. A repeat run gives the same figures.
+
+```sh
+scripts/machine build bench-030
+scripts/machine run bench-030 ARI:amiga/bench/mixbench 10
+```
+
+| Configuration | 68030/50 | 68060/50 |
+| --- | ---: | ---: |
+| 2x s16 stereo 44100 -> 22050, s16 out (**stop condition**) | **34.9%** | 10.2% |
+| 1x s16 stereo 44100 -> 22050, s16 out | 21.7% | 6.3% |
+| 4x s16 stereo 44100 -> 22050, s16 out | 61.2% | 18.0% |
+| 2x s16 stereo 44100 -> 22050, s8 truncate | 34.8% | 10.3% |
+| 2x s16 stereo 44100 -> 22050, s8 TPDF dither | 43.9% | 12.1% |
+| 2x s16 stereo 44100 -> 28867, Paula 14-bit | 48.0% | 13.8% |
+| 2x s8 mono 22050 direct, s8 out | 18.0% | 5.9% |
+| 2x s16 stereo 22050 direct, s16 out | 18.1% | 5.6% |
+
+Worst 20 ms quantum for the stop condition: 7.3 ms on the 68030, 2.3 ms on
+the 68060. These figures include whatever the booted OS's interrupts and
+tasks took during each quantum.
+
+Copperline bills fast RAM at CPU clock, so on the 68030 it sits near
+volamos's zero-wait figure (32.5%); the extra 2.4 points are likely the
+booted OS's interrupts and the different cycle model. On the 68060 Copperline is well above volamos
+(10.2% against 6.2%), in line with its documented deliberately pessimistic
+060 pairing.
+
+**Provisional verdict for the stop condition:** 34.9% in Copperline. Adding
+the memory-latency cost volamos measured for CPU-card RAM (+3.3 to +11.4
+points between 8 and 32.6 clocks per line fill) gives 38–46%, still under
+50%. Final once `copperline-timing.md` fixes the band.
+
+## volamos (first pass)
+
+### Method
 
 `bench/mixbench.c`, built with the pinned GCC 16.2-rc27, `-O2 -m68020-60
 -msoft-float`, using the plain-C loops in `core/src/mix.c` (commit `b28e622`)
@@ -26,7 +66,7 @@ fill. The `a3640` preset (32.6 read / 9.2 write clocks) was measured at
 25 MHz; the same physical RAM at 50 MHz costs about twice as many clocks, so
 the sweep runs up to 65 / 18.4.
 
-## Results
+### Results
 
 CPU share, 50 MHz. "0 wait" is volamos's default flat bus.
 
@@ -55,7 +95,7 @@ Stop-condition configuration on the 68030/50 against memory latency
 | 32.6 / 9.2 (`a3640` preset as given) | 43.9% | 10.6 ms |
 | 65 / 18.4 (`a3640` RAM scaled to 50 MHz) | 55.2% | 14.6 ms |
 
-## Reading so far
+### Reading of the volamos pass
 
 - With RAM on the CPU card (the usual 030 accelerator), the stop condition
   passes in volamos at 36–44%. It fails only with motherboard-speed RAM at
@@ -72,6 +112,5 @@ Stop-condition configuration on the 68030/50 against memory latency
 
 ## Still to do
 
-- The same runs under Copperline (68030/50 and 68060/50, cycle-exact) for
-  the gate figures, then the error band from `copperline-timing.md`.
+- Apply the error band from `copperline-timing.md` to the Copperline figures.
 - Cross-check Copperline's profiler cycle counts against `ReadEClock`.

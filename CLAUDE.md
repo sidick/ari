@@ -13,6 +13,11 @@ scripts/amiga-test                      # core tests on m68k under volamos
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
+Timing: volamos first (`--clock-mhz 50`, `--cache`, `--mem-wait`), then
+Copperline on a test machine for gate figures:
+`scripts/machine build bench-030 && scripts/machine run bench-030 ARI:amiga/bench/mixbench 10`.
+Manifests live in `machines/`; AmiBake itself stays unmodified.
+
 Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 020+ instructions (`muls.l`, `bfextu`) as `.short`.
 

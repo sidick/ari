@@ -1,0 +1,95 @@
+#!/bin/sh
+# Build and run the test machines in machines/ under Copperline.
+#
+#   scripts/machine build NAME
+#       AmiBake-build machines/NAME.toml into build/machines/NAME/, using
+#       AmiBake's own recipes, assets and cache, and write NAME.run.toml: the
+#       emitted Copperline config plus build/ mounted as the volume ARI:.
+#
+#   scripts/machine run NAME [-t SECS] COMMAND...
+#       Boot NAME headless with the CPU at 50 MHz, cycle-exact. Boot ends in
+#       the manifest's `C:Execute ARI:run/autorun`; this writes that script to
+#       run COMMAND (an AmigaDOS command line, e.g. ARI:amiga/bench/mixbench 10)
+#       with its output into ARI:run/out.txt, then prints the output. Copperline
+#       is stopped when the script finishes, or after SECS emulated seconds
+#       (default 600).
+#
+# Environment: AMIBAKE_DIR (default ~/src/amibake), ARI_CPU_MHZ (default 50).
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+amibake_dir="${AMIBAKE_DIR:-$HOME/src/amibake}"
+mhz="${ARI_CPU_MHZ:-50}"
+
+usage() {
+    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+[ $# -ge 2 ] || usage
+action=$1
+name=$2
+shift 2
+
+manifest="$root/machines/$name.toml"
+out="$root/build/machines/$name"
+[ -f "$manifest" ] || { echo "machine: no $manifest" >&2; exit 2; }
+
+case "$action" in
+build)
+    mkdir -p "$out"
+    "$amibake_dir/.venv/bin/amibake" build "$manifest" \
+        --recipes "$amibake_dir/recipes" \
+        --assets "$amibake_dir/assets" \
+        --cache "$amibake_dir/.amibake-cache" \
+        --out "$out"
+    {
+        cat "$out/$name.copperline.toml"
+        printf '\n[[filesys]]\npath = "%s"\nvolume = "ARI"\n' "$root/build"
+    } > "$out/$name.run.toml"
+    echo "wrote $out/$name.run.toml"
+    ;;
+run)
+    limit=600
+    if [ "${1:-}" = "-t" ]; then
+        limit=$2
+        shift 2
+    fi
+    [ $# -ge 1 ] || usage
+    [ -f "$out/$name.run.toml" ] || { echo "machine: run 'scripts/machine build $name' first" >&2; exit 2; }
+
+    run="$root/build/run"
+    mkdir -p "$run"
+    rm -f "$run/done" "$run/out.txt"
+    {
+        echo "; Written by scripts/machine for $name"
+        echo "FailAt 21"
+        echo "$* >ARI:run/out.txt"
+        echo "Echo >ARI:run/done \"rc=\$RC\""
+    } > "$run/autorun"
+
+    copperline -c "$out/$name.run.toml" --cpu-clock "$mhz" --no-jit --noaudio \
+        --benchmark-until "$limit" >"$run/copperline.log" 2>&1 &
+    pid=$!
+
+    while kill -0 "$pid" 2>/dev/null && [ ! -s "$run/done" ]; do
+        sleep 1
+    done
+    # Give the guest a moment to close the file, then stop the emulator.
+    sleep 1
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+
+    [ -f "$run/out.txt" ] && cat "$run/out.txt"
+    if [ -s "$run/done" ]; then
+        cat "$run/done"
+    else
+        echo "machine: $name did not finish within $limit emulated seconds;" \
+             "see $run/copperline.log" >&2
+        exit 1
+    fi
+    ;;
+*)
+    usage
+    ;;
+esac
