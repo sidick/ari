@@ -6,3 +6,10 @@
 
 add_executable(mixbench mixbench.c)
 target_link_libraries(mixbench PRIVATE ari_core)
+
+# Idle-time counter for CPU figures of the server (docs/phase1.md).
+add_executable(idlecpu idlecpu.c)
+
+# The core engine alone, for cycle counts under volamos --clock-mhz.
+add_executable(enginebench enginebench.c)
+target_link_libraries(enginebench PRIVATE ari_core)

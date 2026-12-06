@@ -41,12 +41,34 @@ struct Library *UtilityBase;
 
 static struct server srv;
 
+/* Microseconds from the E-clock: GetSysTime() does not advance within a
+ * mix pass on every system, and the overload policy times passes. Each
+ * call converts the ticks since the last with a Q31 factor, carrying the
+ * fraction, so there is no division and nothing overflows; the result
+ * wraps at 2^32 us. Called far more often than the 32-bit tick count
+ * wraps (about 100 minutes). */
+static ULONG eclock_last, eclock_us, eclock_frac, eclock_mult;
+
+static void eclock_init(void)
+{
+    struct EClockVal ev;
+    ULONG freq = ReadEClock(&ev);
+
+    eclock_mult = (ULONG)((1000000ULL << 31) / freq);
+    eclock_last = ev.ev_lo;
+}
+
 ULONG server_now_us(void)
 {
-    struct timeval tv;
+    struct EClockVal ev;
+    uint64_t p;
 
-    GetSysTime(&tv);
-    return tv.tv_secs * 1000000UL + tv.tv_micro;
+    ReadEClock(&ev);
+    p = (uint64_t)(ev.ev_lo - eclock_last) * eclock_mult + eclock_frac;
+    eclock_last = ev.ev_lo;
+    eclock_us += (ULONG)(p >> 31);
+    eclock_frac = (ULONG)p & 0x7fffffff;
+    return eclock_us;
 }
 
 /* ---- core ops ----------------------------------------------------------- */
@@ -178,6 +200,7 @@ int main(void)
     }
     timer_open = 1;
     TimerBase = tr->tr_node.io_Device;
+    eclock_init();
 
     srv.drv_ops = find_driver((const char *)args[ARG_OUTPUT]);
     if (!srv.drv_ops) {
@@ -260,11 +283,18 @@ int main(void)
         while (srv.drv_ops->get_block(srv.drv, &blk)) {
             ari_engine_mix(&srv.engine, srv.out, &blk);
             srv.drv_ops->commit(srv.drv);
+            srv.busy_us += srv.out->last_pass_us;
+            srv.busy_ms += srv.busy_us / 1000;
+            srv.busy_us %= 1000;
+            srv.passes++;
         }
 
         now = server_now_us();
         if (now - srv.last_scan_us >= 1000000) {
-            srv.last_scan_us = now;
+            srv.last_scan_us += 1000000;
+            if (now - srv.last_scan_us >= 1000000)     /* a long stall */
+                srv.last_scan_us = now;
+            srv.seconds++;
             clients_scan(&srv);
         }
         ari_engine_flush(&srv.engine);
@@ -279,11 +309,28 @@ int main(void)
     }
     forced = srv.engine.streams != NULL;
     rc = RETURN_OK;
+    {
+        ULONG secs = srv.seconds, pct = secs ? srv.busy_ms / secs : 0;    /* x 0.1% */
+
+        Printf((STRPTR)"ARI: %lu passes in %lu s, mixing took %lu ms (%lu.%lu%%)\n",
+               srv.passes, secs, srv.busy_ms, pct / 10, pct % 10);
+    }
 
 done:
     if (timer_out) {
         AbortIO(&tr->tr_node);
         WaitIO(&tr->tr_node);
+    }
+    if (srv.engine.ops) {
+        struct ari_stream *s;
+
+        /* Forced: mark every ring closed and wake its writer, before
+         * commands are refused, so a refused close finds the flag; the
+         * rings are left to their clients. */
+        for (s = srv.engine.streams; s; s = s->next) {
+            s->ring->server_flags |= ARI_RING_CLOSED;
+            op_signal(&srv, s->owner, s->sigmask);
+        }
     }
     if (srv.port) {
         struct Message *m;
@@ -298,14 +345,6 @@ done:
         }
     }
     if (srv.engine.ops) {
-        struct ari_stream *s;
-
-        /* Forced: mark every ring closed and wake its writer; the rings
-         * are left to their clients. */
-        for (s = srv.engine.streams; s; s = s->next) {
-            s->ring->server_flags |= ARI_RING_CLOSED;
-            op_signal(&srv, s->owner, s->sigmask);
-        }
         if (timer_open)
             send_quit(tr, tport);
         ari_engine_free(&srv.engine, !forced);

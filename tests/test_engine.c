@@ -434,6 +434,81 @@ static void test_engine_fast_step(void)
     ari_engine_free(&e, 1);
 }
 
+/* Meters: a sustained level reads as itself, after the stream's gain for
+ * the stream and after the master for the output, then falls when the
+ * sound stops. They sample every fourth frame, so a level held for less
+ * than four frames can be missed. */
+static void test_engine_meters(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    int16_t src[64], out[64 * 2];
+    uint32_t i, v;
+    int32_t err;
+
+    for (i = 0; i < 64; i++)
+        src[i] = (int16_t)(i & 1 ? -10000 : 10000);
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    p.gain = 2048;
+    s = ari_engine_open_stream(&e, &p, &err);
+    ari_engine_set(&e, o->id, ARI_A_GAIN, 2048);
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_PEAK_LEFT, &v) == 0 && v == 5000);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_PEAK_RIGHT, &v) == 0 && v == 5000);
+    CHECK(ari_engine_get(&e, o->id, ARI_A_PEAK_LEFT, &v) == 0 && v == 2500);
+    memset(src, 0, sizeof(src));
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_PEAK_LEFT, &v) == 0 && v < 5000 && v > 4000);
+    CHECK(ari_engine_get(&e, o->id, ARI_A_PEAK_LEFT, &v) == 0 && v < 2500 && v > 2000);
+    ari_engine_free(&e, 1);
+}
+
+/* Freeing with the rings kept leaves them untouched: a client may already
+ * have freed a ring the shell marked closed. */
+static void test_engine_keep_rings(void)
+{
+    struct ari_engine e;
+    struct ari_stream_params p = params(ARI_FMT_S16_MONO, 8000);
+    struct ari_stream *s;
+    struct ari_ring *r, copy;
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    add_out(&e, 8000, 64);
+    s = ari_engine_open_stream(&e, &p, &err);
+    r = s->ring;
+    r->server_flags = ARI_RING_CLOSED;
+    copy = *r;
+    ari_engine_free(&e, 0);
+    CHECK(memcmp(&copy, r, sizeof(copy)) == 0);
+    CHECK(allocs == 1);
+    t_free(NULL, r);
+}
+
+/* An output with no streams writes silence. */
+static void test_engine_silence(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    int16_t out[64 * 2];
+    uint32_t i;
+    int ok = 1;
+
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 8000, 64);
+    memset(out, 0x55, sizeof(out));
+    mix_into(&e, o, out);
+    for (i = 0; i < 64 * 2; i++)
+        ok &= out[i] == 0;
+    CHECK(ok);
+    ari_engine_free(&e, 1);
+}
+
 /* Master gain splits its multiply: check it against 64-bit arithmetic. */
 static void test_engine_master(void)
 {
@@ -488,6 +563,9 @@ int main(void)
     test_engine_notify();
     test_engine_overload();
     test_engine_fast_step();
+    test_engine_silence();
+    test_engine_meters();
+    test_engine_keep_rings();
     test_engine_master();
     if (!test_failures)
         printf("test_engine: all passed\n");

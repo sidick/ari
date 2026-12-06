@@ -163,7 +163,8 @@ struct ari_engine {
 
 void ari_engine_init(struct ari_engine *e, const struct ari_core_ops *ops);
 /* Free everything. With free_rings false, streams' rings are left to their
- * clients (forced quit, docs/api.md). */
+ * clients and not touched (forced quit, docs/api.md): the caller marks them
+ * ARI_RING_CLOSED first. The same holds for close_stream's free_ring. */
 void ari_engine_free(struct ari_engine *e, int free_rings);
 
 /* Outputs. `info` is what the driver answered; state is ARI_ST_ACTIVE,

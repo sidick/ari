@@ -53,6 +53,9 @@ struct server {
     struct ari_driver *drv;
     struct ari_output *out;
     ULONG last_scan_us;
+    ULONG seconds;              /* run time, for the exit report */
+    ULONG busy_ms, busy_us;     /* time spent mixing: ms, and us below 1 ms */
+    ULONG passes;
     UBYTE quit;
 };
 

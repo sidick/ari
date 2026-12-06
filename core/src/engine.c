@@ -144,6 +144,10 @@ static uint32_t scaled_peak(uint32_t peak, int16_t gain)
 
 #define ABS(v) ((uint32_t)((v) < 0 ? -(v) : (v)))
 
+/* The meters look at every METER_STRIDE-th frame: enough for a level
+ * display, at a quarter of the cost of a full scan in every pass. */
+#define METER_STRIDE 4
+
 /* Peak of `frames` source frames, per channel, at 16-bit scale. */
 static void source_peak(const void *data, uint32_t format, uint32_t frames,
                         uint32_t *pl, uint32_t *pr)
@@ -154,14 +158,14 @@ static void source_peak(const void *data, uint32_t format, uint32_t frames,
         const int8_t *p = data;
 
         if (is_stereo(format))
-            for (i = 0; i < frames; i++, p += 2) {
-                if ((a = ABS(p[0])) > l)
+            for (i = 0; i < frames; i += METER_STRIDE) {
+                if ((a = ABS(p[2 * i])) > l)
                     l = a;
-                if ((a = ABS(p[1])) > r)
+                if ((a = ABS(p[2 * i + 1])) > r)
                     r = a;
             }
         else
-            for (i = 0; i < frames; i++)
+            for (i = 0; i < frames; i += METER_STRIDE)
                 if ((a = ABS(p[i])) > l)
                     l = a;
         l <<= 8;
@@ -170,14 +174,14 @@ static void source_peak(const void *data, uint32_t format, uint32_t frames,
         const int16_t *p = data;
 
         if (is_stereo(format))
-            for (i = 0; i < frames; i++, p += 2) {
-                if ((a = ABS(p[0])) > l)
+            for (i = 0; i < frames; i += METER_STRIDE) {
+                if ((a = ABS(p[2 * i])) > l)
                     l = a;
-                if ((a = ABS(p[1])) > r)
+                if ((a = ABS(p[2 * i + 1])) > r)
                     r = a;
             }
         else
-            for (i = 0; i < frames; i++)
+            for (i = 0; i < frames; i += METER_STRIDE)
                 if ((a = ABS(p[i])) > l)
                     l = a;
     }
@@ -490,10 +494,10 @@ void ari_engine_close_stream(struct ari_engine *e, struct ari_stream *s, int fre
         }
     }
     ari_engine_post(e, ARI_OBJ_STREAM, s->id, ARI_EV_REMOVED);
+    /* A ring that is kept is not touched: the shell has marked it closed,
+     * and its client may free it at any time after that. */
     if (free_ring)
         e->ops->free(e->ops->ctx, s->ring);
-    else
-        s->ring->server_flags |= ARI_RING_CLOSED;
     e->ops->free(e->ops->ctx, s);
 }
 
@@ -652,6 +656,25 @@ static int32_t master(int32_t acc, uint16_t gain)
     return (acc >> 12) * gain + (((acc & 0xfff) * gain) >> 12);
 }
 
+static void write_silence(const struct ari_output *o, const struct ari_out_block *blk)
+{
+    uint32_t q = o->quantum, i;
+
+    switch (o->layout) {
+    case ARI_OUT_S16_STEREO:
+        memset(blk->plane[0], 0, q * 4);
+        break;
+    case ARI_OUT_S8_SPLIT:
+        memset(blk->plane[0], 0, q);
+        memset(blk->plane[1], 0, q);
+        break;
+    case ARI_OUT_PAULA14:
+        for (i = 0; i < 4; i++)
+            memset(blk->plane[i], 0, q);
+        break;
+    }
+}
+
 void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
                     const struct ari_out_block *blk)
 {
@@ -661,13 +684,26 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
     struct ari_stream *s;
     uint8_t level;
 
-    memset(acc, 0, q * 2 * sizeof(int32_t));
-    for (s = e->streams; s; s = s->next) {
-        if (s->out != o)
-            continue;
-        nstreams++;
-        mix_stream(e, s, acc, q);
+    for (s = e->streams; s; s = s->next)
+        if (s->out == o)
+            nstreams++;
+    if (!nstreams) {
+        /* Nothing to mix: silence, without the output stage. */
+        write_silence(o, blk);
+        o->peak_l = meter(o->peak_l, 0, o->meter_k);
+        o->peak_r = meter(o->peak_r, 0, o->meter_k);
+        o->last_pass_us = e->ops->now_us(e->ops->ctx) - t0;
+        level = o->overload.level;
+        ari_overload_pass(&o->overload, o->last_pass_us, o->quantum_us, 0);
+        if (o->overload.level != level)
+            ari_engine_post(e, ARI_OBJ_OUTPUT, o->id, ARI_EV_STATE);
+        return;
     }
+
+    memset(acc, 0, q * 2 * sizeof(int32_t));
+    for (s = e->streams; s; s = s->next)
+        if (s->out == o)
+            mix_stream(e, s, acc, q);
 
     if (o->mute || o->gain != 4096) {
         uint16_t g = o->mute ? 0 : o->gain;
@@ -675,7 +711,7 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         for (i = 0; i < q * 2; i++)
             acc[i] = master(acc[i], g);
     }
-    for (i = 0; i < q; i++) {
+    for (i = 0; i < q; i += METER_STRIDE) {
         int32_t l = acc[2 * i] >> ARI_MIX_SHIFT, r = acc[2 * i + 1] >> ARI_MIX_SHIFT;
         uint32_t al = (uint32_t)(l < 0 ? -l : l), ar = (uint32_t)(r < 0 ? -r : r);
 

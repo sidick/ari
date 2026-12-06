@@ -1,0 +1,118 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Phase 1 integration test on a Copperline machine (default bench-030):
+# the server with the file output, AriPlay with a WAV and an 8SVX, AriCtl
+# LIST, SET, WATCH and QUIT, a player stopped with Ctrl-C, and a forced
+# quit. Checks the transcript, and that the WAV played alone comes out of
+# the file output byte for byte.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/itest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(-8000 * math.sin(2 * math.pi * 882 * i / r))) for i in range(r))
+open(f'{run}/tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+r = 11025
+body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / r)) & 0xff for i in range(r))
+form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', r, 0, 0, r, 1, 0, 0x10000) +
+        b'BODY' + struct.pack('>I', len(body)) + body)
+open(f'{run}/tone.8svx', 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+EOF
+
+rm -f "$run/out.wav"
+cat > "$run/itest" <<'EOF'
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=file FILE=ARI:run/out.wav
+Wait 1
+Run >NIL: ARI:amiga/tools/AriCtl >ARI:run/watch.txt WATCH
+Wait 1
+Echo "== play WAV"
+ARI:amiga/tools/AriPlay ARI:run/tone.wav
+Echo "rc=$RC"
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/play2.txt ARI:run/tone.8svx GAIN=50 LOOP
+Wait 1
+Echo "== list"
+ARI:amiga/tools/AriCtl LIST
+Echo "== set"
+ARI:amiga/tools/AriCtl SET ID=4 GAIN=1000
+ARI:amiga/tools/AriCtl LIST
+Echo "== quit refused"
+ARI:amiga/tools/AriCtl QUIT
+Echo "rc=$RC"
+Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay
+Break $pp C
+Wait 2
+Echo "== after break"
+ARI:amiga/tools/AriCtl LIST
+Echo "== forced quit"
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/play3.txt ARI:run/tone.8svx LOOP
+Wait 1
+ARI:amiga/tools/AriCtl QUIT FORCE
+Echo "rc=$RC"
+Wait 2
+Status COMMAND=ARI:amiga/tools/AriPlay
+Echo "== server"
+Type ARI:run/srv.txt
+Echo "== watch"
+Type ARI:run/watch.txt
+Echo "== play2"
+Type ARI:run/play2.txt
+Echo "== play3"
+Type ARI:run/play3.txt
+EOF
+
+"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/itest | tee "$run/itest.txt"
+
+python3 - "$run" <<'EOF'
+import struct, sys
+run = sys.argv[1]
+t = open(f'{run}/itest.txt').read()
+fail = []
+def expect(s):
+    if s not in t:
+        fail.append(f'transcript lacks: {s!r}')
+expect('== play WAV\nrc=0')
+expect('stream 4 "tone.8svx"')
+expect('gain 1000 pan 0')
+expect('AriCtl: streams are open (QUIT FORCE quits anyway)\nrc=5')
+expect('== forced quit\nrc=0')
+expect(' added stream 3')
+expect(' changed stream 4')
+expect(' removed stream 4')
+expect(' quit objects 0')
+expect('AriPlay: ***Break')
+expect('AriPlay: write: the stream was closed by the server')
+if 'stream 4' in t.split('== after break')[1].split('== forced quit')[0]:
+    fail.append('the broken stream is still listed')
+if t.split('== server')[0].rstrip().endswith('AriPlay'):
+    fail.append('a player is still running after the forced quit')
+
+w = open(f'{run}/out.wav', 'rb').read()
+tone = open(f'{run}/tone.wav', 'rb').read()[44:]
+size = struct.unpack('<I', w[40:44])[0]
+if size != len(w) - 44:
+    fail.append(f'out.wav header size {size}, data {len(w) - 44}')
+i = w[44:].find(tone[:400])
+if i < 0 or w[44 + i:44 + i + len(tone)] != tone or any(w[44:44 + i]):
+    fail.append('the WAV played alone is not in out.wav byte for byte after silence')
+
+for f in fail:
+    print('itest: FAIL:', f)
+print('itest: PASS' if not fail else f'itest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

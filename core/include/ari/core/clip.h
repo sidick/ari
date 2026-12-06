@@ -7,7 +7,12 @@
 
 #include <stdint.h>
 
-/* Clip a 32-bit mix accumulator to the signed 16-bit sample range. */
-int16_t ari_clip16(int32_t sample);
+/* Clip a 32-bit mix accumulator to the signed 16-bit sample range. Inline:
+ * the output stages call it for every sample. */
+static inline int16_t ari_clip16(int32_t sample)
+{
+    return sample > INT16_MAX ? INT16_MAX
+         : sample < INT16_MIN ? INT16_MIN : (int16_t)sample;
+}
 
 #endif

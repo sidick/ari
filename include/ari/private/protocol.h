@@ -18,6 +18,7 @@
 
 #include <exec/ports.h>
 #include <exec/tasks.h>
+#include <proto/exec.h>
 #include <utility/tagitem.h>
 #include <libraries/ari.h>
 
@@ -45,5 +46,53 @@ struct AriCommand {
     struct TagItem *ac_Tags;    /* command tag list, may be NULL */
     APTR    ac_Result;          /* reply: e.g. the struct AriRing * of a new stream */
 };
+
+/* A zeroed command, ready for its arguments. */
+static inline void ari_init_command(struct AriCommand *cmd)
+{
+    UBYTE *p = (UBYTE *)cmd;
+    ULONG i;
+
+    for (i = 0; i < sizeof(*cmd); i++)
+        p[i] = 0;
+}
+
+/* Send cmd to the server and wait for its reply; returns the reply's
+ * ac_Error, or ARIERR_NOSERVER. The reply port lives on the stack and uses
+ * SIGB_SINGLE, the exec convention for a synchronous call, so a call
+ * allocates nothing. */
+static inline LONG ari_send_command(struct AriCommand *cmd, UWORD command)
+{
+    struct MsgPort reply, *port;
+
+    reply.mp_Node.ln_Type = NT_MSGPORT;
+    reply.mp_Node.ln_Name = NULL;
+    reply.mp_Flags = PA_SIGNAL;
+    reply.mp_SigBit = SIGB_SINGLE;
+    reply.mp_SigTask = FindTask(NULL);
+    reply.mp_MsgList.lh_Head = (struct Node *)&reply.mp_MsgList.lh_Tail;
+    reply.mp_MsgList.lh_Tail = NULL;
+    reply.mp_MsgList.lh_TailPred = (struct Node *)&reply.mp_MsgList.lh_Head;
+    SetSignal(0, SIGF_SINGLE);
+
+    cmd->ac_Message.mn_Node.ln_Type = NT_MESSAGE;
+    cmd->ac_Message.mn_ReplyPort = &reply;
+    cmd->ac_Message.mn_Length = sizeof(*cmd);
+    cmd->ac_Version = ARI_PROTOCOL_VERSION;
+    cmd->ac_Command = command;
+    cmd->ac_Error = ARIERR_OK;
+    if (!cmd->ac_Task)          /* a caller may act for another task */
+        cmd->ac_Task = reply.mp_SigTask;
+    Forbid();
+    port = FindPort((STRPTR)ARI_PORTNAME);
+    if (port)
+        PutMsg(port, &cmd->ac_Message);
+    Permit();
+    if (!port)
+        return ARIERR_NOSERVER;
+    WaitPort(&reply);
+    GetMsg(&reply);
+    return cmd->ac_Error;
+}
 
 #endif /* ARI_PRIVATE_PROTOCOL_H */
