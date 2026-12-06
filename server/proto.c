@@ -126,7 +126,7 @@ static void copy_string(STRPTR dst, ULONG len, const char *src)
 static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
 {
     struct TagItem *tags = cmd->ac_Tags, *t;
-    ULONG id = cmd->ac_Arg[0], len = GetTagData(ARIA_BufferLen, 0, tags), count = 0;
+    ULONG id = cmd->ac_Arg[0], len = 0, count = 0;
     uint32_t type;
     void *obj = ari_engine_find(&srv->engine, id, &type);
 
@@ -134,9 +134,12 @@ static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
         return ARIERR_NOOBJECT;
     while ((t = NextTagItem(&tags))) {
         switch (t->ti_Tag) {
-        case ARIA_Error: case ARIA_BufferLen:
+        case ARIA_Error:
             break;
-        /* Strings need a buffer: ARIA_BufferLen earlier in the list. */
+        /* Strings need a buffer: the last ARIA_BufferLen before them. */
+        case ARIA_BufferLen:
+            len = t->ti_Data;
+            break;
         case ARIA_Name: case ARIA_Reason:
             if (len && t->ti_Data) {
                 copy_string((STRPTR)t->ti_Data, len,

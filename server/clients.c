@@ -16,8 +16,26 @@
 
 #include "server.h"
 
-/* Is task t, with these stack bounds, in exec's task lists? Under Forbid(). */
-int task_exists(struct Task *t, APTR lower, APTR upper)
+/* Something about a task that stays put while it runs, beside its stack:
+ * a Shell runs each command on a new stack and a new seglist, and a
+ * library may run a task on a stack of its own for a while (OS 3.2's
+ * layout.gadget lays out and draws on one, which can take seconds). */
+APTR task_ident(struct Task *t)
+{
+    if (t->tc_Node.ln_Type == NT_PROCESS) {
+        struct Process *pr = (struct Process *)t;
+
+        if (pr->pr_CLI)
+            return (APTR)((struct CommandLineInterface *)BADDR(pr->pr_CLI))->cli_Module;
+        return (APTR)pr->pr_SegList;
+    }
+    return t->tc_Node.ln_Name;
+}
+
+/* Is task t, as recorded when it opened something, still in exec's task
+ * lists? It is the same task if it has the identity recorded and, if that
+ * is not enough to tell, the same stack. */
+int task_exists(struct Task *t, APTR lower, APTR upper, APTR ident)
 {
     struct Node *n;
     int found = 0;
@@ -32,14 +50,15 @@ int task_exists(struct Task *t, APTR lower, APTR upper)
             found = n == &t->tc_Node;
     }
     if (found)
-        found = t->tc_SPLower == lower && t->tc_SPUpper == upper;
+        found = task_ident(t) == ident &&
+                (ident || (t->tc_SPLower == lower && t->tc_SPUpper == upper));
     Permit();
     return found;
 }
 
 int client_alive(struct client *c)
 {
-    if (!c->dead && !task_exists(c->task, c->sp_lower, c->sp_upper))
+    if (!c->dead && !task_exists(c->task, c->sp_lower, c->sp_upper, c->ident))
         c->dead = 1;
     return !c->dead;
 }
@@ -52,8 +71,8 @@ struct client *client_get(struct server *srv, struct Task *task)
 
     for (c = (struct client *)srv->clients.mlh_Head; c->node.mln_Succ;
          c = (struct client *)c->node.mln_Succ)
-        if (c->task == task && !c->dead && c->sp_lower == task->tc_SPLower &&
-            c->sp_upper == task->tc_SPUpper) {
+        if (c->task == task && !c->dead && c->ident == task_ident(task) &&
+            c->sp_lower == task->tc_SPLower && c->sp_upper == task->tc_SPUpper) {
             c->handles++;
             return c;
         }
@@ -63,6 +82,7 @@ struct client *client_get(struct server *srv, struct Task *task)
     c->task = task;
     c->sp_lower = task->tc_SPLower;
     c->sp_upper = task->tc_SPUpper;
+    c->ident = task_ident(task);
     c->handles = 1;
     name = task->tc_Node.ln_Name;
     for (i = 0; name && name[i] && i < (int)sizeof(c->name) - 1; i++)
@@ -145,7 +165,7 @@ void notify_deliver(void *ctx, struct ari_notify *n)
     }
     if (n->by_signal) {
         /* The signalled task need not be the client's own. */
-        if (task_exists(sn->task, sn->task_lower, sn->task_upper))
+        if (task_exists(sn->task, sn->task_lower, sn->task_upper, sn->task_ident))
             Signal(sn->task, sn->sigmask);
         return;
     }
@@ -197,6 +217,7 @@ struct notify *notify_add(struct server *srv, struct client *c, struct TagItem *
     if (task) {
         sn->task_lower = task->tc_SPLower;
         sn->task_upper = task->tc_SPUpper;
+        sn->task_ident = task_ident(task);
     }
     sn->sigmask = task ? 1UL << bit : 0;
     sn->n = ari_engine_add_notify(&srv->engine, c, sn, events, types, task != NULL);

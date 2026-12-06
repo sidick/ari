@@ -26,6 +26,7 @@ struct client {
     struct MinNode node;
     struct Task *task;
     APTR sp_lower, sp_upper;    /* with the address, tell a new task from the old */
+    APTR ident;                 /* task_ident() */
     ULONG handles;              /* streams and notify handles still open */
     UBYTE dead;
     char name[32];              /* the task's name, for ARIA_Owner */
@@ -56,7 +57,8 @@ struct notify {
     struct client *client;
     struct MsgPort *port;       /* message handles */
     struct Task *task;          /* signal handles */
-    APTR task_lower, task_upper; /* its stack bounds, as for clients */
+    APTR task_lower, task_upper; /* its stack bounds and identity, as for clients */
+    APTR task_ident;
     ULONG sigmask;
     struct AriNotifyMessage msg;
 };
@@ -89,7 +91,8 @@ struct server {
 struct client *client_get(struct server *srv, struct Task *task);
 void client_put(struct server *srv, struct client *c);
 int client_alive(struct client *c);
-int task_exists(struct Task *t, APTR lower, APTR upper);
+APTR task_ident(struct Task *t);
+int task_exists(struct Task *t, APTR lower, APTR upper, APTR ident);
 void clients_scan(struct server *srv);
 void notify_deliver(void *ctx, struct ari_notify *n);
 void notify_replied(struct server *srv, struct AriNotifyMessage *m);

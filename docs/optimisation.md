@@ -37,6 +37,8 @@ with `mixbench` or `enginebench`, before and after.
 | The Toccata's own cost while held | `toccata.library` feeding the FIFO: about 10% at 22,050 Hz, 20% at 44.1 kHz. ARI frees the card when idle; the hold time could be tuned | `phase3.md` |
 | Thin 68030/50 margin | Four streams 61%, 28 kHz 14-bit 48%, dither 44% | `phase0/verdict.md`, "Risks" |
 | `adjust_pri` walks exec's ready list under `Disable()` on every wake with streams open | Usually stops at the first entry; not measured | `server/main.c` |
+| Paula and null with three 22,050 Hz streams on a 68030/50 | Server 47.6% of the CPU (`mixsrv.txt` in `scripts/mixertest`); with it, AriMixer at priority 0 takes about 2 s to build its window again (hide and show, a stream added) | `scripts/mixertest` |
+| AriMixer rebuilds the whole window for a stream added or removed | Every gadget is made and laid out again; adding or removing one row in place would avoid it | `tools/arimixer.c` |
 
 ## Test tooling
 

@@ -135,7 +135,8 @@ coming and going; it returns 0 at the end or on an error, which it stores
 in `err` (may be NULL), so "no objects" and "no server" differ.
 `AriGetAttrsA` fills each tag's `ti_Data` pointer and returns how many it
 understood, and reports errors through `ARIA_Error` in the same list; string attributes are copied into a buffer of
-`ARIA_BufferLen` bytes given earlier in the same list.
+`ARIA_BufferLen` bytes given earlier in the same list (the last one
+before it, so strings of different lengths can share a list).
 `AriSetAttrsA` changes the settable ones (gain, pan, mute, priority,
 output, name, release) and fails with `ARIERR_READONLY` on others.
 
@@ -201,13 +202,18 @@ handle gets; `AriRemNotify()` is still called.
 ## Client and server lifetime
 
 - The server allocates and owns every ring; a client holds a handle.
-- Every stream and notify handle records its opening task, by address
-  and stack bounds (`tc_SPLower`, `tc_SPUpper`), so a new task that
-  reuses the address does not pass as the old one. Immediately before
-  each signal or notification message, and once a second for every
-  handle, the server checks under `Forbid()` that the task is still in
-  exec's task lists; streams and handles of tasks that have gone are
-  closed and their rings freed. A client must call `AriRemNotify()`
+- Every stream and notify handle records its opening task, by address,
+  stack bounds (`tc_SPLower`, `tc_SPUpper`) and identity: for a Shell
+  process the command it is running (`cli_Module`), for another process
+  its `pr_SegList`, for a task its name. A new task that reuses the
+  address does not pass as the old one, nor does a Shell's next command.
+  A task with its identity on another stack is the same task (OS 3.2's
+  `layout.gadget` lays out and draws on a stack of its own); the stack
+  bounds decide only when the identity is null. Immediately before each
+  signal or notification message, and once a second for every handle,
+  the server checks under `Forbid()` that the task is still in exec's
+  task lists; streams and handles of tasks that have gone are closed and
+  their rings freed. A client must call `AriRemNotify()`
   before deleting the port it gave. A client that crashes while writing
   a ring can still corrupt that ring.
 - The server never frees a ring whose owning task still exists unless that

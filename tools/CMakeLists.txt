@@ -9,5 +9,9 @@
 add_executable(AriPlay ariplay.c)
 target_link_libraries(AriPlay PRIVATE ari_core ari_api)
 
-add_executable(AriCtl arictl.c)
+add_executable(AriCtl arictl.c keep.c)
 target_link_libraries(AriCtl PRIVATE ari_core ari_api)
+
+# The mixer window, a ReAction commodity (OS 3.2, or 3.5/3.9).
+add_executable(AriMixer arimixer.c keep.c)
+target_link_libraries(AriMixer PRIVATE ari_core ari_api)

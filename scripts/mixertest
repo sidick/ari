@@ -1,0 +1,208 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# AriMixer on a Copperline machine (default bench-030, OS 3.2.2), driven
+# through Copperline's control server:
+# - without the ReAction classes it says so and fails cleanly;
+# - with the server on Paula, null and an output that fails, two players
+#   and the window open, screenshots are taken as it opens (mixer-1.png),
+#   after AriCtl changes a stream and the master gain (mixer-2.png) and
+#   after a third player starts (mixer-3.png): they are for review by eye;
+# - a click on a stream's Mute box mutes it in the server (at fixed
+#   coordinates: mixer-1.png shows where);
+# - the release hotkey releases Paula;
+# - Right-Amiga-S (Save stream settings) writes ENV: and ENVARC:;
+# - Right-Amiga-H hides the window and the popup hotkey brings it back
+#   where it was (a digest of its title bar);
+# - a second AriMixer leaves at once (the first is shown), and Ctrl-C
+#   ends the first.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/mixertest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+config="$root/build/machines/$machine/$machine.run.toml"
+mkdir -p "$run"
+[ -f "$config" ] || { echo "mixertest: run 'scripts/machine build $machine' first" >&2; exit 2; }
+[ -f "$run/tone.wav" ] && [ -f "$run/tone.8svx" ] ||
+    { echo "mixertest: run scripts/itest first (it makes the tones)" >&2; exit 2; }
+
+T=ARI:amiga/tools
+cat > "$run/mixertest" <<EOF
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Echo "== no classes"
+Assign LIBS: SYS:Classes REMOVE
+$T/AriMixer
+Echo "rc=\$RC"
+Assign LIBS: SYS:Classes ADD
+Run >NIL: ARI:amiga/server/ARI >ARI:run/mixsrv.txt OUTPUT=paula OUTPUT=null OUTPUT=nonesuch
+Wait 1
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone.wav LOOP GAIN=50
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone.8svx LOOP
+Wait 1
+Run >NIL: $T/AriMixer >ARI:run/mixer.txt "RELEASEKEY=ctrl alt r"
+Wait 6
+Echo >ARI:run/mixer-1 ""
+Wait 3
+Echo "== clicked"
+$T/AriCtl tone.wav
+$T/AriCtl tone.8svx GAIN=-6dB PAN=50 MUTE=YES
+$T/AriCtl MASTER=80
+Wait 3
+Echo >ARI:run/mixer-2 ""
+Wait 1
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone.wav NAME=third LOOP
+Wait 3
+Echo >ARI:run/mixer-3 ""
+Wait 10
+Echo "== release key"
+$T/AriCtl paula
+Echo "== saved"
+Type ENVARC:ARI/Streams
+Type ENV:ARI/Streams
+Echo "== second"
+$T/AriMixer
+Echo "rc=\$RC"
+Echo "== break"
+Status >ENV:mx COMMAND=$T/AriMixer
+Break \$mx C
+Wait 2
+Status COMMAND=$T/AriMixer
+Echo "rc=\$RC"
+$T/AriCtl QUIT FORCE
+EOF
+
+{
+    echo "; Written by scripts/mixertest"
+    echo "FailAt 21"
+    echo "Execute ARI:run/mixertest >ARI:run/out.txt"
+    echo "Echo >ARI:run/done \"rc=\$RC\""
+} > "$run/autorun"
+rm -f "$run/done" "$run/hide.txt" "$run/out.txt" "$run/mixer.txt" "$run/ccp.json" "$run"/mixer-[123] \
+    "$run"/mixer-[123].png
+
+copperline -c "$config" --cpu-clock 50 --no-jit --noaudio --control :0 \
+    --control-info "$run/ccp.json" >"$run/copperline.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+
+python3 - "$run" <<'EOF'
+import json, os, subprocess, sys, time
+run = sys.argv[1]
+info = f'{run}/ccp.json'
+for _ in range(100):
+    if os.path.exists(info) and os.path.getsize(info):
+        break
+    time.sleep(0.1)
+
+def ctl(method, params=None):
+    a = ['copperline-ctl', '--info', info, method]
+    if params is not None:
+        a.append(json.dumps(params))
+    r = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)
+    if 'error' in r:
+        sys.exit(f'mixertest: {method}: {r["error"]}')
+    return r['result']
+
+t = 5.0
+def until(path, limit=120):
+    """Runs the machine on, a second at a time, until the guest makes path."""
+    global t
+    while not os.path.exists(f'{run}/{path}'):
+        if t > limit:
+            sys.exit(f'mixertest: {path} did not appear by {limit} s')
+        t += 1
+        ctl('run_until', {'seconds': t})
+
+until('mixer-1')
+ctl('capture.screenshot', {'path': f'{run}/mixer-1.png'})
+# tone.wav's Mute box, the second row of output 1, where the window
+# opens on bench-030's Workbench screen (see mixer-1.png).
+ctl('input.mouse_to', {'x': 558, 'y': 98})
+# Intuition reads the button at vertical blank: frames between each step.
+ctl('run_until', {'seconds': t + 0.2})
+ctl('input.mouse', {'left': True})
+ctl('run_until', {'seconds': t + 0.5})
+ctl('input.mouse', {'left': False})
+ctl('run_until', {'seconds': t + 0.8})
+t += 1
+until('mixer-2')
+ctl('capture.screenshot', {'path': f'{run}/mixer-2.png'})
+until('mixer-3')
+ctl('capture.screenshot', {'path': f'{run}/mixer-3.png'})
+
+def chord(mods, key):
+    """Holds the qualifiers, taps the key, lets go; then runs 0.5 s on."""
+    global t
+    for m in mods:
+        ctl('input.key', {'rawkey': m, 'action': 'press'})
+    ctl('run_until', {'seconds': t + 0.1})
+    ctl('input.key', {'rawkey': key, 'action': 'tap'})
+    ctl('run_until', {'seconds': t + 0.3})
+    for m in reversed(mods):
+        ctl('input.key', {'rawkey': m, 'action': 'release'})
+    ctl('run_until', {'seconds': t + 0.5})
+    t += 0.5
+
+CTRL, LALT, RAMIGA = 0x63, 0x64, 0x67
+def title_bar():
+    return ctl('capture.region_digest', {'x': 100, 'y': 17, 'w': 400, 'h': 6})['digest']
+
+chord([CTRL, LALT], 0x13)       # Ctrl-Alt-R, the release hotkey
+chord([RAMIGA], 0x21)           # Save stream settings
+shown = title_bar()
+chord([RAMIGA], 0x25)           # Hide
+hidden = title_bar()
+chord([CTRL, LALT], 0x37)       # Ctrl-Alt-M, the popup hotkey
+# Building the window again takes a few seconds beside the server.
+back = t + 5
+while title_bar() != shown and t < back:
+    t += 0.5
+    ctl('run_until', {'seconds': t})
+if not (shown != hidden and title_bar() == shown):
+    open(f'{run}/hide.txt', 'w').write('fail')
+until('done')
+EOF
+
+kill $pid 2>/dev/null || true
+wait $pid 2>/dev/null || true
+cat "$run/out.txt"
+
+python3 - "$run" <<'EOF'
+import os, sys
+run = sys.argv[1]
+t = open(f'{run}/out.txt').read()
+fail = []
+def section(name):
+    return t.split(f'== {name}')[1].split('== ')[0] if f'== {name}' in t else ''
+s = section('no classes')
+if 'is missing' not in s or 'rc=20' not in s:
+    fail.append('without the classes AriMixer did not say so and fail')
+if '"tone.wav" (AriPlay): playing' not in section('clicked') or \
+   ' muted' not in section('clicked'):
+    fail.append('a click on the Mute box did not mute the stream')
+if 'paula (default): released' not in section('release key'):
+    fail.append('the release hotkey did not release Paula')
+saved = section('saved')
+if saved.count('"tone.wav" GAIN=') != 2 or saved.count('MUTE=YES') < 4:
+    fail.append('Save stream settings did not write both files')
+if os.path.exists(f'{run}/hide.txt'):
+    fail.append('Hide and the popup hotkey did not hide and show the window')
+if 'rc=0' not in section('second'):
+    fail.append('a second AriMixer did not leave quietly')
+if 'rc=5' not in section('break') or 'Process' in section('break'):
+    fail.append('Ctrl-C did not end AriMixer')
+if open(f'{run}/mixer.txt').read().replace('[CLI 4]', '').strip():
+    fail.append('AriMixer said: ' + open(f'{run}/mixer.txt').read().strip())
+for f in fail:
+    print(f'mixertest: FAIL: {f}')
+print(f'mixertest: {len(fail)} failures' if fail else
+      f'mixertest: PASS (screenshots for review: {run}/mixer-[123].png)')
+sys.exit(1 if fail else 0)
+EOF

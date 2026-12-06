@@ -41,6 +41,8 @@
 #include <ari/core/version.h>
 #include <ari/private/protocol.h>
 
+#include "keep.h"
+
 static const char version[] __attribute__((used)) =
     "$VER: AriCtl " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
@@ -50,15 +52,9 @@ enum { ARG_NAME, ARG_ID, ARG_GAIN, ARG_MASTER, ARG_MUTE, ARG_PAN, ARG_SET, ARG_L
        ARG_SAVE, ARG_USE, ARG_START, ARG_WATCH, ARG_RELEASE, ARG_RESUME, ARG_QUIT,
        ARG_FORCE, ARG_COUNT };
 
-#define STREAMS_ENV    "ENV:ARI/Streams"
-#define STREAMS_ENVARC "ENVARC:ARI/Streams"
-#define STREAMS_MAX    4096
 #define MAX_OBJECTS    128
 
 struct Library *AriBase;
-
-static struct ari_prefs prefs;
-static char text[STREAMS_MAX];
 
 static void fault(LONG err)
 {
@@ -101,18 +97,6 @@ static ULONG peak_pc(ULONG p)
     ULONG pc = (p * 100 + 16383) / 32767;
 
     return p && !pc ? 1 : pc;
-}
-
-/* A stream's name for matching and saving: its own, else its owner's. */
-static void stream_name(ULONG id, char name[ARI_NAME_LEN])
-{
-    char owner[ARI_NAME_LEN] = "";
-
-    name[0] = 0;
-    AriGetAttrs(id, ARIA_BufferLen, ARI_NAME_LEN, ARIA_Name, (ULONG)name,
-                ARIA_Owner, (ULONG)owner, TAG_DONE);
-    if (!name[0])
-        CopyMem(owner, name, ARI_NAME_LEN);
 }
 
 static void list_stream(ULONG id)
@@ -244,7 +228,7 @@ static ULONG targets(LONG *args, ULONG *ids, ULONG max, int *outputs)
     if (!want)
         return 0;
     while ((id = AriNextObject(ARIOT_STREAM, id, &err))) {
-        stream_name(id, name);
+        keep_stream_name(id, name);
         if (!ari_prefs_same_name(name, want))
             continue;
         if (n == max) {
@@ -374,99 +358,6 @@ static int set(LONG *args, const ULONG *ids, ULONG n, int outputs)
     return RETURN_OK;
 }
 
-static LONG read_file(const char *path, char *buf, LONG size)
-{
-    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
-    LONG n = 0;
-
-    if (fh) {
-        n = Read(fh, buf, size);
-        Close(fh);
-    }
-    return n < 0 ? 0 : n;
-}
-
-/* Writes path through path.new, so a failed write leaves the old file. */
-static int write_file(const char *dir, const char *path, const char *buf, LONG len)
-{
-    BPTR lock = Lock((STRPTR)dir, SHARED_LOCK), fh;
-    char tmp[32];
-    LONG n = -1, err = 0, i;
-
-    if (!lock)
-        lock = CreateDir((STRPTR)dir);
-    if (lock)
-        UnLock(lock);
-    for (i = 0; path[i]; i++)
-        tmp[i] = path[i];
-    CopyMem(".new", tmp + i, 5);
-    fh = Open((STRPTR)tmp, MODE_NEWFILE);
-    if (fh) {
-        n = Write(fh, (APTR)buf, len);
-        if (n != len)
-            err = IoErr();
-        Close(fh);
-    } else {
-        err = IoErr();
-    }
-    if (n == len) {
-        DeleteFile((STRPTR)path);
-        if (Rename((STRPTR)tmp, (STRPTR)path))
-            return 1;
-        err = IoErr();
-    }
-    DeleteFile((STRPTR)tmp);
-    PrintFault(err ? err : ERROR_DISK_FULL, (STRPTR)path);
-    return 0;
-}
-
-/* The picked streams' gain and mute into one Streams file, keeping its
- * other entries. 0 on failure, said. */
-static int keep_in(const char *dir, const char *path, const ULONG *ids, ULONG n)
-{
-    ULONG i, len, kept = 0;
-    char line[64];
-
-    ari_prefs_init(&prefs);
-    len = (ULONG)read_file(path, text, STREAMS_MAX);
-    if (len == STREAMS_MAX) {
-        Printf((STRPTR)"AriCtl: %s is longer than %ld bytes; it is left alone\n", (ULONG)path,
-               (LONG)STREAMS_MAX - 1);
-        return 0;
-    }
-    i = ari_prefs_parse_streams(&prefs, text, len, line);
-    if (i) {
-        Printf((STRPTR)"AriCtl: %s line %lu: %s; the file is left alone\n", (ULONG)path, i,
-               (ULONG)line);
-        return 0;
-    }
-    for (i = 0; i < n; i++) {
-        char name[ARI_NAME_LEN];
-        ULONG gain = ARI_GAIN_UNITY, mute = 0;
-
-        stream_name(ids[i], name);
-        if (!name[0])
-            continue;
-        AriGetAttrs(ids[i], ARIA_Gain, (ULONG)&gain, ARIA_Mute, (ULONG)&mute, TAG_DONE);
-        if (!ari_prefs_set_stream(&prefs, name, 1, gain, 1, (int)mute)) {
-            Printf((STRPTR)"AriCtl: %s: at most %ld streams are kept\n", (ULONG)path,
-                   (LONG)ARI_PREFS_STREAMS);
-            return 0;
-        }
-        kept++;
-    }
-    if (!kept) {
-        PutStr((STRPTR)"AriCtl: no named streams to keep\n");
-        return 0;
-    }
-    len = ari_prefs_write_streams(&prefs, text, STREAMS_MAX);
-    if (len >= STREAMS_MAX) {
-        Printf((STRPTR)"AriCtl: %s would be too long\n", (ULONG)path);
-        return 0;
-    }
-    return write_file(dir, path, text, (LONG)len);
-}
-
 /* SAVE and USE: the picked streams' gain and mute (every stream's if none
  * was picked) into the Streams prefs the server applies when a stream of
  * that name opens; SAVE into ENVARC: as well as ENV:. */
@@ -474,6 +365,7 @@ static int keep(LONG *args, const ULONG *ids, ULONG n, int outputs)
 {
     ULONG all[MAX_OBJECTS], id = 0;
     LONG err = 0;
+    char msg[KEEP_MSG_LEN];
 
     if (outputs) {
         PutStr((STRPTR)"AriCtl: SAVE and USE keep stream settings; outputs are set in "
@@ -495,10 +387,10 @@ static int keep(LONG *args, const ULONG *ids, ULONG n, int outputs)
         }
         ids = all;
     }
-    if (args[ARG_SAVE] && !keep_in("ENVARC:ARI", STREAMS_ENVARC, ids, n))
+    if (!keep_streams(ids, n, args[ARG_SAVE] != 0, msg)) {
+        Printf((STRPTR)"AriCtl: %s\n", (ULONG)msg);
         return RETURN_ERROR;
-    if (!keep_in("ENV:ARI", STREAMS_ENV, ids, n))
-        return RETURN_ERROR;
+    }
     return RETURN_OK;
 }
 

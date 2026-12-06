@@ -11,9 +11,10 @@
 # from ENV:ARI/Streams read at start and live, owners named for their
 # commands, Ctrl-C breaking a blocking write and drain, and AriCtl's
 # forms: objects by name, gains in percent and decibels, MASTER, SAVE to
-# ENVARC: and ENV:, an unknown name refused, START. IDs are fixed by the order objects are made in: each AriPlay
-# makes a stream and a notify handle. Checks the transcript, and that the WAV played alone comes out of
-# the file output byte for byte.
+# ENVARC: and ENV:, an unknown name refused, START. IDs are fixed by the
+# order objects are made in: each AriPlay makes a stream and a notify
+# handle. Checks the transcript, and that the WAV played alone comes out
+# of the file output byte for byte.
 #
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/itest [MACHINE]
