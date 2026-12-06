@@ -1,0 +1,39 @@
+; audio.device allocation scenarios for docs/phase0/audio-device.md.
+; Run with: scripts/machine run bench-030 Execute ARI:amiga/proto/adprobe-scenarios
+; A (holder) runs in the background with its log in a file; B (thief) runs
+; in the foreground. Times are E-clock milliseconds, shared by both.
+
+Echo "== 1: A holds at -50 with a lock, B allocates at 0; A frees 500 ms after the steal"
+Run ARI:amiga/proto/adprobe >ARI:run/a1.txt hold -50 lock 500 5000
+Wait 1
+ARI:amiga/proto/adprobe steal 0 300
+Wait 2
+Type ARI:run/a1.txt
+
+Echo "== 2: A holds at -50 with a lock, B allocates at equal precedence -50"
+Run ARI:amiga/proto/adprobe >ARI:run/a2.txt hold -50 lock 0 2000
+Wait 1
+ARI:amiga/proto/adprobe steal -50 300
+Wait 3
+Type ARI:run/a2.txt
+
+Echo "== 3: A holds at -50 without a lock, B allocates at 0"
+Run ARI:amiga/proto/adprobe >ARI:run/a3.txt hold -50 nolock 0 2000
+Wait 1
+ARI:amiga/proto/adprobe steal 0 300
+Wait 3
+Type ARI:run/a3.txt
+
+Echo "== 4: A holds at 127 with a lock, B allocates at 126"
+Run ARI:amiga/proto/adprobe >ARI:run/a4.txt hold 127 lock 0 2000
+Wait 1
+ARI:amiga/proto/adprobe steal 126 300
+Wait 3
+Type ARI:run/a4.txt
+
+Echo "== 5: A holds at -50 with a lock and takes 3 s to free; B allocates at 0 with ADIOF_NOWAIT"
+Run ARI:amiga/proto/adprobe >ARI:run/a5.txt hold -50 lock 3000 8000
+Wait 1
+ARI:amiga/proto/adprobe steal 0 300
+Wait 2
+Type ARI:run/a5.txt
