@@ -23,7 +23,7 @@
 #include <stdint.h>
 
 #define ARI_MIX_SHIFT 12
-#define ARI_GAIN_UNITY (1 << ARI_MIX_SHIFT)  /* gain is Q12: 4096 = 1.0, max ~8.0 */
+#define ARI_MIX_UNITY (1 << ARI_MIX_SHIFT)  /* gain is Q12: 4096 = 1.0, max ~8.0 */
 
 struct ari_mix_src {
     const void *data;   /* interleaved samples: int16_t or int8_t, mono or stereo */

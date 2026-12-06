@@ -327,7 +327,7 @@ int main(int argc, char **argv)
     g_sine.data = sine;
     g_sine.pos = 0;
     g_sine.step = 0;
-    g_sine.gain_l = g_sine.gain_r = ARI_GAIN_UNITY;
+    g_sine.gain_l = g_sine.gain_r = ARI_MIX_UNITY;
 
     for (i = 0; i < nload; i++) {
         fill_noise(noise[i], 44100 * 4, 200 + i);

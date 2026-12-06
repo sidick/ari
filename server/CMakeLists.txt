@@ -5,7 +5,10 @@
 # The server program, C:ARI.
 
 add_executable(ARI
+    clients.c
     main.c
+    output.c
+    proto.c
 )
 
 target_link_libraries(ARI PRIVATE ari_core)
