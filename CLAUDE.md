@@ -21,8 +21,9 @@ Manifests live in `machines/`; AmiBake itself stays unmodified.
 Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 020+ instructions (`muls.l`, `bfextu`) as `.short`.
 
-Phase 0 plan and records: `docs/phase0/`. `targets.md` there is fixed; changes
-to a target go in `verdict.md` with the reason.
+Phase 0 is complete (go); records in `docs/phase0/`, summary in `verdict.md`.
+`targets.md` there is fixed; changes to a target go in `verdict.md` with the
+reason. `machines/ahi-030` is `bench-030` plus AHI 4.18.
 
 `scripts/toolchain` runs a command in the pinned AmigaPorts GCC 16.2 image. The
 image has CMake and Make but no Ninja. `/opt/amiga` on this machine holds an
@@ -37,6 +38,12 @@ older GCC 6.5.0b; do not build with it.
   and every change to it needs a host test in `tests/`.
 - Integer only on m68k. The Amiga build is `-m68020-60 -msoft-float`; mixer
   arithmetic stays within 16x16->32 and 32x32->32 multiplies.
+- Licence MPL-2.0: every new source file (C, CMake, Python, scripts) starts
+  with the Exhibit A notice, as the existing files do. Never copy AHI's
+  headers into the repository; use the toolchain SDK's.
+- Paula channels 0 and 3 are left, 1 and 2 right: Copperline's Paula and
+  `audio.device`'s allocation masks agree. Not yet checked on real hardware
+  (`docs/phase0/verdict.md`).
 - Commit messages follow Conventional Commits; release-please will be added
   after the first release. The version lives in `project()` in the top-level
   `CMakeLists.txt`.

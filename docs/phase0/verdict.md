@@ -1,0 +1,95 @@
+# Phase 0 verdict
+
+Written 6 Dec 2026 at the end of Phase 0. The targets in `targets.md` were
+fixed before any measurement and are not edited; this file records what was
+found against them.
+
+## Verdict: go
+
+The stop condition passes under the margin rule, the Paula output meets its
+latency target, and none of the facts Phase 0 had to settle changes the
+design. Every figure is from Copperline (and volamos for the mixer); the key
+numbers are repeated on real hardware before release.
+
+## Targets against results
+
+| Target | Result | Status | Record |
+| --- | --- | --- | --- |
+| Stop condition: 2 × 16-bit stereo to 22 kHz under 50% CPU, 68030/50 | 34.9% measured; band 31.8–46.3% | **Pass**, 3.7 points to spare at the unfavourable end | `mixer-bench.md`, `copperline-timing.md` |
+| Mix task priority 10, between programs and `input.device` | A priority-10 mix task ran without underruns beside about 35% priority-0 load | Kept | `paula-ring.md` |
+| Mix quantum 10–20 ms | 10 ms blocks proposed as the Paula default | Kept | `paula-ring.md` |
+| Native stream latency 40 ms or less | About 35 ms end to end (10 ms blocks, 2 ahead) | **Met** | `paula-ring.md` |
+| `ari.audio` path latency 80 ms or less | About 65–75 ms, inferred, not measured | Kept; measure in Phase 3 | `ahi-mixer-cost.md` |
+| Memory: 64 KB code and static data | Not measurable before the server exists | Kept | — |
+| `ari.audio` differential threshold 60 dB | Not exercised (no `ari.audio` yet) | Kept | — |
+
+No target is changed.
+
+## Facts Phase 0 had to settle
+
+| Question | Answer | Record |
+| --- | --- | --- |
+| `audio.device` allocation and theft model | As the proposal assumed, from recall: allocate low, hold `ADCMD_LOCK`, treat its reply as "stop now", reallocate with the same key. The lock is mandatory. A thief stays blocked, `ADIOF_NOWAIT` or not, until ARI frees, so ARI must free within one quantum. Proposed precedence −90 | `audio-device.md` |
+| Copperline's timing for 68030 and 68060 | Error band for the mixer loops: −9% (overlap) to +33% (memory latency) on the 68030; volamos agrees within 2.3 points at zero wait states | `copperline-timing.md` |
+| AHI prefs lists `ari.audio` modes | Yes, from the source: the special case matches hardware ID `0x03` only. Conditions: avoid ID byte `0x03`, report realtime, open without the server. Confirmed on a running system in Phase 3 with the real driver | `ahi-prefs.md` |
+| AHI's own mixer cost | Per voice on 68030/50 at 22 kHz: 5.4% (14-bit), 1.5% (Fast 8-bit), 15.6% (HiFi) | `ahi-mixer-cost.md` |
+| Prior art and the name | No existing multi-client audio server for AmigaOS; no Aminet archive, library or driver called ARI | `prior-art.md` |
+| Licence | MPL-2.0, without Exhibit B (chosen by Simon) | `licence.md` |
+
+## Findings that change the design (proposal edits)
+
+- **Paula channel mapping.** Channels 0 and 3 are left, 1 and 2 right, per
+  Copperline's Paula and `audio.device`'s allocation masks (3, 5, 10, 12:
+  one left and one right channel each). The RKRM Devices text read for
+  `audio-device.md` seemed to say the opposite, probably a misreading. To
+  be checked on real hardware.
+- **Paula ring in chip RAM.** The prototype's fast-RAM ring with an
+  interrupt-time copy costs about 2.1% of the CPU in 14-bit mode. Phase 2
+  writes the output stage straight into a chip-RAM ring, and the interrupt
+  only reloads Paula's pointers.
+- **Ring depth is the only defence against `Forbid()`.** Underruns start
+  once a `Forbid()` outlasts the audio mixed ahead. Ahead is a prefs
+  setting: 2 (about 35 ms) tolerates about 10 ms, 3 (about 45 ms) about
+  20 ms.
+- **`ari.audio` offers non-HiFi modes, the default on 68020/68030.** With
+  HiFi mixing, AHI alone costs 15.6% per voice, and one four-voice game
+  through `ari.audio` plus one native stream comes to about 89%. Non-HiFi
+  brings that to about 49%.
+- **`ari.audio` mode IDs** use a hardware ID free in both the upstream and
+  the AROS registries (`0x48` or above, checked again at the time),
+  registered in both. The driver has `lib_Version` 4 so that AHI 4 accepts
+  it.
+- **Soft float.** AmigaPorts GCC 16.2-rc27 defaults to soft float for
+  `-m68020-60` (`-Q --help=target` reports `-msoft-float` enabled, and a
+  double multiply compiles to `__muldf3`). The build keeps passing
+  `-msoft-float` explicitly.
+
+## Open items closed
+
+- Name-only Aminet search for "ARI": done, clear (`prior-art.md`).
+- `audio.device` precedence and lock behaviour: confirmed (`audio-device.md`).
+- AHIsub driver autodoc: found in the AHI 6.0 developer archive and
+  summarised (`ahi-prefs.md`).
+- AmigaPorts GCC soft-float default: yes in rc27 (above).
+
+Still open, unchanged: PiStorm PPC support details; the MHI SDK's contents
+and licence.
+
+## Risks carried into Phase 1
+
+- **The 68030/50 margin is thin.** Four streams (61%), 28 kHz 14-bit (48%)
+  and dither (44%) leave little room, and the `ari.audio` example sits at
+  the 50% line before the memory-latency band. 68k assembly for the linear
+  resampling loop is the first lever: AHI's hand-written mixer costs about
+  40% of the C loop per voice.
+- **Copperline only.** All figures are emulated. The Paula latency, the
+  stop condition and the channel mapping are repeated on real hardware
+  before release.
+- **Not measured:** the `ari.audio` path's latency, partial channel steals,
+  and AHI 6.
+
+## Estimate
+
+The 1.0 estimate in `docs/proposal.md` stands; no Phase 0 result adds a
+phase. The chip-RAM ring and the extra `ari.audio` modes fit in Phases 2
+and 3 as planned.

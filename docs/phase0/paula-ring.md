@@ -23,10 +23,10 @@ dropouts under load.
 - **Modes:** 14-bit uses all four channels (coarse at volume 64, fine at
   volume 1). 8-bit stereo uses channels 0 and 1.
 - **Channel mapping:** channels 0 and 3 feed the left output and 1 and 2 the
-  right, per Copperline's Paula mixer (`src/chipset/paula.rs`) and the
-  hardware. The RKRM Devices text read for `audio-device.md` gives 1 and 2
-  as left. Copperline and the hardware are taken as authoritative; the
-  RKRM table should be checked against a second source. The test tone is the
+  right, per Copperline's Paula mixer (`src/chipset/paula.rs`); `audio.device`'s
+  allocation masks (3, 5, 10, 12, one left and one right channel each)
+  agree. The RKRM Devices text read for `audio-device.md` seemed to give 1
+  and 2 as left, probably a misreading. To be checked on real hardware. The test tone is the
   same on both sides, so the measurements here cannot tell the two apart.
 - **Content:** a 1 kHz sine, plus `LOAD` resampled 16-bit 44.1 kHz noise
   streams at gain 0, as mixing load (the loops have no zero-gain shortcut,

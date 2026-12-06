@@ -148,6 +148,15 @@ The order after 1.1 is a proposal and can change with demand.
   for Paula on a stock display.
 - **Conversion.** 16-bit to 8-bit by truncation or dither, chosen in
   prefs.
+- **Ring.** The output stage writes straight into a ring in chip RAM and
+  the audio interrupt only reloads Paula's pointers (a fast-RAM ring with
+  an interrupt-time copy cost about 2% of a 68030/50 in Phase 0). Default
+  10 ms blocks with 2 ahead, about 35 ms end to end; blocks ahead is a
+  prefs setting, since ring depth is the only defence against long
+  `Forbid()`s (`docs/phase0/paula-ring.md`).
+- **Channels.** 0 and 3 are left, 1 and 2 right (Copperline and
+  `audio.device`'s allocation masks; to check on real hardware); 14-bit
+  uses 0/1 coarse and 3/2 fine.
 - **AHI's own `paula.audio` is the oracle** and the fallback: it can be
   hosted through the adapter if the native driver misbehaves.
 
@@ -158,9 +167,13 @@ to Paula's registers directly. The server cannot detect them.
 
 - The server allocates channels through `audio.device` at a low
   precedence and releases them after a hold time with no streams playing,
-  so well-behaved `audio.device` programs can get them. (Precedence value,
-  theft detection through a lock request, and re-acquisition are from
-  recall of the `audio.device` model and are confirmed in Phase 0.)
+  so well-behaved `audio.device` programs can get them. Proposed
+  precedence −90, a prefs setting (Phase 0 probed at −50; the model does
+  not depend on the value). Confirmed in Phase 0
+  (`docs/phase0/audio-device.md`): an `ADCMD_LOCK` is always outstanding and its reply means
+  "stop now"; a thief stays blocked, even with `ADIOF_NOWAIT`, until the
+  server frees, so the server stops DMA and frees within one quantum;
+  re-acquisition reallocates with the same key and waits.
 - A user-visible **release Paula now** control (mixer button, Shell
   command, hotkey) frees the hardware immediately and keeps it free until
   re-enabled.
@@ -226,7 +239,7 @@ about it:
 - **How it runs.** One puller task per allocation calls AHI's player and
   mixer hooks at the rate the client asked for and writes the result into
   the stream's ring. AHI's own mixer runs once per low-level client, on
-  the 68k; that cost is measured in Phase 0.
+  the 68k.
 - **Latency.** AHI's mixer, the stream ring, the server's mix and the
   output's buffering are in series. Trackers and games may notice. The
   figure is measured against the targets below; `device.audio`'s 20 ms
@@ -236,8 +249,16 @@ about it:
   "AHI unit 0" and so on.
 - **Both AHI generations.** The driver works with a v4 host (raw timer
   function pointers) and a v6 host (hooks).
-- **To check:** AHI prefs hides `device.audio` modes from the unit lists
-  by a special case; confirm it does not also hide `ari.audio`.
+- **AHI prefs** hides only hardware ID `0x03` (`device.audio`) and
+  non-realtime modes from the unit lists (`docs/phase0/ahi-prefs.md`).
+  `ari.audio` uses a hardware ID free in both the upstream and AROS
+  registries (`0x48` or above, re-checked when chosen, and registered in
+  both), reports realtime, opens without the server running, and has
+  `lib_Version` 4 so AHI 4 accepts it.
+- **HiFi and non-HiFi modes.** AHI 4.18's mixer costs about 5.4% of a
+  68030/50 per voice in its normal mode and 15.6% in HiFi
+  (`docs/phase0/ahi-mixer-cost.md`), so `ari.audio` offers both under
+  separate mode IDs and non-HiFi is the default on 68020/68030.
 - **Licence:** AHI's driver licence statement allows drivers under any
   licence.
 
@@ -474,7 +495,8 @@ with no output present.
 - **Default build `-m68020-60`.** GCC documents this as 68020 code tuned
   to avoid the integer instructions the 68060 lacks, but it still uses
   FPU instructions unless told otherwise, and hard float is the upstream
-  default for 68020 and above. The build therefore passes `-msoft-float`
+  default for 68020 and above. AmigaPorts 16.2-rc27 defaults to soft
+  float (checked in Phase 0); the build still passes `-msoft-float`
   explicitly and is checked for stray FPU instructions.
 - **FPU:** never required. Uses, all later: software decoding, accepting
   float streams, and FPU inner loops where a given CPU measures faster.
@@ -482,15 +504,17 @@ with no output present.
 
 ## Licence and repositories
 
-- **Main repository, permissive** (BSD-2-Clause or MPL-2.0, decided in
-  Phase 0): core, server, libraries, native drivers, the AHI-driver
+- **Main repository, MPL-2.0** (file-level copyleft, without Exhibit B;
+  chosen in Phase 0, see `docs/phase0/licence.md`): core, server,
+  libraries, native drivers, the AHI-driver
   adapter, `ari.audio`, tools. AHI's headers are used for structure
-  definitions; AHI source is a behavioural reference only.
+  definitions, from the toolchain's SDK and never copied into the
+  repository; AHI source is a behavioural reference only.
 - **Separate repository and separate archive for GPL and LGPL plugins.**
   Plugins are shared libraries opened at run time through their own jump
   tables, not link libraries, so copyleft decoder code (the fixed-point
   MP3 decoders usable without an FPU are mostly GPL or LGPL) lives and
-  ships apart from the permissive core, each under its own licence. Users
+  ships apart from the MPL core, each under its own licence. Users
   install the plugin archive if they want those formats. (This is the
   project's working position, not legal advice.)
 - Third-party AHI drivers and their support libraries are never
@@ -595,10 +619,8 @@ Total: about 16–23 weekends.
 
 ## Open items
 
-- Name-only search of the Aminet index for "ARI".
-- `audio.device` precedence and lock behaviour: from recall, to confirm.
-- The AHIsub driver autodoc was not available to the reviewer; the
-  adapter design is from the v6 source and headers.
-- Whether the AmigaPorts GCC defaults to soft float on 68020.
+Phase 0 closed the Aminet name search, the `audio.device` model, the
+AHIsub autodoc and the soft-float default (`docs/phase0/verdict.md`).
+
 - PiStorm PPC support: unreleased; details are Simon's information.
 - MHI SDK contents and licence: not yet read.
