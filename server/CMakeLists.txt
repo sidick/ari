@@ -9,6 +9,7 @@ add_executable(ARI
     main.c
     output.c
     out_paula.c
+    out_ahi.c
     proto.c
 )
 

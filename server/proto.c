@@ -160,13 +160,14 @@ static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
  * default output, as elsewhere. */
 static LONG set_release(struct server *srv, ULONG id, ULONG on)
 {
+    struct server_output *so = server_output_find(srv, id);
     ULONG type;
 
-    if (!ari_engine_find(&srv->engine, id ? id : srv->engine.default_output, &type))
-        return ARIERR_NOOBJECT;
-    if (type != ARI_OBJ_OUTPUT || !srv->drv_ops->control)
+    if (!so)
+        return ari_engine_find(&srv->engine, id, &type) ? ARIERR_READONLY : ARIERR_NOOBJECT;
+    if (!so->ops->control)
         return ARIERR_READONLY;
-    server_release(srv, on != 0);
+    server_release(srv, so, on != 0);
     return ARIERR_OK;
 }
 

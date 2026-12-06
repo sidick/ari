@@ -323,6 +323,7 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
             o->rate = info->rate;
             o->quantum = info->quantum;
             o->latency_us = info->latency_us;
+            o->latency_frames = (uint32_t)((uint64_t)o->latency_us * o->rate / 1000000);
             o->layout = info->layout;
             o->quantum_us = (uint32_t)((uint64_t)o->quantum * 1000000 / o->rate);
             o->meter_k = meter_k(o->quantum, o->rate);
@@ -588,6 +589,28 @@ static uint32_t frames_possible(struct ari_mix_src *src, uint32_t avail, uint32_
     return lo;
 }
 
+/* A pass in which the stream mixed nothing: what it mixed before moves
+ * on through the output's buffers. */
+static void idle_pass(struct ari_stream *s, uint32_t quantum)
+{
+    s->since = s->since + quantum < s->out->latency_frames ? s->since + quantum
+                                                            : s->out->latency_frames;
+}
+
+/* Output frames of the stream's sound still in the output's buffers. */
+static uint32_t unheard(const struct ari_stream *s)
+{
+    return s->out->latency_frames > s->since ? s->out->latency_frames - s->since : 0;
+}
+
+static void drained(struct ari_engine *e, struct ari_stream *s)
+{
+    s->ring->server_flags |= ARI_RING_DRAINED;
+    set_state(e, s, ARI_ST_DRAINED);
+    if (s->sigmask)
+        e->ops->signal(e->ops->ctx, s->owner, s->sigmask);
+}
+
 static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
                        uint32_t quantum)
 {
@@ -603,6 +626,12 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
 
     if (s->state == ARI_ST_DRAINED)
         return;
+    if (s->ended) {                     /* all mixed; waiting to be heard */
+        idle_pass(s, quantum);
+        if (!unheard(s))
+            drained(e, s);
+        return;
+    }
 
     src.pos = s->frac;
     src.step = s->step;
@@ -610,6 +639,7 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
 
     if (avail < need) {
         if (!draining) {
+            idle_pass(s, quantum);
             if (s->state == ARI_ST_PLAYING) {
                 s->underruns++;
                 set_state(e, s, ARI_ST_UNDERRUN);
@@ -654,17 +684,21 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
         s->peak_r = meter(s->peak_r, scaled_peak(pr, gr), s->out->meter_k);
         s->frac = src.pos & 0xffff;
         s->position += used;
+        s->since = 0;
         ari_ring_consume(r, used * fs);
         set_state(e, s, ARI_ST_PLAYING);
     }
 
-    if (avail < need) {                 /* drained */
+    if (avail < need) {                 /* all mixed */
         s->frac = 0;
-        r->server_flags |= ARI_RING_DRAINED;
-        set_state(e, s, ARI_ST_DRAINED);
         s->peak_l = s->peak_r = 0;
-        if (s->sigmask)
-            e->ops->signal(e->ops->ctx, s->owner, s->sigmask);
+        /* Drained once the output has played the last frame mixed: until
+         * then, the stream is still playing. */
+        if (!n)
+            idle_pass(s, quantum);
+        s->ended = 1;
+        if (!unheard(s))
+            drained(e, s);
         return;
     }
     if (ari_ring_fill(r) < r->watermark && s->sigmask)
@@ -821,6 +855,19 @@ void *ari_engine_find(const struct ari_engine *e, uint32_t id, uint32_t *type)
     return NULL;
 }
 
+/* Source frames played: those mixed, less what is still in the output's
+ * buffers (an estimate from its latency). */
+static uint32_t stream_position(const struct ari_stream *s)
+{
+    uint32_t out_frames, src_frames;
+
+    if (s->state == ARI_ST_DRAINED)
+        return s->position;
+    out_frames = unheard(s);
+    src_frames = (uint32_t)((uint64_t)out_frames * s->step >> 16);
+    return s->position > src_frames ? s->position - src_frames : 0;
+}
+
 static uint32_t stream_latency_us(const struct ari_stream *s)
 {
     uint32_t frames = ari_ring_fill(s->ring) / s->frame_size;
@@ -860,7 +907,7 @@ int32_t ari_engine_get(const struct ari_engine *e, uint32_t id, uint32_t tag,
         case ARI_A_PEAK_LEFT:  *v = s->peak_l; break;
         case ARI_A_PEAK_RIGHT: *v = s->peak_r; break;
         case ARI_A_LATENCY:    *v = stream_latency_us(s); break;
-        case ARI_A_POSITION:   *v = s->position; break;
+        case ARI_A_POSITION:   *v = stream_position(s); break;
         case ARI_A_STATE:      *v = reported_state(s); break;
         case ARI_A_UNDERRUNS:  *v = s->underruns; break;
         default:               return ARI_E_BADTAG;

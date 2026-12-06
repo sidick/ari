@@ -9,8 +9,8 @@
  *   AriCtl SET ID=n GAIN=g       g in Q12 (4096 = unity); also MUTE=0|1, PAN=-4096..4096
  *   AriCtl WATCH                 print notifications until Ctrl-C
  *   AriCtl QUIT [FORCE]          stop the server
- *   AriCtl RELEASE [ID=n]        free Paula (the default output) for other programs
- *   AriCtl RESUME [ID=n]         take it back
+ *   AriCtl RELEASE [ID=n]        free an output's hardware (default: the default output)
+ *   AriCtl RESUME [ID=n]         take it back when wanted
  *
  * The Phase 1 control client: the full Shell command is Phase 5.
  */

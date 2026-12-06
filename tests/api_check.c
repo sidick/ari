@@ -37,7 +37,8 @@ LAYOUT(ARI_RING_C_DRAIN == ARICF_DRAIN && ARI_RING_CLOSED == ARIRF_CLOSED &&
 /* Driver interface. */
 LAYOUT(sizeof(struct ari_output_request) == 24);
 LAYOUT(offsetof(struct ari_output_request, wake_data) == 20);
-LAYOUT(sizeof(struct ari_output_info) == 84);
+LAYOUT(sizeof(struct ari_output_info) == 116);
+LAYOUT(offsetof(struct ari_output_info, name) == 84);
 LAYOUT(offsetof(struct ari_output_info, reason) == 20);
 LAYOUT(sizeof(struct ari_out_block) == 20);
 LAYOUT(sizeof(struct ari_driver_ops) == 40);

@@ -90,6 +90,8 @@ struct ari_driver {
     char reason[64];
 };
 
+static UBYTE open_once;        /* one Paula, so one instance */
+
 static UBYTE masks[2][1] = { { 3 }, { 15 } };  /* 8-bit: 0 and 1; 14-bit: all */
 
 /* AUD0: Paula has just started the block queued last time. */
@@ -306,6 +308,10 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
     ULONG clock = server_eclock_freq() * 5, ms = req->quantum_ms ? req->quantum_ms : 10;
     UWORD s, c, n;
 
+    if (open_once) {
+        strcpy(info->reason, "there is only one Paula");
+        return ARI_DRV_REFUSED;
+    }
     if (cfg->mode != 8 && cfg->mode != 14) {
         strcpy(info->reason, "MODE must be 8 or 14");
         return ARI_DRV_REFUSED;
@@ -322,10 +328,6 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
         strcpy(info->reason, "rate out of range");
         return ARI_DRV_REFUSED;
     }
-    if (cfg->hold_s > 3600) {
-        strcpy(info->reason, "HOLD must be 0-3600 s");
-        return ARI_DRV_REFUSED;
-    }
     if (cfg->precedence < -128 || cfg->precedence > 127) {
         strcpy(info->reason, "PRECEDENCE must be -128 to 127");
         return ARI_DRV_REFUSED;
@@ -338,7 +340,7 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
     d->mode = (UBYTE)cfg->mode;
     d->ahead = cfg->ahead;
     d->precedence = (BYTE)cfg->precedence;
-    d->hold_us = cfg->hold_s * 1000000;
+    d->hold_us = server_hold_s * 1000000;
     d->period = (UWORD)ari_paula_period(clock, req->rate, ARI_PAULA_PERIOD_MIN, &d->rate);
     /* Whole longwords per channel: Paula counts words, CopyMem likes longs. */
     d->quantum = d->rate * ms / 1000 & ~3UL;
@@ -388,6 +390,7 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
         return ARI_DRV_FAILED;
     }
     d->audio_open = 1;
+    open_once = 1;
     server_extra_sigs |= 1UL << d->port->mp_SigBit;
     d->hw = HW_FREE;
 
@@ -404,6 +407,7 @@ static void paula_close(struct ari_driver *d)
     cancel_ask(d);
     free_channels(d);
     free_all(d);
+    open_once = 0;
 }
 
 static int32_t paula_start(struct ari_driver *d)
@@ -478,6 +482,8 @@ static uint32_t paula_control(struct ari_driver *d, uint32_t request, uint32_t v
                               char reason[64])
 {
     switch (request) {
+    case ARI_DRVC_UNDERRUNS:
+        return d->ring.underruns;
     case ARI_DRVC_STATE:
         if (d->hw == HW_HELD) {
             if (reason)

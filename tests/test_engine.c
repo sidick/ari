@@ -205,6 +205,80 @@ static void test_engine_drain(void)
     ari_engine_free(&e, 1);
 }
 
+/* A drain ends when the output has played the last frame, not when it
+ * is mixed: an output with 100 frames of latency holds the stream in
+ * PLAYING for two more 64-frame passes. The position trails the frames
+ * mixed by that latency. */
+static void test_engine_drain_latency(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_output_info info;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 8000);
+    int16_t src[100 * 2], out[64 * 2];
+    uint32_t pos;
+    int32_t err;
+
+    memset(src, 0, sizeof(src));
+    memset(&info, 0, sizeof(info));
+    info.rate = 8000;
+    info.quantum = 64;
+    info.latency_us = 12500;            /* 100 frames */
+    info.layout = ARI_OUT_S16_STEREO;
+    ari_engine_init(&e, &ops);
+    o = ari_engine_add_output(&e, "test", ARI_ST_ACTIVE, &info);
+    s = ari_engine_open_stream(&e, &p, &err);
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);               /* 64 mixed, none heard yet */
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 0);
+    s->ring->client_flags |= ARI_RING_C_DRAIN;
+    mix_into(&e, o, out);               /* the last 36 mixed */
+    CHECK(s->position == 100 && s->state == ARI_ST_PLAYING);
+    CHECK(!(s->ring->server_flags & ARI_RING_DRAINED));
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 0);
+    mix_into(&e, o, out);               /* 64 of the 100 behind it played */
+    CHECK(s->state == ARI_ST_PLAYING);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 64);
+    mix_into(&e, o, out);
+    CHECK(s->state == ARI_ST_DRAINED && (s->ring->server_flags & ARI_RING_DRAINED));
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 100);
+    ari_engine_free(&e, 1);
+}
+
+/* A stream that underruns without draining: what it mixed is heard over
+ * the output's latency, so the position catches up with it. */
+static void test_engine_underrun_position(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_output_info info;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 8000);
+    int16_t src[64 * 2], out[64 * 2];
+    uint32_t pos;
+    int32_t err;
+
+    memset(src, 0, sizeof(src));
+    memset(&info, 0, sizeof(info));
+    info.rate = 8000;
+    info.quantum = 64;
+    info.latency_us = 12500;            /* 100 frames */
+    info.layout = ARI_OUT_S16_STEREO;
+    ari_engine_init(&e, &ops);
+    o = ari_engine_add_output(&e, "test", ARI_ST_ACTIVE, &info);
+    s = ari_engine_open_stream(&e, &p, &err);
+    ari_ring_write(s->ring, src, sizeof(src));
+    mix_into(&e, o, out);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 0);
+    mix_into(&e, o, out);               /* starved: 64 of 100 frames on */
+    CHECK(s->state == ARI_ST_UNDERRUN);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 28);
+    mix_into(&e, o, out);
+    CHECK(ari_engine_get(&e, s->id, ARI_A_POSITION, &pos) == 0 && pos == 64);
+    ari_engine_free(&e, 1);
+}
+
 /* Linear resampling through the end of a drain repeats the last frame. */
 static void test_engine_drain_linear(void)
 {
@@ -613,6 +687,8 @@ int main(void)
     test_engine_model();
     test_engine_wrap();
     test_engine_drain();
+    test_engine_drain_latency();
+    test_engine_underrun_position();
     test_engine_drain_linear();
     test_engine_underrun();
     test_engine_attrs();

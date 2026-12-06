@@ -1,0 +1,196 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Hosted AHI driver test on a Copperline machine with a Toccata (default
+# toccata-030), with the Toccata's and Paula's output captured:
+# - modes that cannot be hosted (mono, missing, malformed IDs) are refused
+#   with a reason;
+# - toccata.audio runs as output 1, the default, beside Paula as output 2;
+# - a 1 s WAV plays on the Toccata whole, without a gap, at the levels and
+#   frequencies written, and the drain waits until it has been heard;
+# - a stream on Paula plays at the same time as one on the Toccata;
+# - the card is freed after the hold time; when an AHI program has it, a
+#   stream on the Toccata is silenced until the card comes back;
+# - AriCtl RELEASE and RESUME free and retake the card;
+# - the driver never found its ring empty (no underruns).
+# Needs a built tree:
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/ahitest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-toccata-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 44100
+d = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(-8000 * math.sin(2 * math.pi * 882 * i / r))) for i in range(r))
+open(f'{run}/tone44.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+r = 11025
+body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / r)) & 0xff for i in range(r))
+form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', r, 0, 0, r, 1, 0, 0x10000) +
+        b'BODY' + struct.pack('>I', len(body)) + body)
+open(f'{run}/tone.8svx', 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+EOF
+
+cat > "$run/ahitest" <<'EOF'
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Echo "== mono"
+ARI:amiga/server/ARI OUTPUT=ahi:0x000A0005
+Echo "rc=$RC"
+Echo "== missing"
+ARI:amiga/server/ARI OUTPUT=ahi:$7F0001
+Echo "rc=$RC"
+Echo "== malformed"
+ARI:amiga/server/ARI OUTPUT=ahi:A0003x
+Echo "rc=$RC"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=ahi:0x000A0003,44100 OUTPUT=paula HOLD=1
+Wait 1
+Echo "== outputs"
+ARI:amiga/tools/AriCtl LIST
+Echo "== play WAV"
+ARI:amiga/tools/AriPlay ARI:run/tone44.wav
+Echo "rc=$RC"
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay ARI:run/tone.8svx LOOP OUTPUT=2
+Wait 1
+Echo "== both"
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriPlay ARI:run/tone44.wav
+Echo "rc=$RC"
+Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay
+Break $pp C
+Wait 2
+Echo "== idle"
+ARI:amiga/tools/AriCtl LIST
+Run >NIL: ARI:amiga/proto/ahicost >ARI:run/ahicost.txt ahi 000A0003 44100 1 4
+Wait 5
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/play.txt ARI:run/tone.8svx LOOP
+Wait 1
+Echo "== taken"
+ARI:amiga/tools/AriCtl LIST
+Wait 6
+Echo "== back"
+ARI:amiga/tools/AriCtl LIST
+Echo "== release"
+ARI:amiga/tools/AriCtl RELEASE ID=1
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl LIST
+Echo "== resume"
+ARI:amiga/tools/AriCtl RESUME ID=1
+Wait 1
+ARI:amiga/tools/AriCtl LIST
+Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay
+Break $pp C
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 2
+Echo "== ahi program"
+Type ARI:run/ahicost.txt
+Echo "== player"
+Type ARI:run/play.txt
+Echo "== server"
+Type ARI:run/srv.txt
+EOF
+
+rm -rf "$run/stems"
+mkdir -p "$run/stems"
+ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel" \
+    "$root/scripts/machine" run "$machine" -t 150 Execute ARI:run/ahitest | tee "$run/ahitest.txt"
+
+python3 - "$run" <<'EOF'
+import array, math, re, sys
+run = sys.argv[1]
+t = open(f'{run}/ahitest.txt').read()
+fail = []
+def section(name):
+    m = re.search(r'== ' + name + r'\n(.*?)(?=\n== |\Z)', t, re.S)
+    return m.group(1) if m else ''
+def expect(where, s):
+    if s not in section(where):
+        fail.append(f'"{where}" lacks: {s!r}')
+expect('mono', 'refused: mode 0x000a0005 is mono')
+expect('mono', 'rc=20')
+expect('missing', 'refused: no audio mode 0x007f0001')
+expect('malformed', 'refused: bad audio mode ID')
+expect('outputs', 'output 1 Toccata:16 bit stereo (default): standby, 44100 Hz')
+expect('outputs', 'output 2 paula:')
+expect('play WAV', 'rc=0')
+expect('both', 'rc=0')
+expect('idle', 'Toccata:16 bit stereo (default): standby')
+expect('ahi program', 'sample loops')
+expect('taken', 'Toccata:16 bit stereo (default): taken')
+expect('taken', ': silenced,')
+expect('back', 'Toccata:16 bit stereo (default): active')
+expect('back', ': playing,')
+expect('release', 'rc=0')
+expect('release', 'Toccata:16 bit stereo (default): released')
+expect('release', ': silenced,')
+expect('resume', 'Toccata:16 bit stereo (default): active')
+expect('player', 'AriPlay: not heard: the card is in use, or missing\n'
+                 'AriPlay: heard again\n'
+                 'AriPlay: not heard: card released (ARIA_Release)\n'
+                 'AriPlay: heard again\n')
+expect('server', 'output 1, 0 underruns')
+
+# Stems are float32 stereo at 44.1 kHz after a 68-byte header.
+def load(name):
+    b = open(f'{run}/stems/{name}.wav', 'rb').read()[0x44:]
+    x = array.array('f', b[:len(b) // 8 * 8])
+    return x[0::2], x[1::2]
+tl, tr = load('toccata')
+p0, _ = load('paula-0')
+
+# Bursts of sound on the Toccata's left channel: runs with no 10 ms
+# window below the threshold.
+def bursts(x):
+    w = [max(abs(v) for v in x[i:i + 441]) > 0.01 for i in range(0, len(x) - 441, 441)]
+    out, start = [], None
+    for i, on in enumerate(w + [False]):
+        if on and start is None:
+            start = i
+        if not on and start is not None:
+            out.append((start, i))
+            start = None
+    return out
+b = bursts(tl)
+if len(b) < 2:
+    fail.append(f'expected the two WAVs on the Toccata, found {len(b)} bursts: {b}')
+else:
+    for s, e in b[:2]:
+        if not 99 <= e - s <= 101:
+            fail.append(f'Toccata burst of {(e - s) * 10} ms, not 1000 ms (a gap or a cut)')
+    s, e = b[0]
+    seg_l, seg_r = tl[s * 441 + 441:e * 441 - 441], tr[s * 441 + 441:e * 441 - 441]
+    for name, seg, peak, hz in (('left', seg_l, 12000, 441), ('right', seg_r, 8000, 882)):
+        got = max(abs(v) for v in seg)
+        if abs(got - peak / 32768) > 0.002:
+            fail.append(f'Toccata {name} peak {got:.4f}, not {peak / 32768:.4f}')
+        # zero crossings over the segment give the frequency
+        z = sum(1 for i in range(1, len(seg)) if (seg[i - 1] < 0) != (seg[i] < 0))
+        f = z / 2 / (len(seg) / 44100)
+        if abs(f - hz) > 3:
+            fail.append(f'Toccata {name} at {f:.1f} Hz, not {hz} Hz')
+    # Paula silent during the first, sounding through the second
+    s1, e1 = b[0]
+    s2, e2 = b[1]
+    if max(abs(v) for v in p0[s1 * 441:e1 * 441]) > 1e-3:
+        fail.append('Paula sounded while only the Toccata should have')
+    quiet = [w for w in range(s2, e2) if max(abs(v) for v in p0[w * 441:(w + 1) * 441]) < 0.005]
+    if quiet:
+        fail.append(f'Paula quiet during the second Toccata burst, windows {quiet[:5]}')
+
+for f in fail:
+    print('ahitest: FAIL:', f)
+print('ahitest: PASS' if not fail else f'ahitest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

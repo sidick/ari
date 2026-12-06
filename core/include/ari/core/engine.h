@@ -122,7 +122,9 @@ struct ari_stream {
     uint8_t mute, dropped, state, pad;
     int8_t priority;
     uint32_t underruns;
-    uint32_t position;          /* source frames played */
+    uint32_t position;          /* source frames mixed */
+    uint32_t since;             /* output frames since it last mixed any */
+    uint8_t ended, pad2[3];     /* drain: everything is mixed */
     uint16_t peak_l, peak_r;
     char name[ARI_NAME_LEN];
 };
@@ -132,6 +134,7 @@ struct ari_output {
     uint32_t id;
     uint32_t state;             /* ARI_ST_ACTIVE, _FAILED, _REFUSED */
     uint32_t rate, quantum, latency_us, layout;
+    uint32_t latency_frames;    /* latency_us at the output's rate */
     uint16_t gain;
     uint8_t mute, dither;       /* dither: TPDF on 8-bit output */
     uint16_t peak_l, peak_r;

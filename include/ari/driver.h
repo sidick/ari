@@ -47,6 +47,7 @@
                                  * and the reason into `reason` if not NULL */
 #define ARI_DRVC_STREAMS 2      /* value: streams on the output now (hold time) */
 #define ARI_DRVC_RELEASE 3      /* value: 1 to free the hardware and keep it free, 0 to resume */
+#define ARI_DRVC_UNDERRUNS 4    /* returns the times the hardware found nothing mixed */
 
 /* What the server asks for at open. */
 struct ari_output_request {
@@ -70,6 +71,7 @@ struct ari_output_info {
     uint32_t latency_us;        /* from commit to audible, at its ring depth */
     uint32_t layout;            /* ARI_OUT_ */
     char reason[64];            /* set when open fails or refuses */
+    char name[32];              /* the output's name for clients; empty: the driver's */
 };
 
 /* One block to fill. */

@@ -4,11 +4,13 @@ A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
 applications and AHI drivers. The design, scope and release plan are in
 [docs/proposal.md](docs/proposal.md).
 
-Status: Phase 2 done ([docs/phase1.md](docs/phase1.md),
-[docs/phase2.md](docs/phase2.md)). The server mixes streams from
-`ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing it
-with `audio.device` programs, or to a null or WAV-file output; AHI-driver
-outputs come next. The API is in [docs/api.md](docs/api.md).
+Status: Phase 3 done under emulation ([docs/phase1.md](docs/phase1.md),
+[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)). The
+server mixes streams from `ari.library` clients to Paula (8-bit or
+calibrated 14-bit), sharing it with `audio.device` programs; to sound
+cards through their AHI drivers (Toccata so far, under Copperline); or to
+a null or WAV-file output, several at once. `ari.audio`, for AHI
+programs, comes next. The API is in [docs/api.md](docs/api.md).
 
 ## Layout
 
@@ -70,7 +72,8 @@ Each manifest's boot ends in `C:Execute ARI:run/autorun`, which
 and `AriCtl` together, checked against a transcript and a byte compare of
 the recorded output. `scripts/paulatest` tests the Paula output: playback
 without gaps, another program taking Paula and giving it back, release
-and the hold time.
+and the hold time. `scripts/ahitest` does the same for a hosted AHI
+driver on `machines/toccata-030`, which has a Toccata.
 
 ## Trying it
 
@@ -86,6 +89,10 @@ AriCtl QUIT
 ```
 
 `ARI OUTPUT=file FILE=RAM:out.wav` records to a WAV file instead.
+`ARI OUTPUT=ahi:0x000A0003 OUTPUT=paula` plays through a Toccata's
+AHI driver (audio mode ID from AHI prefs) as the default output, with
+Paula as output 2 (`AriPlay sound.wav OUTPUT=2`). Don't select the same
+card in AHI prefs while ARI uses it: whichever takes it first has it.
 
 ## Tests
 

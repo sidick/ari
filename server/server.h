@@ -30,6 +30,19 @@ struct client {
     char name[32];              /* the task's name, for ARIA_Owner */
 };
 
+/* One output: a driver instance and the engine's output it feeds. */
+struct server_output {
+    const struct ari_driver_ops *ops;
+    struct ari_driver *drv;
+    struct ari_output *out;
+    ULONG streams;              /* on this output, as last counted */
+    UBYTE started;
+};
+
+#define SERVER_PRI 10           /* the server's task, and hosted drivers' tasks */
+
+#define SERVER_OUTPUTS 8
+
 /* The shell's side of a notify handle; the engine's handle points here. */
 struct notify {
     struct MinNode node;
@@ -49,9 +62,8 @@ struct server {
     struct MsgPort *reply_port; /* notification replies */
     struct MinList clients;
     struct MinList notifies;    /* all shell handles, including zombies */
-    const struct ari_driver_ops *drv_ops;
-    struct ari_driver *drv;
-    struct ari_output *out;
+    struct server_output outputs[SERVER_OUTPUTS];
+    ULONG n_outputs;
     ULONG last_scan_us;
     ULONG seconds;              /* run time, for the exit report */
     ULONG busy_ms, busy_us;     /* time spent mixing: ms, and us below 1 ms */
@@ -81,7 +93,9 @@ void proto_handle(struct server *srv, struct AriCommand *cmd);
 ULONG server_now_us(void);
 ULONG server_eclock_freq(void);
 /* ARIA_Release on the output. */
-void server_release(struct server *s, int release);
+void server_release(struct server *s, struct server_output *so, int release);
+/* The server output behind an engine output ID (0: the default), or NULL. */
+struct server_output *server_output_find(struct server *s, ULONG id);
 /* Signals a built-in driver's own ports use; the server waits on them too
  * and asks the driver for blocks (and its state) after each. */
 extern ULONG server_extra_sigs;
@@ -90,14 +104,17 @@ extern ULONG server_extra_sigs;
 struct paula_config {
     ULONG mode;                 /* 8 or 14 */
     ULONG ahead;                /* blocks mixed ahead of the one playing */
-    ULONG hold_s;               /* free Paula after this long with no streams */
     LONG precedence;            /* audio.device allocation precedence */
 };
 extern struct paula_config server_paula;
+
+/* Seconds with no streams before an output frees its hardware (HOLD). */
+extern ULONG server_hold_s;
 
 /* Built-in output drivers. */
 extern const struct ari_driver_ops out_null_ops;
 extern const struct ari_driver_ops out_file_ops;
 extern const struct ari_driver_ops out_paula_ops;
+extern const struct ari_driver_ops out_ahi_ops;
 
 #endif

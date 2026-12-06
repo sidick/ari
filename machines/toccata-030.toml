@@ -1,0 +1,25 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Phase 3 machine: bench-030 with a MacroSystem Toccata board fitted
+# (Copperline's AD1848 model), toccata.library, and AHI 4.18's
+# toccata.audio and TOCCATA mode file, after AmiBake's
+# manifests/os32-toccata-ahi.toml. For hosting AHI drivers in ARI.
+#
+#   scripts/machine build toccata-030
+#   scripts/machine run toccata-030 ARI:amiga/server/ARI OUTPUT=ahi ...
+
+base     = "os3.2.2"
+machine  = { cpu = "68030", fpu = false, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = [
+  "toccata",
+  "mmulibs",
+  { name = "ahi", toccata = true },
+]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

@@ -83,11 +83,17 @@ Open tags: `ARIA_Format` and `ARIA_Rate` (required), `ARIA_Name`,
   counts them) and resumes when written to; it is not padded with silence
   in the ring.
 - **Ending.** `AriDrainStream(s, 0)` waits until everything written has
-  played; with `ARIDF_NOWAIT` it marks the end and returns.
+  played: the stream stays `ARIS_PLAYING` until the output has played its
+  last frame (by the output's latency), then becomes `ARIS_DRAINED`. With
+  `ARIDF_NOWAIT` it marks the end and returns.
   `AriCloseStream()` stops at once.
 - **Latency** (`ARIA_Latency`) is the time from a write now to it being
   heard: what is buffered in the ring plus the output's latency.
-- **Position** (`ARIA_Position`) counts frames played since the open.
+- **Position** (`ARIA_Position`) counts frames played since the open:
+  frames mixed, less those still in the output's buffers. No output
+  reports exactly when a frame is heard, so the second part is estimated
+  from the output's latency; for a hosted AHI driver, whose interface has
+  no position call, the estimate is coarser (about one driver buffer).
 
 ## Objects and attributes
 
@@ -136,10 +142,12 @@ recomputed every pass, so a priority change or a new stream takes effect
 at once. `ARIA_Degraded` on the output reports the level.
 
 **Losing the hardware.** An output that drives hardware another program
-can take (Paula) has three more states. `ARIS_STANDBY`: it freed the
-hardware after a hold time with no streams, and takes it back when a
-stream opens. `ARIS_TAKEN`: another program has it (an `audio.device`
-allocation at a higher precedence). `ARIS_RELEASED`: freed on request,
+can take (Paula, or a sound card through its AHI driver) has three more
+states. `ARIS_STANDBY`: it freed the hardware after a hold time with no
+streams, and takes it back when a stream opens. `ARIS_TAKEN`: another
+program has it (for Paula, an `audio.device` allocation at a higher
+precedence; for a card, an AHI program, which keeps it until it frees
+it). `ARIS_RELEASED`: freed on request,
 by setting `ARIA_Release` to TRUE, until it is set to FALSE again. In
 `TAKEN` and `RELEASED` the output keeps mixing in real time and discards
 the result: streams keep consuming their rings, so writes and drains
@@ -224,9 +232,12 @@ keeps. A version mismatch fails with `ARIERR_VERSION`.
   standby, released or taken, with a reason), tells it how many streams
   the output has (for the hold time), and passes on `ARIA_Release`. A
   driver without the hardware still takes blocks in real time and
-  discards them.
+  discards them. It also reports how often the hardware found nothing
+  mixed (underruns), which the server prints when it quits.
 
-All calls come from the server's mix task. Mixing never happens in an
-interrupt. In 1.0 the null, file and Paula drivers are built into the
-server; hosted AHI drivers run through the adapter behind this same
-interface.
+All calls come from the server's mix task, and none may wait for long:
+the server feeds every output from that one task. Mixing never happens in
+an interrupt. In 1.0 the null, file and Paula drivers are built into the
+server, and so is the adapter for hosted AHI drivers, behind this same
+interface ([phase3.md](phase3.md)). The server runs several outputs at
+once, one per `OUTPUT` argument.
