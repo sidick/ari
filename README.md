@@ -1,0 +1,53 @@
+# ARI, the Audio Routing Interface
+
+A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
+applications and AHI drivers. The design, scope and release plan are in
+[docs/proposal.md](docs/proposal.md).
+
+Status: pre-Phase 0. This is a build skeleton; nothing plays sound yet.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `core/` | Portable core (mixer, resampler, rings, conversion): plain C, no OS calls, built for host and m68k |
+| `server/` | The server program, `ARI` |
+| `library/` | `ari.library`, the stream and control API |
+| `drivers/` | Paula, AHI-driver adapter, null and file outputs, `ari.audio` |
+| `tools/` | Shell command, play tool, mixer window |
+| `tests/` | Host tests for the core |
+| `cmake/`, `scripts/` | Toolchain file and the pinned-toolchain wrapper |
+
+## Building
+
+Needs CMake 3.21 or later, and Ninja for the host build.
+
+Host build and tests of the portable core:
+
+```sh
+cmake --preset host
+cmake --build --preset host
+ctest --preset host
+```
+
+Amiga build, in the pinned AmigaPorts `m68k-amigaos-gcc` 16.2 image (needs
+Docker; the image is amd64 only, so it runs emulated on Apple silicon):
+
+```sh
+scripts/toolchain cmake --preset amiga
+scripts/toolchain cmake --build --preset amiga
+```
+
+The result is in `build/amiga/`, for example `build/amiga/server/ARI`. It needs
+a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
+
+With a native `m68k-amigaos-gcc` 16.2 on `PATH` the same two `cmake` commands
+work without the wrapper. Do not mix the two in one `build/amiga`: the CMake
+cache records the container's paths.
+
+The image is pinned by tag and digest in `scripts/toolchain`; set
+`ARI_TOOLCHAIN_IMAGE` to try another, and `ARI_DOCKER=podman` to use Podman.
+
+## Licence
+
+Not chosen yet (BSD-2-Clause or MPL-2.0, to be decided in Phase 0).

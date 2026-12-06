@@ -1,0 +1,27 @@
+#!/bin/sh
+# Run a command inside the pinned AmigaPorts m68k-amigaos-gcc image, with the
+# repository mounted at /src.
+#
+#   scripts/toolchain cmake --preset amiga
+#   scripts/toolchain cmake --build --preset amiga
+#
+# The pin is tag plus digest. On a toolchain bump, change both and re-run the
+# mixer golden vectors (docs/proposal.md, "Toolchain").
+set -eu
+
+IMAGE="${ARI_TOOLCHAIN_IMAGE:-docker.io/berniecodewiz/m68k-amigaos-gcc:16.2-rc27@sha256:eeeb4fa872b10b1c969642c9eb9c315892191148131438421c25552de4941dda}"
+DOCKER="${ARI_DOCKER:-docker}"
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ $# -eq 0 ]; then
+    echo "usage: scripts/toolchain <command> [args...]" >&2
+    exit 2
+fi
+
+# The image is published for amd64 only.
+exec "$DOCKER" run --rm --platform linux/amd64 \
+    --user "$(id -u):$(id -g)" \
+    -e SOURCE_DATE_EPOCH \
+    -v "$root":/src -w /src \
+    "$IMAGE" "$@"

@@ -1,0 +1,12 @@
+#ifndef ARI_CORE_VERSION_H
+#define ARI_CORE_VERSION_H
+
+/* Generated from the project() version in the top-level CMakeLists.txt. */
+
+#define ARI_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define ARI_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define ARI_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define ARI_VERSION_STRING "@PROJECT_VERSION@"
+#define ARI_BUILD_DATE "@ARI_BUILD_DATE@"
+
+#endif

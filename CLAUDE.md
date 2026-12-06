@@ -1,0 +1,29 @@
+# ARI
+
+Audio server for AmigaOS 3.x, 68020+. `docs/proposal.md` is the design and the
+release plan; read the relevant section before working on a component.
+
+## Build and test
+
+```sh
+cmake --preset host && cmake --build --preset host && ctest --preset host
+scripts/toolchain cmake --preset amiga && scripts/toolchain cmake --build --preset amiga
+volamos --cpu 68030 build/amiga/server/ARI
+```
+
+`scripts/toolchain` runs a command in the pinned AmigaPorts GCC 16.2 image. The
+image has CMake and Make but no Ninja. `/opt/amiga` on this machine holds an
+older GCC 6.5.0b; do not build with it.
+
+## Rules
+
+- This repository is self-contained: it does not use the `amiga-dev` container
+  or the shared workflows of Simon's other projects.
+- `core/` is portable C with no OS calls and no AmigaOS headers; OS services
+  reach it through an ops table. It must stay endian-neutral and 64-bit clean,
+  and every change to it needs a host test in `tests/`.
+- Integer only on m68k. The Amiga build is `-m68020-60 -msoft-float`; mixer
+  arithmetic stays within 16x16->32 and 32x32->32 multiplies.
+- Commit messages follow Conventional Commits; release-please will be added
+  after the first release. The version lives in `project()` in the top-level
+  `CMakeLists.txt`.

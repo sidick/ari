@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(ari VERSION 0.0.0 LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+add_compile_options(-Wall -Wextra)
+
+# Honours SOURCE_DATE_EPOCH. Used for the AmigaOS $VER string.
+string(TIMESTAMP ARI_BUILD_DATE "%d.%m.%Y" UTC)
+
+# AMIGA is set by cmake/m68k-amigaos.cmake.
+if(AMIGA)
+    # docs/proposal.md, "Toolchain": AmigaPorts GCC 16.2 is the supported compiler.
+    if(CMAKE_C_COMPILER_VERSION VERSION_LESS 16.2)
+        message(WARNING
+            "m68k-amigaos-gcc ${CMAKE_C_COMPILER_VERSION} is older than the "
+            "supported 16.2; see scripts/toolchain for the pinned image.")
+    endif()
+endif()
+
+# The portable core builds everywhere; it is the only part tested on the host.
+add_subdirectory(core)
+
+if(AMIGA)
+    add_subdirectory(server)
+else()
+    enable_testing()
+    add_subdirectory(tests)
+endif()
