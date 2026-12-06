@@ -36,10 +36,15 @@ struct server_output {
     struct ari_driver *drv;
     struct ari_output *out;
     ULONG streams;              /* on this output, as last counted */
+    ULONG underruns;            /* the driver's count, as last seen */
     UBYTE started;
+    UBYTE was_active;           /* active at the end of the last wake */
 };
 
-#define SERVER_PRI 10           /* the server's task, and hosted drivers' tasks */
+#define SERVER_PRI 10           /* the server's task */
+#define SERVER_PRI_MAX 19       /* raised no further: input.device is at 20; hosted
+                                 * drivers' tasks, so taking a card waits for none
+                                 * the server has risen above */
 
 #define SERVER_OUTPUTS 8
 
@@ -70,6 +75,11 @@ struct server {
     ULONG passes;
     ULONG wake_mask;            /* the driver's wake signal */
     struct Task *task;
+    LONG pri;                   /* the server task's, as last read or set */
+    LONG base;                  /* its priority before streams opened */
+    ULONG shared;               /* wakes in a row sharing the CPU at pri */
+    ULONG raised_at;            /* seconds, when last raised for falling behind */
+    UBYTE had_streams;          /* streams open at the last wake */
     UBYTE quit;
 };
 

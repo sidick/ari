@@ -233,7 +233,9 @@ keeps. A version mismatch fails with `ARIERR_VERSION`.
   the output has (for the hold time), and passes on `ARIA_Release`. A
   driver without the hardware still takes blocks in real time and
   discards them. It also reports how often the hardware found nothing
-  mixed (underruns), which the server prints when it quits.
+  mixed (underruns) and how often it played a buffer it was not given
+  (missed buffers, from the AHI adapter), which the server prints when it
+  quits.
 
 All calls come from the server's mix task, and none may wait for long:
 the server feeds every output from that one task. Mixing never happens in

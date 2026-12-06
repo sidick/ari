@@ -221,14 +221,13 @@ for tag, mode in (('ari', 0x00480001), ('toccata', 0x000A0001)):
         struct.pack('>4B2iI2BIH', 1, 0, 0, 100, 0, 0, mode, 0, 0, 44100, 100))
 
 # AmigaAMP's ENV:AmigaAMP.prefs, in the format its prefs editor writes;
-# keys left out keep their defaults. Volume 21 is 0 dB. The decoder's
-# priority is lowered from its default of 10, the ARI server's own, to 5:
-# at 10 the decoder takes the CPU from the server in round-robin turns
-# and ARI's output underruns (docs/phase4.md).
+# keys left out keep their defaults. Volume 21 is 0 dB. The decoder runs
+# at its default of 10, the ARI server's own: the server has to rise
+# above it to keep its output fed (docs/phase4.md).
 open(f'{media}/amigaamp.prefs', 'w').write('\n'.join([
     '[AmigaAMP Config File]', 'Volume = 21', 'VisMode = 0', 'ShowEQ = FALSE',
     'ShowPL = FALSE', 'FileAutoPlay = TRUE', 'MainPriority = 0',
-    'PlayPriority = 5', 'VisPriority = -1', '']))
+    'PlayPriority = 10', 'VisPriority = -1', '']))
 EOF
 
 # The Amiga side. Each program plays through ari.audio, then three of
@@ -361,10 +360,11 @@ Echo "== server"
 Type ARI:run/srv.txt
 EOF
 
-# The native client runs at 5, as a player would: at the shell's 0 it
-# gets no CPU while the programs above and ARI take it all.
+# The native client runs at 10, AmigaAMP's decoder's priority, as a
+# player would: below the decoder it gets no CPU while the decoder takes
+# it all. At 10 they share it in turns, and its ring outlasts a turn.
 cat > "$run/corpus-ariplay" <<EOF
-ChangeTaskPri 5
+ChangeTaskPri 10
 ARI:amiga/tools/AriPlay RAM:corpus.wav NAME=AriPlay
 EOF
 
@@ -402,8 +402,12 @@ for prog, names in want.items():
     expect(sorted(x[0] for x in s) == names, f'{prog}: expected ARI streams {names}')
     expect(all(int(x[2]) > 0 and int(x[3]) > 0 and x[4] == '0' for x in s),
            f'{prog}: a stream silent on a side or underran')
-outs = re.findall(r'ARI: output \d+, (\d+) underruns', t)
-expect(outs and all(n == '0' for n in outs), 'an ARI output underran')
+outs = re.findall(r'ARI: output \d+, (\d+) underruns, (\d+) buffers missed', t)
+expect(outs and all(u == '0' for u, _ in outs), 'an ARI output underran')
+# A buffer the card played without the server's hook filling it: the
+# card repeats one three buffers old, which shifts what follows by one
+# buffer (docs/phase4.md, "Application corpus").
+expect(outs and all(m == '0' for _, m in outs), 'the card played a stale buffer')
 # DeliTracker says which noteplayer it used: AHI-NotePlayer both times.
 expect(t.count('delitracker: noteplayer AHI-NotePlayer') == 2,
        'delitracker: did not play through AHI-NotePlayer twice')
@@ -450,6 +454,21 @@ def dropouts(a, b):
             n += z >= 64
             z = 0
     return n
+def onset(a, b):
+    """Where a run's sound starts for good: after the last stretch of 64
+    or more frames of digital silence in its first second. A program can
+    play a few frames, stop and start again; on the Toccata directly
+    DeliTracker once played 70 frames, then 2180 of silence."""
+    start = a
+    z = 0
+    for i in range(a, min(b, a + 44100)):
+        if L[i] == 0.0 and R[i] == 0.0:
+            z += 1
+        else:
+            if z >= 64:
+                start = i
+            z = 0
+    return start
 def compare(a, b):
     """Error energy of run a against run b, in dB below b, after aligning
     half a second from a's middle within b by cross-correlation (as in
@@ -458,7 +477,7 @@ def compare(a, b):
     five best coarse lags are each refined and the best match kept."""
     w0 = (a[0] + a[1]) // 2
     wl, wr = L[w0:w0 + 22050], R[w0:w0 + 22050]
-    guess = b[0] + w0 - a[0]
+    guess = onset(*b) + w0 - onset(*a)
     lo, hi = max(0, guess - 4000), min(len(L) - 22050 - 3, guess + 4000)
     if hi < lo:
         return 0.0              # no room to align: fails the threshold
@@ -481,10 +500,15 @@ def compare(a, b):
 if len(runs) == 2 * np_ + 1:
     names = progs + ('all at once',) + progs
     for k, (a, b) in enumerate(runs):
-        d = dropouts(a, b)
+        # A direct run is the reference, played by AHI without ARI: a gap
+        # while it starts is the program's or AHI's, so its dropouts count
+        # from its onset. Through ari.audio every one counts.
+        o = a if k <= np_ else onset(a, b)
+        d = dropouts(o, b)
         what = f'{names[k]} {"through ari.audio" if k <= np_ else "directly"}'
         print(f'corpustest: {what}: {(b - a) / 44100:.1f} s at '
-              f'{20 * math.log10(rms(a, b)):.1f} dBFS, {d} dropouts')
+              f'{20 * math.log10(rms(a, b)):.1f} dBFS, {d} dropouts'
+              + (f' after starting at {(o - a) / 44.1:.0f} ms' if o != a else ''))
         expect(d == 0, f'{what}: {d} dropouts')
     for k, name in enumerate(progs):
         db = compare(runs[k], runs[k + np_ + 1])

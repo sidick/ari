@@ -28,6 +28,7 @@
 
 #include <devices/timer.h>
 #include <dos/dos.h>
+#include <exec/execbase.h>
 #include <exec/memory.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -170,6 +171,79 @@ static void driver_state(struct server *s, struct server_output *so)
                                 st == ARI_DRV_RELEASED ? ARI_ST_RELEASED :
                                 st == ARI_DRV_TAKEN ? ARI_ST_TAKEN : ARI_ST_ACTIVE,
                                 reason);
+}
+
+/* Adjusts the server's priority while streams are open. Exec shares the
+ * CPU in turns between ready tasks of one priority, a turn lasting up to
+ * 80 ms, longer than an output's buffer; a task above the server always
+ * wins. So:
+ * - Streams opening: the server rises to SERVER_PRI + 1 at once, above
+ *   a task at its priority. Found sharing turns later, it may never get a
+ *   turn to find it: a hosted driver that calls its hook from an
+ *   interrupt does not switch tasks, so the other task keeps the CPU for
+ *   its whole turn (docs/phase4.md, "Application corpus").
+ * - A task at the server's priority ready to run while the server runs
+ *   shares turns with it. (While the server runs, no ready task is above
+ *   it.) Found so on SHARED_WAKES wakes in a row, it is a lasting load, a
+ *   decoder say, not a file system's burst: the server rises above it,
+ *   before it falls behind.
+ * - Fallen behind (an output woke it with more than one block free, or
+ *   underran) with no such task: something above it ran meanwhile, or a
+ *   Forbid() or the server's own passes held it up, which a priority
+ *   cannot help. It cannot tell which, so it rises one step, at most once
+ *   a second.
+ * Never above SERVER_PRI_MAX; back to where it was once no streams are
+ * open. The priority is read back each time, in case something else
+ * changed it. ARI's own tasks don't count. */
+static int ours(struct Task *t)
+{
+    return t->tc_Node.ln_Name && strcmp(t->tc_Node.ln_Name, "ARI AHI driver") == 0;
+}
+
+#define SHARED_WAKES 3
+
+static void adjust_pri(struct server *s, int behind)
+{
+    struct Task *t, *top = NULL;
+    char name[32] = "";
+    LONG pri = -128;
+
+    if (s->pri >= SERVER_PRI_MAX)
+        return;
+    Disable();
+    for (t = (struct Task *)SysBase->TaskReady.lh_Head; t->tc_Node.ln_Succ;
+         t = (struct Task *)t->tc_Node.ln_Succ) {
+        if (t->tc_Node.ln_Pri < s->pri)
+            break;                                      /* highest first */
+        if (!ours(t)) {
+            top = t;
+            break;
+        }
+    }
+    if (top) {
+        pri = top->tc_Node.ln_Pri;
+        if (top->tc_Node.ln_Name)
+            strncpy(name, top->tc_Node.ln_Name, sizeof(name) - 1);
+    }
+    Enable();
+    if (!top)
+        s->shared = 0;
+    else if (++s->shared < SHARED_WAKES)
+        top = NULL;                                     /* not yet lasting */
+    if (top) {
+        s->pri = pri + 1;
+        Printf((STRPTR)"ARI: priority %ld, above \"%s\" at %ld\n", s->pri, name, pri);
+    } else if (behind && s->seconds != s->raised_at) {
+        s->raised_at = s->seconds;
+        s->pri++;
+        Printf((STRPTR)"ARI: priority %ld, behind\n", s->pri);
+    } else {
+        return;
+    }
+    if (s->pri > SERVER_PRI_MAX)
+        s->pri = SERVER_PRI_MAX;
+    s->shared = 0;
+    SetTaskPri(s->task, s->pri);
 }
 
 void server_release(struct server *s, struct server_output *so, int release)
@@ -432,6 +506,7 @@ int main(void)
         goto done;
     }
     old_pri = SetTaskPri(FindTask(NULL), SERVER_PRI);
+    srv.pri = SERVER_PRI;
     pri_set = 1;
     Flush(Output());
     srv.last_scan_us = server_now_us();
@@ -439,6 +514,7 @@ int main(void)
     while (!srv.quit) {
         ULONG sigs, now;
         struct Message *m;
+        int behind;
 
         if (!timer_out) {
             /* The timer paces an output without hardware. One whose
@@ -476,11 +552,14 @@ int main(void)
             notify_replied(&srv, (struct AriNotifyMessage *)m);
         count_streams(&srv);        /* streams opened or closed since the last pass */
 
+        behind = 0;
         for (i = 0; i < srv.n_outputs; i++) {
             struct server_output *so = &srv.outputs[i];
+            ULONG blocks = 0;
 
             driver_state(&srv, so);
             while (so->ops->get_block(so->drv, &blk)) {
+                blocks++;
                 ari_engine_mix(&srv.engine, so->out, &blk);
                 so->ops->commit(so->drv);
                 srv.busy_us += so->out->last_pass_us;
@@ -489,6 +568,36 @@ int main(void)
                 srv.passes++;
             }
             driver_state(&srv, so);
+            /* Hardware outputs only: they have a deadline. More than one
+             * block free at a wake, while active since the last one, leaves
+             * only the block playing between the output and an underrun. */
+            if (so->ops->control && so->started) {
+                ULONG u = so->ops->control(so->drv, ARI_DRVC_UNDERRUNS, 0, NULL);
+                int active = so->out->state == ARI_ST_ACTIVE;
+
+                if ((active && so->was_active && blocks > 1) || u != so->underruns)
+                    behind = 1;
+                so->underruns = u;
+                so->was_active = active;
+            }
+        }
+        srv.pri = srv.task->tc_Node.ln_Pri;
+        if (srv.engine.streams) {
+            if (!srv.had_streams) {             /* the first stream opened */
+                srv.base = srv.pri;
+                srv.shared = 0;
+                srv.raised_at = srv.seconds - 1;
+                if (srv.pri < SERVER_PRI + 1) {
+                    srv.pri = SERVER_PRI + 1;
+                    SetTaskPri(srv.task, srv.pri);
+                }
+            }
+            adjust_pri(&srv, behind);
+            srv.had_streams = 1;
+        } else if (srv.had_streams) {           /* the last stream closed */
+            srv.had_streams = 0;
+            srv.pri = srv.base;
+            SetTaskPri(srv.task, srv.base);
         }
 
         now = server_now_us();
@@ -556,8 +665,9 @@ done:
         struct server_output *so = &srv.outputs[i];
 
         if (so->started && so->ops->control)
-            Printf((STRPTR)"ARI: output %lu, %lu underruns\n", so->out->id,
-                   so->ops->control(so->drv, ARI_DRVC_UNDERRUNS, 0, NULL));
+            Printf((STRPTR)"ARI: output %lu, %lu underruns, %lu buffers missed\n", so->out->id,
+                   so->ops->control(so->drv, ARI_DRVC_UNDERRUNS, 0, NULL),
+                   so->ops->control(so->drv, ARI_DRVC_MISSED, 0, NULL));
     }
     for (i = 0; i < SERVER_OUTPUTS; i++)
         if (srv.outputs[i].started)

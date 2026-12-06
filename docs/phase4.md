@@ -169,7 +169,7 @@ The MP3 is `mods/boray/01-IAmCreated.mp3` (44.1 kHz stereo). Besides
 the differential, every program's stream must show in `AriCtl LIST`
 under its own name with a non-zero peak and no underruns ("AHI device
 unit" for AmigaAMP, "AHI-NotePlayer" for DeliTracker's noteplayer), ARI's
-output must not underrun, and no run may hold 64 or more frames of
+output must not underrun or miss a buffer, and no run may hold 64 or more frames of
 digital silence. At once, the mix must be louder than any one program
 alone. HippoPlayer's prefs layout is from its source (`puu016.s` at
 v2.67); AHI-NotePlayer's (24 bytes, read from `ENV:DeliConfig`) is from
@@ -202,10 +202,18 @@ What the corpus found:
   run and nothing underruns.
 - **A decoder at the server's priority.** AmigaAMP decodes at priority 10
   by default, the server's priority. The two then share the CPU in
-  round-robin turns, and ARI's output underran 126–128 times in a run.
-  The corpus sets AmigaAMP's decoder to 5. Players that decode at 10 or
-  more are common, so this belongs in the user documentation, or the
-  server's priority needs another look.
+  round-robin turns of up to 80 ms, longer than an output's buffer, and
+  ARI's output underran 126–128 times in a run. The server now sets its
+  own priority while streams are open (`adjust_pri` in `server/main.c`):
+  11 as soon as streams open; above a task at its priority found ready
+  on three wakes in a row (not a file system's burst); and, if an output
+  still falls behind with no such task, one step, at most once a second.
+  Never 20 or more (`input.device`), and back to where it was when no
+  streams are open. A hosted driver's task runs at 19, so taking a card
+  never waits for a task the server has risen above. The corpus runs AmigaAMP's decoder at its
+  default of 10, and `AriPlay` at 10 too: a client below a decoder that
+  takes nearly all the CPU is starved like any program, and its own
+  priority is the client's to set.
 - **AmigaAMP at low memory.** With the MP3 (4.7 MB) and the WAV in `RAM:`,
   the machine's 8 MB of fast RAM was nearly gone (under 1 MB in one
   block). AmigaAMP 2.25 then opened its unit and never played: its
@@ -214,6 +222,66 @@ What the corpus found:
   test never ran again. ARI was healthy throughout (the server mixing,
   the puller writing its 882-frame passes, the stream's ring moving at
   44.1 kHz). The corpus plays the MP3 from `ARI:`.
+- **A stale Toccata buffer.** Now and then one program's differential
+  failed (Play16 at −3.9 dB in one run), a different program each time
+  and not every run. The capture held 220
+  frames that the card had already played, 660 frames earlier, and
+  everything after was 220 frames late. That is one of ARI's driver
+  buffers, not the program's: Play16's buffers are 0.74 s and AHI's passes
+  882 frames, and ARI's hook pads a short ring with silence, so neither
+  can repeat audio. `toccata.audio` turns three mix buffers. When the
+  card has taken one it moves on and signals a priority-127 process to
+  mix the next, which calls ARI's hook. If that process runs only after
+  the card has moved on twice, the card plays a buffer the hook never
+  filled again, and the stream shifts by one buffer. ARI's hook now
+  counts this: the driver hands it its buffers in turn, and one out of
+  turn is a buffer missed. The run with Play16 at −3.9 dB had 3. A
+  `Forbid()` is what holds the process off: adding a 12 ms spin under
+  `Forbid()` to every tenth `ari.audio` pass gave 492 missed buffers in
+  40 s, each with the same 220-frame shift; 3 ms on every pass, or under
+  `Disable()`, gave none. `ari.audio`'s own pass takes 0.3–2 ms under
+  `Forbid()`, so the long ones come from elsewhere, and the program and
+  its timing only decide where one lands. The adapter's buffering
+  predates raising the server's priority, and the server from before
+  that is as fragile: with a 6 ms spin every tenth pass it underran 69
+  times in 40 s and the stream shifted. On the Toccata directly AHI's buffers are 882 frames, so a
+  `Forbid()` has four times the room.
+
+  The fix is in ARI's output, not `ari.audio`: below 128 frames
+  `toccata.audio` mixes in the card's interrupt as it takes a buffer, and
+  no `Forbid()` delays that. The adapter now asks for a player rate that
+  gives buffers of at most 120 frames (368 Hz at 44.1 kHz, so 120-frame
+  buffers; still 200 Hz, 110 frames, at 22,050 Hz). The ring keeps the
+  same buffering in time, four 5 ms periods and a quantum less the
+  driver's two buffers, so the latency is unchanged; the hook wakes the
+  server only when it has room for a quantum, as it is now called up to
+  400 times a second. With the same 6 ms spin there are no misses and no
+  underruns, and with 12 ms no misses (the server's ring, 10 ms of slack,
+  then underruns, as it should). ARI prints the count when it quits
+  (`ARI: output 1, 0 underruns, 0 buffers missed`) and the corpus fails
+  on any.
+
+  With the hook in an interrupt, the server lost the turns that process
+  had been giving it. A task woken by a higher one's signal runs only
+  after the task it preempted has finished its turn, unless it is above
+  it; the priority-127 process, waking 200 times a second, put AmigaAMP's
+  decoder (at 10, the server's priority) back behind the server each
+  time. Without it, the decoder kept the CPU for its whole turn when it
+  started, and ARI's output underran 30 times in a row, about 100 ms.
+  The server now treats the first wake with streams open as falling
+  behind and rises at once above any task at its priority (`DF0` at 10
+  on these machines, so to 11), rather than after finding one sharing
+  turns, which needs turns to find.
+- **A direct run's start.** Once DeliTracker on the Toccata directly
+  played 70 frames, then 2180 of digital silence, then the module. The
+  corpus counted that as a dropout, and aligned from the first frames,
+  so the differential failed too (+0.9 dB). The direct runs are the
+  reference, played by AHI without ARI, so the corpus now takes a run's
+  onset as the end of the last silence of 64 frames or more in its first
+  second, aligns from the two onsets, and counts a direct run's dropouts
+  from its onset. Every dropout through `ari.audio` still counts, and the
+  differential still fails on a stale buffer (the capture with Play16 at
+  −3.9 dB fails as before).
 - **The ILBM datatype.** The machine's boot runs `AddDataTypes REFRESH`,
   but only the built-in types end up registered, so AmigaAMP's skin
   (ILBM) would not load. The script adds `DEVS:DataTypes/ILBM` itself.
@@ -227,8 +295,8 @@ through `ari.audio` is 80 ms (`docs/phase0/targets.md`).
 
 | Path | 68030/50, AHI 4.18 | 68060/50, AHI 4.18 | 68060/50, AHI 6.6 |
 | --- | --- | --- | --- |
-| Low-level program through `ari.audio` | 57–62 ms | 58–60 ms | 58–60 ms |
-| Device unit through `ari.audio` | 54–60 ms | 56–67 ms | 76–87 ms |
+| Low-level program through `ari.audio` | 57–62 ms | 64–67 ms | 64–67 ms |
+| Device unit through `ari.audio` | 54–60 ms | 52–71 ms | 81–91 ms |
 | Low-level program, Toccata directly | 68–71 ms | 51–71 ms | 68–71 ms |
 | Device unit, Toccata directly | 51–162 ms | 51–162 ms | 51–162 ms |
 
@@ -239,6 +307,14 @@ times a second). Under AHI 6.6 that path just misses 80 ms. The target
 names AHI programs, and the low-level figure is the one recorded in
 `docs/phase0/verdict.md`.
 
+The 68060 columns are from after the stale-buffer fix (shorter driver
+buffers, above), which added about 5 ms through `ari.audio`: before it,
+58–60 ms for a low-level program under both hosts, and 56–67 and 76–87 ms
+for a device unit. The cause is not found. It is not the hook waking
+the server less often, nor the server's priority (each put back on its
+own changed nothing). Total buffering on the output is unchanged, and
+native streams got faster. The 68030 column is from before the fix.
+
 ### Native streams
 
 `scripts/lattest` on `toccata-030`, for `docs/phase0/targets.md`'s 40 ms
@@ -246,18 +322,20 @@ native target:
 
 | Output | Latency |
 | --- | --- |
-| Toccata at 44,100 Hz | 37–40 ms |
+| Toccata at 44,100 Hz | 33–37 ms (37–40 ms before the stale-buffer fix) |
 | Paula, 8-bit | 30–38 ms |
-| Toccata at 22,050 Hz (reported only) | 49–58 ms |
+| Toccata at 22,050 Hz (reported only) | 50–58 ms |
 
 Getting the Toccata there changed the adapter's buffering (from Phase
 3's 67–69 ms at 44.1 kHz):
 
 - **Driver buffers of 5 ms**, not 10 (the adapter asks for a player rate
-  of 200 Hz).
-- **The ring holds two driver buffers and a quantum**, not one buffer and
+  of 200 Hz). Since the corpus, at most 120 frames, which at 44.1 kHz is
+  2.7 ms (see "A stale Toccata buffer" above).
+- **The ring holds two 5 ms periods and a quantum**, not one buffer and
   two quanta. The server tops the ring up in quanta after each hook call,
-  so two buffers leave a whole driver period of slack.
+  so two periods leave a whole driver period of slack. With the shorter
+  buffers the ring holds more, so the total stays the same.
 - **CPU.** One 44.1 kHz stream on the 68030/50 went from 57.0% to 59.9%.
 
 At 22,050 Hz the Toccata misses 40 ms. `toccata.audio`'s two 512-byte swap
@@ -295,6 +373,12 @@ modes come first.
   not have. A game's sound depends on its timing, so the check would be
   the fallback (a stream in `AriCtl LIST`, no underruns, a plausible
   level), not a differential.
+- **A fixed server priority** as a setting (for example 15, or above
+  `input.device` on a fast machine), in place of the automatic one, for
+  consistent timing in tests and for those who prefer it.
+- **Executive** (Aminet `util/misc/Executive`), a scheduler that sets
+  tasks' priorities from their CPU use, may lower the server. Direct
+  support for it, if wanted, comes later.
 - **Recording.** `ari.audio` reports no recording; ARI has no capture yet.
 - **Volume controls.** `HardwareControl` does nothing. Gain and mute
   belong to the stream, through ARI's controls.

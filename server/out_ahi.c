@@ -44,7 +44,13 @@
 
 #include "server.h"
 
-#define PLAYER_HZ        200     /* driver buffers of 5 ms */
+/* Driver buffers of at most 5 ms and 120 frames. toccata.audio mixes a
+ * buffer of up to 128 frames in its interrupt as the card takes it, and a
+ * longer one in a priority-127 process; a Forbid() can hold that process
+ * off past the next buffer, and the card then plays a buffer three old
+ * (docs/phase4.md, "Application corpus"). */
+#define PERIOD_HZ        200     /* 5 ms: the shortest player rate, and the buffering's unit */
+#define BUFF_FRAMES_MAX  120
 #define MODE_DIR         "DEVS:AudioModes"
 #define MODE_FILE_MAX    (1024 * 1024)  /* larger is not a mode file */
 
@@ -93,8 +99,11 @@ struct ari_driver {
     struct ari_ring *ring;      /* mixed frames, server to hook */
     ULONG target;               /* bytes the server keeps in the ring */
     int16_t *block;
-    ULONG rate, quantum, quantum_us, buff_samples;
+    ULONG rate, quantum, quantum_us, buff_samples, player_hz;
     volatile ULONG underruns;
+    volatile ULONG missed;      /* buffers the card played without a hook call */
+    APTR seen[4];               /* the hook's last buffers, newest first */
+    UBYTE cycle;                /* how many buffers the driver turns, once known */
     void (*wake)(void *);
     void *wake_data;
 };
@@ -140,6 +149,32 @@ static int feeding(const struct ari_driver *d)
     return d->held || d->busy == DC_TAKE;
 }
 
+/* Room in the ring for another quantum. */
+static int wants_quantum(const struct ari_driver *d)
+{
+    return ari_ring_fill(d->ring) + d->quantum * 4 <= d->target;
+}
+
+/* A driver turns a few buffers in order (toccata.audio three). One out
+ * of turn means the card has played a buffer the hook never filled: a
+ * stale one, a buffer late. Learned from the first repeat. */
+static void count_missed(struct ari_driver *d, APTR buf)
+{
+    int k;
+
+    if (d->cycle) {
+        if (buf != d->seen[d->cycle - 1])
+            d->missed++;
+    } else {
+        for (k = 1; k < 4 && !d->cycle; k++)  /* a repeat after another */
+            if (d->seen[k] == buf)
+                d->cycle = k + 1;
+    }
+    for (k = 3; k > 0; k--)
+        d->seen[k] = d->seen[k - 1];
+    d->seen[0] = buf;
+}
+
 /* The driver wants ahiac_BuffSamples frames of 16-bit stereo at buf. Any
  * context: no OS calls but the wake (Signal). */
 void ahi_mix(struct Hook *h, struct AHIAudioCtrlDrv *ac, void *buf)
@@ -149,6 +184,7 @@ void ahi_mix(struct Hook *h, struct AHIAudioCtrlDrv *ac, void *buf)
     struct ari_driver *d = h->h_Data;
     ULONG want = ac->ahiac_BuffSamples * 4, have = ari_ring_fill(d->ring);
 
+    count_missed(d, buf);
     if (have > want)
         have = want;
     ari_ring_peek(d->ring, 0, buf, have);
@@ -158,13 +194,18 @@ void ahi_mix(struct Hook *h, struct AHIAudioCtrlDrv *ac, void *buf)
         if (feeding(d))         /* not while the card is being given back */
             d->underruns++;
     }
-    d->wake(d->wake_data);
+    /* Only when the server has a quantum to mix (ahi_get_block): the hook
+     * comes up to 400 times a second. */
+    if (!feeding(d) || wants_quantum(d))
+        d->wake(d->wake_data);
 }
 
 /* ---- the driver's task -------------------------------------------------- */
 
 /* Allocate the card. The first time also opens the driver and learns the
  * rate and buffer size it gives; later times must give the same. */
+static void do_free(struct ari_driver *d);
+
 static LONG do_alloc(struct ari_driver *d)
 {
     char name[64];
@@ -188,13 +229,20 @@ static LONG do_alloc(struct ari_driver *d)
         d->sampler.h_Entry = (HOOKFUNC)ahi_nop_entry;
     }
     memset(d->ac, 0, sizeof(*d->ac));
+    memset(d->seen, 0, sizeof(d->seen));     /* new buffers each time */
+    d->cycle = 0;
     d->ac->ahiac_MixFreq = d->rate;
     d->ac->ahiac_Channels = 1;
     d->ac->ahiac_Sounds = 1;
     d->ac->ahiac_PlayerFunc = &d->player;
-    d->ac->ahiac_PlayerFreq = PLAYER_HZ << 16;
-    d->ac->ahiac_MinPlayerFreq = PLAYER_HZ << 16;
-    d->ac->ahiac_MaxPlayerFreq = PLAYER_HZ << 16;
+    if (!d->player_hz) {        /* from the rate asked for: the same every time */
+        d->player_hz = d->rate / BUFF_FRAMES_MAX + 1;
+        if (d->player_hz < PERIOD_HZ)
+            d->player_hz = PERIOD_HZ;
+    }
+    d->ac->ahiac_PlayerFreq = d->player_hz << 16;
+    d->ac->ahiac_MinPlayerFreq = d->player_hz << 16;
+    d->ac->ahiac_MaxPlayerFreq = d->player_hz << 16;
     d->ac->ahiac_Flags = AHIACF_STEREO;
 
     flags = AHIsub_AllocAudio(d->tags, d->ac);
@@ -219,6 +267,14 @@ static LONG do_alloc(struct ari_driver *d)
     if (!n) {
         strcpy(d->error, "the driver gave no buffer size");
         return 0;
+    }
+    if (!d->buff_samples && n > BUFF_FRAMES_MAX && d->ac->ahiac_MixFreq != d->rate) {
+        /* The driver rounded the rate up past the buffer size: again,
+         * with the player rate for the rate it gives. */
+        d->rate = d->ac->ahiac_MixFreq;
+        d->player_hz = 0;
+        do_free(d);
+        return do_alloc(d);
     }
     if (d->buff_samples && (n != d->buff_samples || d->ac->ahiac_MixFreq != d->rate)) {
         strcpy(d->error, "the driver changed its rate");
@@ -472,7 +528,7 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     struct ari_driver *d;
     const char *a = req->args;
     char *end;
-    ULONG id, rate, ms = req->quantum_ms ? req->quantum_ms : 10, bytes, size;
+    ULONG id, rate, ms = req->quantum_ms ? req->quantum_ms : 10, bytes, size, period;
     int found;
 
     if (!a || !*a) {
@@ -521,7 +577,7 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     d->reply = CreateMsgPort();
     if (d->reply)
         d->task = CreateNewProcTags(NP_Entry, (ULONG)task_main, NP_Name, (ULONG)"ARI AHI driver",
-                                    NP_Priority, SERVER_PRI, NP_StackSize, 16384, TAG_DONE);
+                                    NP_Priority, SERVER_PRI_MAX, NP_StackSize, 16384, TAG_DONE);
     if (!d->task || !command(d, 0)) {
         if (d->task && !d->task_port)
             d->task = NULL;     /* it has already gone */
@@ -543,9 +599,14 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     d->quantum = d->rate * ms / 1000;
     d->quantum_us = (ULONG)((uint64_t)d->quantum * 1000000 / d->rate);
     /* The server tops the ring up in quanta after each hook call, so it
-     * holds more than target - quantum after a refill. Two driver buffers
-     * there leave a whole driver period of slack for a late server. */
-    d->target = (2 * d->buff_samples + d->quantum) * 4;
+     * holds more than target - quantum after a refill. The ring and the
+     * driver's two buffers hold four 5 ms periods and a quantum: two
+     * periods there leave a whole driver period of slack for a late
+     * server, as with 5 ms driver buffers. */
+    period = d->rate / PERIOD_HZ;
+    if (period < d->buff_samples)
+        period = d->buff_samples;
+    d->target = (4 * period + d->quantum - 2 * d->buff_samples) * 4;
     bytes = d->target + d->quantum * 4;
     size = ari_ring_size_for(bytes, 4);
     d->ring = size ? AllocVec(sizeof(struct ari_ring) + size, MEMF_PUBLIC | MEMF_CLEAR) : NULL;
@@ -638,7 +699,7 @@ static int32_t ahi_get_block(struct ari_driver *d, struct ari_out_block *blk)
     blk->plane[1] = blk->plane[2] = blk->plane[3] = NULL;
     blk->frames = d->quantum;
     if (feeding(d))
-        return ari_ring_fill(d->ring) + d->quantum * 4 <= d->target;
+        return wants_quantum(d);
     if (d->busy)
         return 0;               /* being given back */
     {
@@ -676,6 +737,8 @@ static uint32_t ahi_control(struct ari_driver *d, uint32_t request, uint32_t val
     switch (request) {
     case ARI_DRVC_UNDERRUNS:
         return d->underruns;
+    case ARI_DRVC_MISSED:
+        return d->missed;
     case ARI_DRVC_STATE:
         if (reason)
             reason[0] = 0;

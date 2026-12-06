@@ -48,6 +48,7 @@
 #define ARI_DRVC_STREAMS 2      /* value: streams on the output now (hold time) */
 #define ARI_DRVC_RELEASE 3      /* value: 1 to free the hardware and keep it free, 0 to resume */
 #define ARI_DRVC_UNDERRUNS 4    /* returns the times the hardware found nothing mixed */
+#define ARI_DRVC_MISSED  5      /* returns the times the hardware played a stale buffer */
 
 /* What the server asks for at open. */
 struct ari_output_request {
