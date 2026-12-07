@@ -11,10 +11,11 @@
 # from ENV:ARI/Streams read at start and live, owners named for their
 # commands, Ctrl-C breaking a blocking write and drain, and AriCtl's
 # forms: objects by name, gains in percent and decibels, MASTER, SAVE to
-# ENVARC: and ENV:, an unknown name refused, START. IDs are fixed by the
-# order objects are made in: each AriPlay makes a stream and a notify
-# handle. Checks the transcript, and that the WAV played alone comes out
-# of the file output byte for byte.
+# ENVARC: and ENV:, an unknown name refused, OUTPUT moving a stream by
+# output name and ID, START. IDs are fixed by the order objects are made
+# in: each AriPlay makes a stream and a notify handle. Checks the
+# transcript, and that the WAV played alone comes out of the file output
+# byte for byte.
 #
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/itest [MACHINE]
@@ -117,6 +118,25 @@ ARI:amiga/tools/AriCtl TONE.WAV
 Echo "== unknown name"
 ARI:amiga/tools/AriCtl nonsuch GAIN=10
 Echo "rc=$RC"
+Echo "== move"
+ARI:amiga/tools/AriCtl tone.wav OUTPUT=null
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl LIST
+Echo "-- back"
+ARI:amiga/tools/AriCtl tone.wav OUTPUT=1
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl LIST
+Echo "-- refused"
+ARI:amiga/tools/AriCtl tone.wav OUTPUT=9
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl tone.wav OUTPUT=nonesuch
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl OUTPUT=null
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl null OUTPUT=1
+Echo "rc=$RC"
+ARI:amiga/tools/AriCtl tone.wav OUTPUT=null MASTER=50
+Echo "rc=$RC"
 Echo "== save"
 ARI:amiga/tools/AriCtl tone.wav SAVE
 Echo "rc=$RC"
@@ -192,9 +212,27 @@ if not n.startswith('\nrc=0') or not re.search(r'"tone.wav" \(AriPlay\).*gain 50
     fail.append('AriCtl tone.wav GAIN=-6dB did not set the stream by name')
 if not re.search(r'output 1 file \(default\): active, .*gain 50%,', n):
     fail.append('AriCtl MASTER=50 did not set the default output')
-u = section('== unknown name', '== save')
+u = section('== unknown name', '== move')
 if 'AriCtl: no stream or output named "nonsuch"' not in u or 'rc=10' not in u:
     fail.append('an unknown name is not refused')
+m = section('== move', '-- back')
+mb = section('-- back', '-- refused')
+mr = section('-- refused', '== save')
+def under(text, name):
+    # The streams listed beneath the output of that name, up to the next.
+    part = re.split(rf'output \d+ {name}[ :]', text)
+    return part[1].split('\noutput ')[0] if len(part) > 1 else ''
+if not m.startswith('\nrc=0') or '"tone.wav"' not in under(m, 'null') or \
+   '"tone.wav"' in under(m, 'file'):
+    fail.append('AriCtl tone.wav OUTPUT=null did not move the stream to the null output')
+if not mb.startswith('\nrc=0') or '"tone.wav"' not in under(mb, 'file') or \
+   '"tone.wav"' in under(mb, 'null'):
+    fail.append('AriCtl tone.wav OUTPUT=1 did not move the stream back')
+for msg in ('AriCtl: OUTPUT: no output "9"', 'AriCtl: OUTPUT: output 2 is failed',
+            'AriCtl: GAIN, MUTE, PAN and OUTPUT need a NAME or ID',
+            'AriCtl: OUTPUT is for streams', 'AriCtl: MASTER and OUTPUT do not go together'):
+    if f'{msg}\nrc=10' not in mr:
+        fail.append(f'OUTPUT: lacks {msg!r} with rc=10')
 s = section('== save', '== quit 2')
 if '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- env\n')[1] or \
    '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- envarc')[1].split('-- env')[0] or \

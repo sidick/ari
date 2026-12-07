@@ -4,11 +4,12 @@
 
 /*
  * AriCtl NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,USE/S,
- *        START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S
+ *        START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K
  *
  *   AriCtl [LIST]                outputs, each with its streams
  *   AriCtl AmigaAMP GAIN=-6dB    set the streams of that name (or that output)
  *   AriCtl ID=4 GAIN=80 MUTE=NO PAN=-50
+ *   AriCtl AmigaAMP OUTPUT=null  move its streams to that output (name or ID)
  *   AriCtl MASTER=50             the default output's gain (or the named one's)
  *   AriCtl AmigaAMP SAVE         keep its gain and mute for the next time it
  *                                plays: ENVARC:ARI/Streams and ENV:ARI/Streams
@@ -47,10 +48,10 @@ static const char version[] __attribute__((used)) =
     "$VER: AriCtl " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
 #define TEMPLATE "NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,USE/S," \
-                 "START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S"
+                 "START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K"
 enum { ARG_NAME, ARG_ID, ARG_GAIN, ARG_MASTER, ARG_MUTE, ARG_PAN, ARG_SET, ARG_LIST,
        ARG_SAVE, ARG_USE, ARG_START, ARG_WATCH, ARG_RELEASE, ARG_RESUME, ARG_QUIT,
-       ARG_FORCE, ARG_COUNT };
+       ARG_FORCE, ARG_OUTPUT, ARG_COUNT };
 
 #define MAX_OBJECTS    128
 
@@ -202,6 +203,21 @@ static int list(void)
     return RETURN_OK;
 }
 
+/* The output of that name, or 0 (with *err set if the server failed). */
+static ULONG output_named(const char *want, LONG *err)
+{
+    char name[ARI_NAME_LEN];
+    ULONG id = 0;
+
+    while ((id = AriNextObject(ARIOT_OUTPUT, id, err))) {
+        name[0] = 0;
+        AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name, TAG_DONE);
+        if (ari_prefs_same_name(name, want))
+            return id;
+    }
+    return 0;
+}
+
 /* The objects NAME and ID pick: every stream of that name, else the
  * output of that name. 0 found is an error. With neither, nothing. */
 static ULONG targets(LONG *args, ULONG *ids, ULONG max, int *outputs)
@@ -238,16 +254,9 @@ static ULONG targets(LONG *args, ULONG *ids, ULONG max, int *outputs)
         }
         ids[n++] = id;
     }
-    if (!n && !err) {
-        while ((id = AriNextObject(ARIOT_OUTPUT, id, &err))) {
-            name[0] = 0;
-            AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name, TAG_DONE);
-            if (ari_prefs_same_name(name, want)) {
-                ids[n++] = id;
-                *outputs = 1;
-                break;
-            }
-        }
+    if (!n && !err && (id = output_named(want, &err))) {
+        ids[n++] = id;
+        *outputs = 1;
     }
     if (err)
         fault(err);
@@ -268,6 +277,50 @@ static ULONG default_output(void)
     }
     fault(err ? err : ARIERR_NOOUTPUT);
     return 0;
+}
+
+/* OUTPUT's value: an output's ID if it is a number (0 the default),
+ * else its name. The output must be able to play. 0 if it cannot, with rc
+ * set to RETURN_ERROR for a bad value, RETURN_FAIL if the server failed. */
+static ULONG output_arg(const char *want, int *rc)
+{
+    ULONG id = 0, state = 0, type = 0;
+    LONG num, used = StrToLong((STRPTR)want, &num), err = 0;
+
+    *rc = RETURN_ERROR;
+    if (used > 0 && !want[used] && num >= 0) {
+        if (!num) {
+            id = default_output();
+            if (!id)
+                *rc = RETURN_FAIL;
+            return id;
+        }
+        id = (ULONG)num;
+        AriGetAttrs(id, ARIA_Type, (ULONG)&type, ARIA_Error, (ULONG)&err, TAG_DONE);
+        if (!err && type != ARIOT_OUTPUT)
+            id = 0;
+    } else {
+        id = output_named(want, &err);
+    }
+    if (err == ARIERR_NOOBJECT) {
+        err = 0;
+        id = 0;
+    }
+    if (err) {
+        fault(err);
+        *rc = RETURN_FAIL;
+        return 0;
+    }
+    if (!id) {
+        Printf((STRPTR)"AriCtl: OUTPUT: no output \"%s\"\n", (ULONG)want);
+        return 0;
+    }
+    AriGetAttrs(id, ARIA_State, (ULONG)&state, TAG_DONE);
+    if (state == ARIS_FAILED || state == ARIS_REFUSED) {
+        Printf((STRPTR)"AriCtl: OUTPUT: output %lu is %s\n", id, (ULONG)state_name(state));
+        return 0;
+    }
+    return id;
 }
 
 static int yes_no(const char *s, ULONG *v)
@@ -291,13 +344,14 @@ static int gain_arg(LONG arg, const char *what, ULONG *q12)
     return 1;
 }
 
-/* GAIN, MUTE, PAN and MASTER on the objects picked. */
+/* GAIN, MUTE, PAN, OUTPUT and MASTER on the objects picked. A stream is
+ * moved first, so one that cannot move keeps its other settings too. */
 static int set(LONG *args, const ULONG *ids, ULONG n, int outputs)
 {
     struct TagItem tags[4];
-    ULONG gain, mute, master, i, out;
+    ULONG gain, mute, master, i, out = 0, move = 0;
     LONG err, pan;
-    int t = 0;
+    int t = 0, rc;
 
     if (args[ARG_GAIN]) {
         if (!gain_arg(args[ARG_GAIN], "GAIN", &gain))
@@ -327,14 +381,28 @@ static int set(LONG *args, const ULONG *ids, ULONG n, int outputs)
         tags[t++].ti_Data = (ULONG)(pan * 4096 / 100);
     }
     tags[t].ti_Tag = TAG_DONE;
-    if (t && !n) {
-        PutStr((STRPTR)"AriCtl: GAIN, MUTE and PAN need a NAME or ID\n");
+    if ((t || args[ARG_OUTPUT]) && !n) {
+        PutStr((STRPTR)"AriCtl: GAIN, MUTE, PAN and OUTPUT need a NAME or ID\n");
         return RETURN_ERROR;
     }
     if (args[ARG_MASTER] && !gain_arg(args[ARG_MASTER], "MASTER", &master))
         return RETURN_ERROR;
-    for (i = 0; t && i < n; i++) {
-        err = AriSetAttrsA(ids[i], tags);
+    if (args[ARG_OUTPUT]) {
+        if (outputs) {
+            PutStr((STRPTR)"AriCtl: OUTPUT is for streams\n");
+            return RETURN_ERROR;
+        }
+        if (args[ARG_MASTER]) {
+            PutStr((STRPTR)"AriCtl: MASTER and OUTPUT do not go together\n");
+            return RETURN_ERROR;
+        }
+        if (!(move = output_arg((const char *)args[ARG_OUTPUT], &rc)))
+            return rc;
+    }
+    for (i = 0; (t || move) && i < n; i++) {
+        err = move ? AriSetAttrs(ids[i], ARIA_Output, move, TAG_DONE) : ARIERR_OK;
+        if (!err && t)
+            err = AriSetAttrsA(ids[i], tags);
         if (err == ARIERR_NOOBJECT && n > 1)
             continue;           /* closed since it was picked */
         if (err) {
@@ -512,7 +580,7 @@ static int run(LONG *args)
     int alone = (args[ARG_START] != 0) + (args[ARG_QUIT] != 0) + (args[ARG_WATCH] != 0) +
                 (args[ARG_RELEASE] != 0) + (args[ARG_RESUME] != 0);
     int sets = args[ARG_GAIN] || args[ARG_MUTE] || args[ARG_PAN] || args[ARG_MASTER] ||
-               args[ARG_SAVE] || args[ARG_USE];
+               args[ARG_OUTPUT] || args[ARG_SAVE] || args[ARG_USE];
 
     if (alone > 1 || (alone && sets)) {
         PutStr((STRPTR)"AriCtl: START, QUIT, WATCH, RELEASE and RESUME go alone\n");
@@ -531,7 +599,8 @@ static int run(LONG *args)
     }
     if (args[ARG_RELEASE] || args[ARG_RESUME])
         return release(ids, n, outputs, args[ARG_RELEASE] != 0);
-    if (args[ARG_GAIN] || args[ARG_MUTE] || args[ARG_PAN] || args[ARG_MASTER]) {
+    if (args[ARG_GAIN] || args[ARG_MUTE] || args[ARG_PAN] || args[ARG_MASTER] ||
+        args[ARG_OUTPUT]) {
         rc = set(args, ids, n, outputs);
         did = 1;
     }
@@ -540,7 +609,7 @@ static int run(LONG *args)
         did = 1;
     }
     if (args[ARG_SET] && !did) {
-        PutStr((STRPTR)"AriCtl: SET needs GAIN, MUTE, PAN or MASTER\n");
+        PutStr((STRPTR)"AriCtl: SET needs GAIN, MUTE, PAN, OUTPUT or MASTER\n");
         return RETURN_ERROR;
     }
     if (rc != RETURN_OK || (did && !args[ARG_LIST]))
