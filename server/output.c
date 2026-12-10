@@ -18,6 +18,7 @@
 #include <proto/exec.h>
 
 #include <ari/core/audiofile.h>
+#include <ari/core/prefs.h>
 
 #include "server.h"
 
@@ -42,7 +43,7 @@ static uint32_t open_common(struct ari_driver **out, const struct ari_output_req
         strcpy(info->reason, "rate out of range");
         return ARI_DRV_REFUSED;
     }
-    if (ms < 2 || ms > 200) {
+    if (ms < ARI_QUANTUM_MIN_MS || ms > ARI_QUANTUM_MAX_MS) {
         strcpy(info->reason, "quantum out of range (2-200 ms)");
         return ARI_DRV_REFUSED;
     }

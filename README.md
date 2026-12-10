@@ -4,9 +4,10 @@ A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
 applications and AHI drivers. The design, scope and release plan are in
 [docs/proposal.md](docs/proposal.md).
 
-Status: Phase 3 done under emulation ([docs/phase1.md](docs/phase1.md),
-[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)), Phase
-4 under way ([docs/phase4.md](docs/phase4.md)). The server mixes streams
+Status: Phases 1 to 3 done under emulation ([docs/phase1.md](docs/phase1.md),
+[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)); Phase
+4 done but for an AHI game in the corpus ([docs/phase4.md](docs/phase4.md));
+Phase 5, the tools, documentation and release archive, under way. The server mixes streams
 from `ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing
 it with `audio.device` programs; to sound cards through their AHI drivers
 (Toccata so far, under Copperline); or to a null or WAV-file output,
@@ -22,10 +23,13 @@ its own stream. The API is in [docs/api.md](docs/api.md).
 | `include/`, `sfd/` | Public API headers and the library's SFD ([docs/api.md](docs/api.md)) |
 | `library/` | `ari.library`, the stream and control API |
 | `ahi/` | `ari.audio`, the AHI driver for AHI programs, and its mode file |
-| `tools/` | `AriPlay` and `AriCtl`; later the Shell command and mixer window |
+| `tools/` | `AriCtl` (the Shell command), `AriPlay` and `AriMixer` (the mixer window) |
+| `examples/` | `SimplePlay`, the example native client |
+| `userdocs/`, `mkdocs.yml` | The user documentation: the web site and `ARI.guide` |
+| `dist/` | The Installer script and the default settings for the release archive |
 | `bench/`, `proto/` | Benchmarks and Phase 0 prototypes |
 | `tests/` | Host tests for the core |
-| `cmake/`, `scripts/` | Toolchain file and the pinned-toolchain wrapper |
+| `cmake/`, `scripts/` | Toolchain file, the pinned-toolchain wrapper, test and release scripts |
 
 ## Building
 
@@ -48,7 +52,8 @@ scripts/toolchain cmake --build --preset amiga
 ```
 
 The result is in `build/amiga/`: `server/ARI`, `library/ari.library`,
-`tools/AriPlay` and `tools/AriCtl`. It needs
+`tools/AriPlay`, `tools/AriCtl`, `tools/AriMixer`, `ahi/ari.audio` with its
+mode file `ahi/ARI`, and `examples/SimplePlay`. It needs
 a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
 The core tests are built for m68k too; `scripts/amiga-test` runs them under
 volamos (`ARI_TEST_CPU=68060` to change CPU).
@@ -83,26 +88,38 @@ Aminet, the same two ways.
 
 ## Trying it
 
-Copy `library/ari.library` to `LIBS:`, then:
+The user documentation is in `userdocs/`, and becomes `ARI.guide` in the
+release archive: installing, outputs, AHI programs, the tools and the
+settings files. In short, copy `library/ari.library` to `LIBS:` and
+`server/ARI`, `tools/AriCtl` and `tools/AriPlay` to `C:`, then:
 
 ```
-Run >NIL: ARI
-AriPlay sound.wav
+AriPlay sound.wav           ; starts the server if it is not running
 AriCtl LIST
 AriCtl RELEASE              ; let another program have Paula
 AriCtl RESUME
 AriCtl QUIT
 ```
 
-`ARI OUTPUT=file FILE=RAM:out.wav` records to a WAV file instead.
-`ARI OUTPUT=ahi:0x000A0003 OUTPUT=paula` plays through a Toccata's
-AHI driver (audio mode ID from AHI prefs) as the default output, with
-Paula as output 2 (`AriPlay sound.wav OUTPUT=2`). Don't select the same
-card in AHI prefs while ARI uses it: whichever takes it first has it.
+Outputs and other settings go in `ENVARC:ARI/Settings`
+(`userdocs/Settings-Reference.md`), or on ARI's command line:
+`ARI OUTPUT=ahi:0x000A0003 OUTPUT=paula` plays through a Toccata's AHI
+driver as the default output, with Paula as output 2. For AHI programs,
+copy `ahi/ari.audio` to `DEVS:AHI/` and `ahi/ARI` to `DEVS:AudioModes/`,
+then choose an "ARI:" mode in AHI prefs.
 
-For AHI programs, copy `ahi/ari.audio` to `DEVS:AHI/` and `ahi/ARI` to
-`DEVS:AudioModes/`, then choose an "ARI:" mode in AHI prefs. The 16-bit
-modes suit a 68020 or 68030; HiFi costs about 15 points more of the CPU.
+## Releasing
+
+`scripts/release` builds `build/release/ARI.lha` and its Aminet readme:
+the programs, the Installer script (`dist/Install-ARI`, shipped as
+`Install-ARI` and `Deinstall-ARI`), icons (`scripts/mkicon.py`),
+`ARI.guide` (`scripts/docs2guide.py`, from `userdocs/` in `mkdocs.yml`'s
+order) and the developer files. It uploads nothing.
+`scripts/installtest` unpacks that archive on a fresh machine
+(`machines/install-030`), installs it with the Installer, plays through
+the installed files and removes it again. The docs site is built with
+`pip install -r scripts/docs-requirements.txt && mkdocs serve`, and
+published per release tag by `.github/workflows/docs.yml`.
 
 ## Tests
 

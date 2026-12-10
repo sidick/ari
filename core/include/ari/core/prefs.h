@@ -6,7 +6,7 @@
 #define ARI_CORE_PREFS_H
 
 /*
- * ARI's prefs files (docs/guide.md, "Settings"), text, one entry per
+ * ARI's prefs files (userdocs/Settings-Reference.md), text, one entry per
  * line, '#' to the end of a line a comment. Words are separated by
  * blanks or '='; a word in double quotes may hold either.
  *
@@ -26,6 +26,15 @@
 #include <stdint.h>
 
 #include <ari/core/engine.h>
+
+/* Limits the outputs hold settings to, so the Settings file accepts only
+ * what some output will open: a quantum (the null and file outputs take
+ * up to ARI_QUANTUM_MAX_MS, Paula and hosted AHI drivers up to
+ * ARI_QUANTUM_DEV_MAX_MS), and the Paula output's blocks mixed ahead. */
+#define ARI_QUANTUM_MIN_MS      2
+#define ARI_QUANTUM_MAX_MS      200
+#define ARI_QUANTUM_DEV_MAX_MS  100
+#define ARI_AHEAD_MAX           7
 
 #define ARI_PREFS_OUTPUTS   8
 #define ARI_PREFS_SPEC_LEN  64
@@ -84,6 +93,9 @@ int ari_prefs_set_stream(struct ari_prefs *p, const char *name,
 /* The Streams file for p into buf (NUL-terminated if size allows). Returns
  * the length the whole file needs, without the NUL. */
 uint32_t ari_prefs_write_streams(const struct ari_prefs *p, char *buf, uint32_t size);
+
+/* A yes or no: YES, ON or 1, NO, OFF or 0, ignoring case. 0 if neither. */
+int ari_prefs_parse_bool(const char *s, uint32_t *v);
 
 /* A gain word as above to Q12. 0 if malformed or above ARI_GAIN_MAX. */
 int ari_prefs_parse_gain(const char *s, uint32_t *q12);

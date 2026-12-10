@@ -1,0 +1,290 @@
+; This Source Code Form is subject to the terms of the Mozilla Public
+; License, v. 2.0. If a copy of the MPL was not distributed with this
+; file, You can obtain one at https://mozilla.org/MPL/2.0/.
+;
+; $VER: Install-ARI 0.0.0 (01.01.2026)
+;
+; The Installer script for ARI (C:Installer, or SYS:System/Installer on
+; OS 3.2). scripts/release ships it twice, as Install-ARI and as
+; Deinstall-ARI, each with its own icon: the name it was started by (the
+; icon's, or the script's from a Shell) decides whether it installs or
+; removes what it installed. A NOVICE run asks nothing.
+;
+; Installs C:ARI, C:AriCtl, C:AriPlay, LIBS:ari.library, AriMixer and
+; ARI.guide (SYS:Tools unless an expert chooses), ENVARC:ARI/Settings if
+; there is none, and with AHI DEVS:AHI/ari.audio and DEVS:AudioModes/ARI.
+; It never changes AHI prefs. Where AriMixer went is kept in
+; ENVARC:ARI/Installed for the deinstall, and ENVARC:ARI/Boot is there
+; while S:User-Startup starts the server: a later install keeps that
+; choice (or asks, with it as the answer offered), and takes the line out
+; again when the answer is no.
+
+(set #app "ARI")
+(set @default-dest "")
+
+; Where the archive's files are: next to the icon (or the script).
+(set #src (pathonly @icon))
+(set #deinstall (patmatch "#?[Dd]einstall#?" (fileonly @icon)))
+
+(set #ahi (AND (exists "DEVS:ahi.device" (noreq)) (= (exists "DEVS:AHI" (noreq)) 2)))
+
+; Delete #f if it is there; with #infos set, its icon too.
+(procedure P_DELETE
+    (if (exists #f (noreq))
+        (if #infos
+            (delete #f (infos) (optional force))
+            (delete #f (optional force))
+        )
+    )
+)
+
+; Stop a running server, so nothing runs from files being replaced or
+; removed. It refuses while programs are playing; then the old one runs
+; on until it is quit, and the new one starts after that.
+(procedure P_STOP_SERVER
+    (if (exists "C:AriCtl" (noreq))
+        (run "C:AriCtl QUIT >NIL:")
+    )
+)
+
+(if #deinstall
+(
+    ;------------------------------------------------------------ deinstall
+    (welcome "This removes ARI from your system.\n\n")
+
+    (set #mixdir (getenv "ARI/Installed"))
+    (if (= #mixdir "") (set #mixdir "SYS:Tools"))
+
+    (set #keepprefs 1)
+    (if (> @user-level 0)
+        (set #keepprefs
+            (askbool
+                (prompt "Keep your ARI settings (ENVARC:ARI) for a later install?")
+                (help "ENVARC:ARI holds the server's settings and the gains "
+                      "kept for each program. Keep them if you might install "
+                      "ARI again.")
+                (default 1)
+            )
+        )
+    )
+
+    (P_STOP_SERVER)
+    (set #infos 0)
+    (set #f "C:ARI") (P_DELETE)
+    (set #f "C:AriCtl") (P_DELETE)
+    (set #f "C:AriPlay") (P_DELETE)
+    (set #f "LIBS:ari.library") (P_DELETE)
+    (set #f "DEVS:AHI/ari.audio") (P_DELETE)
+    (set #f "DEVS:AudioModes/ARI") (P_DELETE)
+    (set #infos 1)
+    (set #f (tackon #mixdir "AriMixer")) (P_DELETE)
+    (set #f (tackon #mixdir "ARI.guide")) (P_DELETE)
+    (set #infos 0)
+    (set #f "ENVARC:ARI/Installed") (P_DELETE)
+    (set #f "ENV:ARI/Installed") (P_DELETE)
+
+    ; ARI's block in S:User-Startup, if it added one, left empty: the
+    ; Installer edits blocks but cannot remove one.
+    (if (exists "ENVARC:ARI/Boot" (noreq))
+    (
+        (startup #app
+            (prompt "Removing ARI's lines from S:User-Startup.")
+            (help @startup-help)
+            (command "")
+        )
+        (set #f "ENVARC:ARI/Boot") (P_DELETE)
+    ))
+
+    ; The settings drawers and all in them. The Installer's delete empties
+    ; a drawer but leaves it, so C:Delete does it (not when pretending).
+    ; ENV: first: on OS 3.2 ENV:ARI keeps a lock on ENVARC:ARI.
+    (if (NOT #keepprefs)
+        (run "C:Delete >NIL: ENV:ARI ENVARC:ARI ALL QUIET FORCE"
+            (prompt "Removing ENVARC:ARI and ENV:ARI.")
+            (help "These hold ARI's settings and the gains kept for each program.")
+        )
+    )
+
+    (exit "ARI has been removed.\n\n"
+          "If any AHI unit was set to an \"ARI:\" mode, choose another "
+          "mode for it in AHI prefs.\n\n"
+          "A server that was still running stops when you restart."
+          (quiet))
+)
+(
+    ;-------------------------------------------------------------- install
+    (welcome "ARI is an audio server: it mixes the sound of every program "
+             "for Paula and for sound cards.\n\n")
+
+    (set #cpu (database "cpu"))
+    (if (OR (= #cpu "68000") (= #cpu "68010"))
+        (abort "ARI needs a 68020 or better; this Amiga has a " #cpu ".")
+    )
+    (if (< (/ (getversion) 65536) 39)
+        (abort "ARI needs AmigaOS 3.0 or later.")
+    )
+
+    ; Every question first, then the copying.
+    (set #mixdir "SYS:Tools")
+    (set #wasboot (= (exists "ENVARC:ARI/Boot" (noreq)) 1))
+    (set #boot #wasboot)
+    (if (> @user-level 0)
+    (
+        (if (= @user-level 2)
+            (set #mixdir
+                (askdir
+                    (prompt "Where should AriMixer, the mixer window, and the "
+                            "ARI guide go?")
+                    (help "AriMixer needs OS 3.2, or 3.5 or 3.9 with the "
+                          "ReAction classes. ARI.guide goes in the same "
+                          "drawer.\n\n" @askdir-help)
+                    (default "SYS:Tools")
+                )
+            )
+        )
+        (set #boot
+            (askbool
+                (prompt "Start the ARI server when the Amiga starts?")
+                (help "Programs that use ARI start the server when they "
+                      "need it, so this is not needed. Starting it at boot "
+                      "means the first program does not wait for it, and "
+                      "Paula is ARI's from the start.\n\n"
+                      "This adds \"Run >NIL: C:ARI\" to S:User-Startup.")
+                (default #wasboot)
+            )
+        )
+        (if #ahi
+            (set #ahi
+                (askbool
+                    (prompt "Install ari.audio, so that AHI programs can play "
+                            "through ARI?")
+                    (help "ari.audio is an AHI driver. After installing, "
+                          "choose an \"ARI:\" mode for an AHI unit in AHI "
+                          "prefs and that unit's programs play through ARI. "
+                          "This installer does not change AHI prefs.")
+                    (default 1)
+                )
+            )
+        )
+    ))
+
+    (P_STOP_SERVER)
+    (complete 0)
+
+    (copyfiles
+        (prompt "Copying the server and the Shell commands to C:")
+        (help @copyfiles-help)
+        (source (tackon #src "C"))
+        (dest "C:")
+        (choices "ARI" "AriCtl" "AriPlay")
+        (optional force)
+    )
+    (complete 30)
+
+    (copylib
+        (prompt "Copying ari.library to LIBS:")
+        (help @copylib-help)
+        (source (tackon #src "Libs/ari.library"))
+        (dest "LIBS:")
+        (confirm)
+    )
+    (complete 45)
+
+    (copyfiles
+        (prompt "Copying AriMixer and ARI.guide to " #mixdir)
+        (help @copyfiles-help)
+        (source (tackon #src "Tools"))
+        (dest #mixdir)
+        (choices "AriMixer")
+        (infos)
+        (noposition)
+        (optional force)
+    )
+    (copyfiles
+        (prompt "Copying AriMixer and ARI.guide to " #mixdir)
+        (help @copyfiles-help)
+        (source #src)
+        (dest #mixdir)
+        (choices "ARI.guide")
+        (infos)
+        (noposition)
+        (optional force)
+    )
+    (complete 60)
+
+    (if #ahi
+    (
+        (copylib
+            (prompt "Copying ari.audio to DEVS:AHI")
+            (help @copylib-help)
+            (source (tackon #src "Devs/AHI/ari.audio"))
+            (dest "DEVS:AHI")
+            (confirm)
+        )
+        (copyfiles
+            (prompt "Copying the ARI mode file to DEVS:AudioModes")
+            (help @copyfiles-help)
+            (source (tackon #src "Devs/AudioModes"))
+            (dest "DEVS:AudioModes")
+            (choices "ARI")
+            (optional force)
+        )
+    ))
+    (complete 75)
+
+    ; Settings: a default only where there are none, in ENVARC: to keep
+    ; and in ENV: so they apply without a restart.
+    (if (NOT (exists "ENVARC:ARI" (noreq))) (makedir "ENVARC:ARI"))
+    (if (NOT (exists "ENVARC:ARI/Settings" (noreq)))
+        (copyfiles
+            (prompt "Writing the default settings, ENVARC:ARI/Settings")
+            (help @copyfiles-help)
+            (source (tackon #src "Prefs"))
+            (dest "ENVARC:ARI")
+            (choices "Settings")
+        )
+    )
+    (if (NOT (exists "ENV:ARI" (noreq))) (makedir "ENV:ARI"))
+    (if (NOT (exists "ENV:ARI/Settings" (noreq)))
+        (copyfiles
+            (prompt "Writing the default settings, ENV:ARI/Settings")
+            (help @copyfiles-help)
+            (source "ENVARC:ARI")
+            (dest "ENV:ARI")
+            (choices "Settings")
+        )
+    )
+    (textfile (dest "ENVARC:ARI/Installed") (append #mixdir))
+    (textfile (dest "ENV:ARI/Installed") (append #mixdir))
+    (complete 90)
+
+    (if #boot
+    (
+        (startup #app
+            (prompt "Adding a line to S:User-Startup to start ARI at boot.")
+            (help @startup-help)
+            (command "Run >NIL: C:ARI")
+        )
+        (textfile (dest "ENVARC:ARI/Boot") (append "S:User-Startup starts ARI\n"))
+    ))
+    (if (AND #wasboot (NOT #boot))
+    (
+        (startup #app
+            (prompt "Taking ARI's line out of S:User-Startup.")
+            (help @startup-help)
+            (command "")
+        )
+        (set #f "ENVARC:ARI/Boot") (P_DELETE)
+    ))
+    (complete 100)
+
+    (exit "ARI is installed.\n\n"
+          "Programs start the server when they need it; it plays through "
+          "Paula until you choose other outputs in ENVARC:ARI/Settings.\n\n"
+          (if #ahi
+              "For AHI programs, choose an \"ARI:\" mode in AHI prefs.\n\n"
+              "")
+          "The guide, ARI.guide, is in " #mixdir "."
+          (quiet))
+)
+)

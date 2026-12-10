@@ -1,0 +1,63 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The user documentation: userdocs/ is its one source. MkDocs Material
+# makes it the web site, published per release with mike
+# (.github/workflows/docs.yml); scripts/docs2guide.py makes it ARI.guide
+# for the release archive, with the pages in this nav's order. Design and
+# phase records stay in docs/ and are not part of the site.
+
+site_name: ARI
+site_description: The Audio Routing Interface, an audio server for AmigaOS 3.x
+site_url: https://sidick.github.io/ari/
+repo_url: https://github.com/sidick/ari
+repo_name: sidick/ari
+edit_uri: edit/main/userdocs/
+copyright: ARI, an audio server for AmigaOS 3.x. Mozilla Public License 2.0.
+
+docs_dir: userdocs
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.footer
+    - content.action.edit
+
+extra:
+  version:
+    provider: mike
+
+markdown_extensions:
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting going:
+      - Installation: Installation.md
+      - Getting Started: Getting-Started.md
+  - Using ARI:
+      - Outputs: Outputs.md
+      - AHI Programs: AHI-Programs.md
+      - Shell Commands: Shell-Commands.md
+      - AriMixer: AriMixer.md
+      - Settings Reference: Settings-Reference.md
+      - Sharing Paula: Sharing-Paula.md
+  - Help:
+      - Troubleshooting and FAQ: Troubleshooting-and-FAQ.md
+  - Developers:
+      - Developer Guide: Developer-Guide.md
+      - Building from Source: Building-from-Source.md

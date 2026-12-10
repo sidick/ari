@@ -40,6 +40,7 @@
 #include <proto/ahi_sub.h>
 
 #include <ari/core/ahimode.h>
+#include <ari/core/prefs.h>
 #include <ari/core/ring.h>
 
 #include "server.h"
@@ -88,7 +89,7 @@ struct ari_driver {
     volatile UBYTE held;        /* the hook reads these two */
     volatile UBYTE busy;        /* DC_TAKE or DC_GIVE in the driver's task */
     UBYTE released, taken;
-    ULONG streams, hold_us, idle_since, next_us, retry_us;
+    ULONG streams, idle_since, next_us, retry_us;
 
     struct TagItem *tags;       /* AHIDB_Driver ... TAG_MORE the mode's tags */
     UBYTE *mode_tags;           /* the mode's AUDM chunk, relocated */
@@ -557,7 +558,8 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     d->rate = rate;
     d->wake = req->wake;
     d->wake_data = req->wake_data;
-    if (d->rate < ARI_RATE_MIN || d->rate > ARI_RATE_MAX || ms < 2 || ms > 100) {
+    if (d->rate < ARI_RATE_MIN || d->rate > ARI_RATE_MAX || ms < ARI_QUANTUM_MIN_MS ||
+        ms > ARI_QUANTUM_DEV_MAX_MS) {
         FreeVec(d);
         strcpy(info->reason, "rate or quantum out of range");
         return ARI_DRV_REFUSED;
@@ -595,7 +597,6 @@ static uint32_t ahi_open(struct ari_driver **out, const struct ari_output_reques
     command(d, DC_FREE);
     server_extra_sigs |= 1UL << d->reply->mp_SigBit;    /* TAKE and GIVE replies */
 
-    d->hold_us = server_hold_s * 1000000;
     d->quantum = d->rate * ms / 1000;
     d->quantum_us = (ULONG)((uint64_t)d->quantum * 1000000 / d->rate);
     /* The server tops the ring up in quanta after each hook call, so it
@@ -672,7 +673,7 @@ static void poll(struct ari_driver *d)
     } else if (d->held) {
         if (!d->idle_since)
             d->idle_since = now | 1;
-        else if (now - d->idle_since >= d->hold_us)
+        else if (now - d->idle_since >= server_hold_s * 1000000)
             give_back(d);
     }
 }

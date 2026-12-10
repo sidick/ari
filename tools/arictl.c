@@ -325,12 +325,11 @@ static ULONG output_arg(const char *want, int *rc)
 
 static int yes_no(const char *s, ULONG *v)
 {
-    if (ari_prefs_same_name(s, "YES") || ari_prefs_same_name(s, "ON") || !strcmp(s, "1"))
-        *v = 1;
-    else if (ari_prefs_same_name(s, "NO") || ari_prefs_same_name(s, "OFF") || !strcmp(s, "0"))
-        *v = 0;
-    else
+    uint32_t b;
+
+    if (!ari_prefs_parse_bool(s, &b))
         return 0;
+    *v = b;
     return 1;
 }
 

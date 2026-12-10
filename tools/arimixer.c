@@ -13,7 +13,7 @@
  * Tool types (or Shell arguments, KEY=value):
  *   CX_PRIORITY=0          the broker's priority
  *   CX_POPKEY=ctrl alt m   shows the window
- *   CX_POPUP=YES           open the window at start
+ *   CX_POPUP=YES           open the window at start (NO, OFF: don't)
  *   RELEASEKEY=...         releases Paula (or the default output), or
  *                          takes it back; none unless given
  *
@@ -791,6 +791,25 @@ static BOOL make_broker(char **tt)
     return TRUE;
 }
 
+/* A tool type's yes or no, as the prefs files read it (YES, ON, 1; NO,
+ * OFF, 0), blanks after it ignored; anything else is yes unless it
+ * starts with N, as AriMixer read it before (CX_POPUP=N). */
+static BOOL yes(const char *v)
+{
+    char word[8];
+    uint32_t b;
+    unsigned n = 0;
+
+    while (v[n] && v[n] != ' ' && v[n] != '\t' && n < sizeof(word) - 1) {
+        word[n] = v[n];
+        n++;
+    }
+    word[n] = 0;
+    if (ari_prefs_parse_bool(word, &b))
+        return b;
+    return v[0] != 'N' && v[0] != 'n';
+}
+
 int main(int argc, char **argv)
 {
     char **tt = NULL;
@@ -838,8 +857,7 @@ int main(int argc, char **argv)
         goto done;
     }
     connect();
-    if (ArgString((CONST_STRPTR *)tt, (STRPTR)"CX_POPUP", (STRPTR)"YES")[0] != 'N' &&
-        ArgString((CONST_STRPTR *)tt, (STRPTR)"CX_POPUP", (STRPTR)"YES")[0] != 'n' &&
+    if (yes((const char *)ArgString((CONST_STRPTR *)tt, (STRPTR)"CX_POPUP", (STRPTR)"YES")) &&
         !open_window())
         tell("cannot open the window");
     start_timer(100000);

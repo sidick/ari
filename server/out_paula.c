@@ -40,12 +40,15 @@
 #include <clib/alib_protos.h>
 
 #include <ari/core/paula.h>
+#include <ari/core/prefs.h>
 
 #include "server.h"
 
 static volatile struct Custom *const hw = (volatile struct Custom *)0xdff000;
 
-#define MAX_AHEAD 7
+#define MAX_AHEAD ARI_AHEAD_MAX
+#define STR_(x)   #x
+#define STR(x)    STR_(x)
 
 /* What the interrupt shares with the server. */
 struct ring {
@@ -85,7 +88,7 @@ struct ari_driver {
     UWORD period;
     ULONG rate, quantum, quantum_us, ahead;
     BYTE precedence;
-    ULONG hold_us, idle_since, streams;
+    ULONG idle_since, streams;
     ULONG next_us;              /* without Paula: when the next block is due */
     char reason[64];
 };
@@ -271,7 +274,7 @@ static void poll(struct ari_driver *d)
 
         if (!d->idle_since)
             d->idle_since = now | 1;
-        else if (now - d->idle_since >= d->hold_us)
+        else if (now - d->idle_since >= server_hold_s * 1000000)
             free_channels(d);
     }
 }
@@ -317,11 +320,12 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
         return ARI_DRV_REFUSED;
     }
     if (cfg->ahead < 1 || cfg->ahead > MAX_AHEAD) {
-        strcpy(info->reason, "AHEAD must be 1-7 blocks");
+        strcpy(info->reason, "AHEAD must be 1-" STR(ARI_AHEAD_MAX) " blocks");
         return ARI_DRV_REFUSED;
     }
-    if (ms < 2 || ms > 100) {
-        strcpy(info->reason, "quantum out of range (2-100 ms)");
+    if (ms < ARI_QUANTUM_MIN_MS || ms > ARI_QUANTUM_DEV_MAX_MS) {
+        strcpy(info->reason, "quantum out of range (" STR(ARI_QUANTUM_MIN_MS) "-"
+               STR(ARI_QUANTUM_DEV_MAX_MS) " ms)");
         return ARI_DRV_REFUSED;
     }
     if (req->rate < ARI_RATE_MIN || req->rate > ARI_RATE_MAX) {
@@ -340,7 +344,6 @@ static uint32_t paula_open(struct ari_driver **out, const struct ari_output_requ
     d->mode = (UBYTE)cfg->mode;
     d->ahead = cfg->ahead;
     d->precedence = (BYTE)cfg->precedence;
-    d->hold_us = server_hold_s * 1000000;
     d->period = (UWORD)ari_paula_period(clock, req->rate, ARI_PAULA_PERIOD_MIN, &d->rate);
     /* Whole longwords per channel: Paula counts words, CopyMem likes longs. */
     d->quantum = d->rate * ms / 1000 & ~3UL;

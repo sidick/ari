@@ -1,0 +1,120 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Build the Aminet archive: build/release/ARI.lha and its readme,
+# build/release/ARI.readme. Nothing is uploaded.
+#
+#   scripts/release
+#
+# Builds the Amiga tree first (scripts/toolchain), then lays the archive
+# out in build/release/ARI/ (the drawer the user extracts) and packs it
+# with the toolchain image's LhA. The version is project()'s in
+# CMakeLists.txt; the readme's Author and Uploader are git's user.email
+# and user.name, in Aminet's form.
+# scripts/installtest installs from build/release/ARI.lha on a fresh
+# machine.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+
+version=$(sed -n 's/^project(ari VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+[ -n "$version" ] || { echo "release: no version in CMakeLists.txt" >&2; exit 1; }
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    date=$(date -u -r "$SOURCE_DATE_EPOCH" +%d.%m.%Y 2>/dev/null ||
+           date -u -d "@$SOURCE_DATE_EPOCH" +%d.%m.%Y)
+else
+    date=$(date -u +%d.%m.%Y)
+fi
+uploader="$(git config user.email) ($(git config user.name))"
+
+scripts/toolchain sh -c 'cmake --preset amiga >/dev/null && cmake --build --preset amiga'
+
+amiga=build/amiga
+out=build/release
+tree=$out/ARI
+rm -rf "$out"
+mkdir -p "$tree/C" "$tree/Libs" "$tree/Tools" "$tree/Devs/AHI" "$tree/Devs/AudioModes" \
+         "$tree/Prefs" "$tree/Developer/include/libraries" "$tree/Developer/fd" \
+         "$tree/Developer/sfd" "$tree/Developer/Examples"
+
+# Programs, stripped of symbols; and the headers and fd generated from
+# the SFD, in the container where the tools are.
+scripts/toolchain sh -c "
+    set -e
+    s() { m68k-amigaos-strip -o \"\$2\" \"\$1\"; }
+    s $amiga/server/ARI $tree/C/ARI
+    s $amiga/tools/AriCtl $tree/C/AriCtl
+    s $amiga/tools/AriPlay $tree/C/AriPlay
+    s $amiga/tools/AriMixer $tree/Tools/AriMixer
+    s $amiga/library/ari.library $tree/Libs/ari.library
+    s $amiga/ahi/ari.audio $tree/Devs/AHI/ari.audio
+    s $amiga/examples/SimplePlay $tree/Developer/Examples/SimplePlay
+    sfdc --quiet --mode=fd -o $tree/Developer/fd/ari_lib.fd sfd/ari_lib.sfd
+"
+cp -R $amiga/include/gen/clib $amiga/include/gen/inline $amiga/include/gen/proto \
+      "$tree/Developer/include/"
+cp include/libraries/ari.h "$tree/Developer/include/libraries/"
+cp sfd/ari_lib.sfd "$tree/Developer/sfd/"
+cp examples/simpleplay.c "$tree/Developer/Examples/"
+cp userdocs/Developer-Guide.md docs/api.md "$tree/Developer/"
+cp $amiga/ahi/ARI "$tree/Devs/AudioModes/ARI"
+cp dist/Settings "$tree/Prefs/Settings"
+cp LICENSE "$tree/LICENSE"
+
+# The installer: one script under two names; the name it is started by
+# decides between installing and removing (dist/Install-ARI).
+sed -e "s/^; \$VER: Install-ARI .*/; \$VER: Install-ARI $version ($date)/" \
+    dist/Install-ARI > "$tree/Install-ARI"
+cp "$tree/Install-ARI" "$tree/Deinstall-ARI"
+
+python3 scripts/docs2guide.py mkdocs.yml "$tree/ARI.guide" --version "$version" --date "$date"
+
+# The icons: the drawer's beside it, the rest inside (scripts/mkicon.py).
+python3 scripts/mkicon.py "$out"
+
+cat > "$out/ARI.readme" <<EOF
+Short:        Audio server: mixes all programs' sound
+Author:       $uploader
+Uploader:     $uploader
+Type:         mus/misc
+Version:      $version
+Architecture: m68k-amigaos >= 3.0.0
+Requires:     68020+; AHI 4 or 6 for AHI programs; OS 3.2 or ReAction for AriMixer
+Distribution: Aminet
+
+ARI, the Audio Routing Interface, is an audio server for AmigaOS 3.x. It
+mixes the sound of every program that uses it and plays it through Paula
+(8-bit, or calibrated 14-bit), through sound cards by way of their own
+AHI drivers, or to a file, several outputs at once. Each program is its
+own stream, with its own gain, pan, mute and meter.
+
+- AHI programs play through ARI unchanged: install ari.audio and choose
+  an "ARI:" mode in AHI prefs. Several of them can share one sound card
+  or Paula at once.
+- Programs that use audio.device directly can still take Paula; ARI
+  lets go when it is idle and gets it back afterwards, or on request.
+- AriCtl, a Shell command, lists and sets everything; AriMixer, a
+  ReAction commodity, is the mixer window; settings and per-program
+  gains live in ENVARC:ARI.
+- A native API, ari.library, with an example client, for programs that
+  want to play without AHI.
+
+Install with the Install-ARI icon; Deinstall-ARI removes it again. The
+guide, ARI.guide, covers installation, outputs, AHI programs, the tools,
+settings and troubleshooting. Developer/ has the headers, SFD, fd, the
+API reference and an example.
+
+Needs a 68020 or better and AmigaOS 3.0 or later. AriMixer needs OS 3.2,
+or 3.5 or 3.9 with the ReAction classes.
+
+Licence: Mozilla Public License 2.0 (LICENSE in the archive). Source:
+https://github.com/sidick/ari
+EOF
+cp "$out/ARI.readme" "$tree/ARI.readme"
+
+# Pack it: the drawer and its icon, lh5, as Aminet expects.
+scripts/toolchain sh -c "cd $out && lha -ao5q ARI.lha ARI ARI.info"
+echo "release: $out/ARI.lha and $out/ARI.readme (version $version, $date)"

@@ -11,7 +11,9 @@
 #   stream reports SILENCED (and AriPlay says so) until the channels come
 #   back, then PLAYING;
 # - AriCtl RELEASE and RESUME do the same on request;
-# - with no streams for the hold time, Paula is freed (standby).
+# - with no streams for the hold time, Paula is freed (standby); the hold
+#   time is changed in ENV:ARI/Settings while the server runs (30 s at
+#   start, then 2 s), so standby within 5 s shows the change applied.
 # Needs a built tree:
 #
 #   scripts/toolchain cmake --build --preset amiga
@@ -41,6 +43,10 @@ EOF
 
 cat > "$run/paulatest" <<'EOF'
 Copy ARI:amiga/library/ari.library LIBS: QUIET
+; No settings left by another suite (mixertest saves a muted stream).
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+MakeDir ENV:ARI
+Echo >ENV:ARI/Settings "HOLD 30"
 Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt
 Wait 1
 Echo "== play WAV"
@@ -67,6 +73,7 @@ Echo "== resume"
 ARI:amiga/tools/AriCtl RESUME
 Echo "rc=$RC"
 ARI:amiga/tools/AriCtl LIST
+Echo >ENV:ARI/Settings "HOLD 2"
 Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay
 Break $pp C
 Wait 5
@@ -74,6 +81,7 @@ Echo "== idle"
 ARI:amiga/tools/AriCtl LIST
 ARI:amiga/tools/AriCtl QUIT
 Wait 1
+Delete ENV:ARI ALL QUIET >NIL:
 Echo "== thief"
 Type ARI:run/thief.txt
 Echo "== server"

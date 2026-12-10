@@ -1,0 +1,18 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# A fresh machine for the release archive: bench-030 plus AHI 4.18, for
+# ari.audio, and LhA, to unpack ARI.lha. Nothing of ARI is on it until
+# scripts/installtest installs it with the archive's own Installer
+# script; `scripts/machine build install-030` makes it fresh again.
+
+base     = "os3.2.2"
+machine  = { cpu = "68030", fpu = false, ram = "chip:2M,fast:8M", chipset = "aga" }
+packages = ["mmulibs", "ahi", "lha"]
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

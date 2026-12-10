@@ -63,6 +63,13 @@ static void test_settings(void)
     CHECK(settings("OUTPUT \"x\n") == 1 && strcmp(err, "no closing quote") == 0);
     CHECK(settings("HOLD 3601\n") == 1);
     CHECK(settings("PRECEDENCE -129\n") == 1);
+    /* Only values some output accepts: a quantum of 2-200 ms, AHEAD 1-7. */
+    CHECK(settings("QUANTUM 1\n") == 1 && strcmp(err, "value out of range") == 0);
+    CHECK(settings("QUANTUM 2\nQUANTUM 200\n") == 0 && p.quantum_ms == 200);
+    CHECK(settings("QUANTUM 201\n") == 1);
+    CHECK(settings("AHEAD 7\n") == 0 && p.ahead == 7);
+    CHECK(settings("AHEAD 8\n") == 1);
+    CHECK(settings("AHEAD 0\n") == 1);
     CHECK(settings("OUTPUT a\nOUTPUT b\nOUTPUT c\nOUTPUT d\nOUTPUT e\nOUTPUT f\n"
                    "OUTPUT g\nOUTPUT h\nOUTPUT i\n") == 9);
     CHECK(p.n_outputs == ARI_PREFS_OUTPUTS);
@@ -195,9 +202,28 @@ static void test_full(void)
     CHECK(p.n_streams == ARI_PREFS_STREAMS);
 }
 
+/* The one yes/no reading the files, AriCtl and AriMixer share. */
+static void test_bool(void)
+{
+    uint32_t v = 7;
+
+    CHECK(ari_prefs_parse_bool("YES", &v) && v == 1);
+    CHECK(ari_prefs_parse_bool("on", &v) && v == 1);
+    CHECK(ari_prefs_parse_bool("1", &v) && v == 1);
+    CHECK(ari_prefs_parse_bool("No", &v) && v == 0);
+    CHECK(ari_prefs_parse_bool("OFF", &v) && v == 0);
+    CHECK(ari_prefs_parse_bool("0", &v) && v == 0);
+    v = 7;
+    CHECK(!ari_prefs_parse_bool("FALSE", &v) && v == 7);
+    CHECK(!ari_prefs_parse_bool("", &v));
+    CHECK(!ari_prefs_parse_bool("NO ", &v));
+    CHECK(!ari_prefs_parse_bool("YESS", &v));
+}
+
 int main(void)
 {
     test_settings();
+    test_bool();
     test_gain();
     test_streams();
     test_full();

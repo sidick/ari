@@ -124,7 +124,7 @@ static int parse_int(const char *s, int32_t lo, int32_t hi, int32_t *out)
     return 1;
 }
 
-static int parse_bool(const char *s, uint32_t *out)
+int ari_prefs_parse_bool(const char *s, uint32_t *out)
 {
     if (same(s, "YES") || same(s, "ON") || same(s, "1"))
         *out = 1;
@@ -269,7 +269,7 @@ static int setting(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n, char
         return 1;
     }
     if (same(w[0], "DITHER")) {
-        if (!parse_bool(w[1], &b)) {
+        if (!ari_prefs_parse_bool(w[1], &b)) {
             set_err(err, "DITHER is YES or NO");
             return 0;
         }
@@ -283,7 +283,7 @@ static int setting(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n, char
         p->rate = (uint32_t)v;
         p->have |= ARI_PREF_RATE;
     } else if (same(w[0], "QUANTUM")) {
-        if (!parse_int(w[1], 1, 100, &v))
+        if (!parse_int(w[1], ARI_QUANTUM_MIN_MS, ARI_QUANTUM_MAX_MS, &v))
             goto range;
         p->quantum_ms = (uint32_t)v;
         p->have |= ARI_PREF_QUANTUM;
@@ -293,7 +293,7 @@ static int setting(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n, char
         p->mode = (uint32_t)v;
         p->have |= ARI_PREF_MODE;
     } else if (same(w[0], "AHEAD")) {
-        if (!parse_int(w[1], 1, 8, &v))
+        if (!parse_int(w[1], 1, ARI_AHEAD_MAX, &v))
             goto range;
         p->ahead = (uint32_t)v;
         p->have |= ARI_PREF_AHEAD;
@@ -339,7 +339,7 @@ static int stream_line(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n,
             }
             has_gain = 1;
         } else if (same(w[i], "MUTE") && i + 1 < n) {
-            if (!parse_bool(w[++i], &mute)) {
+            if (!ari_prefs_parse_bool(w[++i], &mute)) {
                 set_err(err, "MUTE is YES or NO");
                 return 0;
             }

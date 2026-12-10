@@ -1,0 +1,125 @@
+# Settings Reference
+
+ARI keeps two text files in `ENV:ARI/`, with their permanent copies in
+`ENVARC:ARI/`:
+
+- `Settings`, the server's own settings: which outputs to open, at what
+  rate, and how Paula is used.
+- `Streams`, settings remembered per stream name: gain and mute.
+
+Edit them with any text editor. The server reads `ENV:ARI/`, so edit
+there (or copy your `ENVARC:` copy to `ENV:` afterwards); `ENVARC:` is
+what survives a reboot. The server creates the `ENV:ARI` drawer if it is
+missing.
+
+Both files have one entry per line. Words are separated by blanks or by
+`=`, so `RATE 22050` and `RATE=22050` are the same. A word in double
+quotes may contain either. `#` starts a comment, to the end of the line.
+A line the server cannot read is skipped; the rest of the file is still
+used. Only the first bad line is reported (`ARI: ENV:ARI/Settings line
+N: ...; the line is ignored`), so after fixing it, check the server's
+output again. Only the first 4,096 bytes of a file are read; a longer
+file is reported (`only the first 4096 bytes are read`).
+
+## Settings
+
+Each line is one of the server's keywords and a value, the same keywords
+as on its command line, with two differences: `DITHER` is a switch on
+the command line but takes `YES` or `NO` in the file, and `FILE` is a
+command-line keyword only; in the file, name the file output's file
+after a colon, `OUTPUT file:path`. Anything given on the command line
+overrides the file.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `OUTPUT spec` | `paula` | An output to open; one line per output |
+| `RATE hz` | `22050` | The mixing rate, 4000 to 96000 |
+| `QUANTUM ms` | `10` or `20` | How much sound is mixed per pass: 2 to 100 ms for Paula and cards (default 10), 2 to 200 for the null and file outputs (default 20) |
+| `HOLD s` | `3` | Seconds idle before the hardware is freed, 0 to 3600 |
+| `MODE 14` or `8` | `14` | Paula's mode |
+| `AHEAD n` | `2` | Paula blocks mixed ahead, 1 to 7 |
+| `PRECEDENCE n` | `-90` | ARI's `audio.device` precedence, -128 to 127 |
+| `DITHER YES` or `NO` | `NO` | Dither Paula's 8-bit output |
+
+`OUTPUT` lines are taken in order and the first is the default output;
+up to eight. The output specs are those described in
+[Outputs](Outputs.md): `paula`, `null`, `file:path`, `ahi:MODEID` or
+`ahi:MODEID,RATE`.
+
+### Starting points
+
+Settings to start from, by machine. They come from the figures measured
+on the test machines under emulation (`docs/phase0/verdict.md`,
+`docs/phase2.md` to `docs/phase4.md`); treat them as starting points and
+adjust by what you hear and what `AriCtl`'s list reports.
+
+| Machine | Settings, and why |
+| --- | --- |
+| 68030 on Paula | `OUTPUT paula`, `RATE 22050`, `MODE 14`, `QUANTUM 10`, `AHEAD 2`: the defaults. One 16-bit stereo stream costs about a third of a 68030/50, two about 60%. Raise `AHEAD` to 4 if sound breaks up when programs disable multitasking |
+| 68030 with a card | `OUTPUT ahi:MODEID,22050`, then `OUTPUT paula`. At 44.1 kHz one stream takes more than half of a 68030/50; at 22,050 Hz the card costs what Paula does. Choose ARI's plain 16-bit modes in AHI prefs, at 22,050 Hz |
+| 68060 with a card | `OUTPUT ahi:MODEID,44100`, then `OUTPUT paula`. Players through `ari.audio` take about a third of a 68060/50 at 44.1 kHz, AmigaAMP about three quarters; AHI's HiFi modes are affordable |
+
+The installer's default file plays through Paula and has every other
+setting commented out. A `Settings` file for a Toccata at 44.1 kHz as
+the default output, with Paula as a second output in 8-bit mode:
+
+```
+# ARI settings. The first OUTPUT is the default.
+OUTPUT ahi:0x000A0003,44100
+OUTPUT paula
+RATE 22050
+MODE 8
+DITHER YES
+HOLD 5
+```
+
+`QUANTUM` is the length of each mixing pass in milliseconds, and so of
+each Paula block: 10 ms gives about 35 ms from a program's write to
+Paula's output. Longer passes cost less CPU and more delay. `AHEAD` is
+how many Paula blocks are mixed in advance: more rides out longer pauses
+in multitasking, at the cost of delay. Leave both alone unless sound
+breaks up; see
+[Troubleshooting and FAQ](Troubleshooting-and-FAQ.md#sound-breaks-up-on-paula).
+
+`PRECEDENCE` is ARI's priority when it asks `audio.device` for Paula's
+channels: a program asking at a higher precedence takes Paula from ARI.
+The default, -90, lets almost any program take it. See
+[Sharing Paula](Sharing-Paula.md).
+
+## Streams
+
+Each line is a stream name in double quotes, then `GAIN` and/or `MUTE`:
+
+```
+# ARI: settings kept per stream name
+"AmigaAMP" GAIN=80 MUTE=NO
+"HippoPlayer" GAIN=-6dB
+"AHI device unit" MUTE=YES
+```
+
+When a stream of that name opens, it starts with that gain and mute,
+unless the program asked for a gain or mute of its own. A stream with no
+name is matched by its owner's name. Names match ignoring case, by the
+first 31 characters. Gains are written as a percentage (`80`, `80%`,
+`50.5`) or in decibels (`-6dB`, `+3.5dB`), as for `AriCtl`; `MUTE` is
+`YES` or `NO`. Up to 32 streams.
+
+`AriCtl SAVE` and `USE`, and the mixer's Settings menu, write this file
+for you. Written by them, it starts with the comment line shown above
+and keeps nothing else: your own comments are lost.
+
+## Which changes apply at once
+
+The server watches both files and reads them again when they change:
+
+- `Streams` applies to streams opened from then on. Streams already
+  playing keep their settings.
+- `HOLD` and `DITHER` apply at once, unless they were given on the
+  server's command line, which always wins.
+- `OUTPUT`, `RATE`, `QUANTUM`, `MODE`, `AHEAD` and `PRECEDENCE` shape
+  the outputs, which are opened once. They apply at the next start; the
+  server prints `outputs, RATE, QUANTUM, MODE, AHEAD and PRECEDENCE
+  change at the next start` when they change. Quit and restart the
+  server for them to take effect.
+
+Remember that the server watches `ENV:ARI/`, not `ENVARC:ARI/`.

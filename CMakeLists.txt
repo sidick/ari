@@ -38,6 +38,7 @@ if(AMIGA)
     add_subdirectory(library)
     add_subdirectory(tools)
     add_subdirectory(ahi)
+    add_subdirectory(examples)
 
     # Phase 0 benchmarks and probes; removed when Phase 0 ends.
     option(ARI_BUILD_PROTO "Build the Phase 0 benchmarks and prototypes" ON)

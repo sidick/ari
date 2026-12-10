@@ -273,5 +273,5 @@ All calls come from the server's mix task, and none may wait for long:
 the server feeds every output from that one task. Mixing never happens in
 an interrupt. In 1.0 the null, file and Paula drivers are built into the
 server, and so is the adapter for hosted AHI drivers, behind this same
-interface ([phase3.md](phase3.md)). The server runs several outputs at
+interface (`docs/phase3.md` in the repository). The server runs several outputs at
 once, one per `OUTPUT` argument.

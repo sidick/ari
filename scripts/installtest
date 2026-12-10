@@ -1,0 +1,256 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The release archive on a fresh machine (machines/install-030: OS 3.2.2,
+# AHI, LhA, nothing of ARI), driven through Copperline's control server:
+# - LhA unpacks build/release/ARI.lha;
+# - Install-ARI, as a NOVICE, installs without a question;
+# - AriPlay, from the installed C:, starts the server on demand and plays
+#   through Paula; the archive's SimplePlay plays too;
+# - Install-ARI again, as an AVERAGE user answering Yes to starting the
+#   server at boot, keeps the settings file the user changed and adds the
+#   server to S:User-Startup;
+# - again as a NOVICE, it keeps that line; as an AVERAGE user answering
+#   No, it takes it out;
+# - Deinstall-ARI, NOVICE, removes every file and keeps the settings;
+# - installed once more, AVERAGE with the server at boot, Deinstall-ARI as
+#   an AVERAGE user answering No to keeping the settings removes
+#   ENVARC:ARI and ENV:ARI and empties ARI's block in S:User-Startup.
+# ARI.guide is not opened: on install-030 MultiView shows every guide,
+# even a four-line one, as plain text, so the AmigaGuide datatype is not
+# being chosen there. scripts/docs2guide.py checks the guide as it writes it.
+# The Installer's buttons are clicked at fixed places (where its window
+# opens on install-030's screen; install-*.png show each step), each once
+# the guest has said it is waiting.
+#
+#   scripts/release
+#   scripts/machine build install-030      (fresh again before each run)
+#   scripts/installtest
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+run="$root/build/run"
+config="$root/build/machines/install-030/install-030.run.toml"
+[ -f "$config" ] || { echo "installtest: run 'scripts/machine build install-030' first" >&2; exit 2; }
+[ -f "$root/build/release/ARI.lha" ] || { echo "installtest: run scripts/release first" >&2; exit 2; }
+[ -f "$run/tone.wav" ] || { echo "installtest: run scripts/itest first (it makes the tones)" >&2; exit 2; }
+
+FILES="C:ARI C:AriCtl C:AriPlay LIBS:ari.library SYS:Tools/AriMixer SYS:Tools/AriMixer.info
+SYS:Tools/ARI.guide SYS:Tools/ARI.guide.info DEVS:AHI/ari.audio DEVS:AudioModes/ARI
+ENVARC:ARI/Settings ENVARC:ARI/Installed ENV:ARI/Settings"
+
+# The guest's side. It runs detached from the startup sequence, so that
+# S:User-Startup is not still open when the Installer edits it. Each
+# Installer run waits for the host, which clicks it through (below).
+I="SYS:System/Installer"
+NOVICE="APPNAME ARI MINUSER NOVICE NOLOG"
+AVERAGE="APPNAME ARI MINUSER NOVICE DEFUSER AVERAGE NOLOG"
+files() {
+    for f in $FILES; do
+        echo "If EXISTS $f"
+        echo "  Echo \"have $f\""
+        echo "Else"
+        echo "  Echo \"missing $f\""
+        echo "EndIf"
+    done
+}
+installer() {   # STEP SCRIPT MODE SECTION
+    echo "Echo >ARI:run/step-$1 \"\""
+    echo "$I RAM:ARI/$2 $3"
+    echo "Echo \"== $4 rc=\$RC\""
+}
+{
+    echo "LhA -q x ARI:release/ARI.lha RAM:"
+    echo "Echo \"== unpacked rc=\$RC\""
+    installer 1 Install-ARI "$NOVICE" installed
+    files
+    echo "Echo \"== play\""
+    echo "AriPlay ARI:run/tone.wav"
+    echo "Echo \"rc=\$RC\""
+    echo "RAM:ARI/Developer/Examples/SimplePlay SECONDS=1"
+    echo "Echo \"rc=\$RC\""
+    echo "AriCtl LIST"
+    echo "Echo >>ENVARC:ARI/Settings \"# the user's own line\""
+    installer 2 Install-ARI "$AVERAGE" "boot yes"
+    echo "Search ENVARC:ARI/Settings \"user's own\" NONUM"
+    echo "Search S:User-Startup C:ARI NONUM"
+    installer 3 Install-ARI "$NOVICE" "novice again"
+    echo "Search S:User-Startup C:ARI NONUM"
+    installer 4 Install-ARI "$AVERAGE" "boot no"
+    echo "Search S:User-Startup C:ARI NONUM"
+    echo "If EXISTS ENVARC:ARI/Boot"
+    echo "  Echo \"still marked\""
+    echo "EndIf"
+    installer 5 Deinstall-ARI "$NOVICE" "removed"
+    files
+    echo "Echo \"== server\""
+    echo "Status COMMAND=C:ARI"
+    echo "Echo \"rc=\$RC\""
+    installer 6 Install-ARI "$AVERAGE" "boot yes again"
+    installer 7 Deinstall-ARI "$AVERAGE" "all removed"
+    files
+    echo "If EXISTS ENVARC:ARI"
+    echo "  Echo \"have ENVARC:ARI\""
+    echo "EndIf"
+    echo "If EXISTS ENV:ARI"
+    echo "  Echo \"have ENV:ARI\""
+    echo "EndIf"
+    echo "Echo \"== startup\""
+    echo "Type S:User-Startup"
+} > "$run/installtest"
+{
+    echo "; Written by scripts/installtest"
+    echo "FailAt 21"
+    echo "Run >NIL: Execute ARI:run/installtest2"
+} > "$run/autorun"
+{
+    echo "Execute ARI:run/installtest >ARI:run/out.txt"
+    echo "Echo >ARI:run/done \"rc=\$RC\""
+} > "$run/installtest2"
+rm -f "$run/done" "$run/out.txt" "$run/ccp.json" "$run"/step-* "$run"/install-*.png
+
+copperline -c "$config" --cpu-clock 50 --no-jit --noaudio --control :0 \
+    --control-info "$run/ccp.json" >"$run/copperline.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+
+python3 - "$run" <<'EOF'
+import json, os, subprocess, sys, time
+run = sys.argv[1]
+info = f'{run}/ccp.json'
+for _ in range(100):
+    if os.path.exists(info) and os.path.getsize(info):
+        break
+    time.sleep(0.1)
+
+def ctl(method, params=None):
+    a = ['copperline-ctl', '--info', info, method]
+    if params is not None:
+        a.append(json.dumps(params))
+    r = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)
+    if 'error' in r:
+        sys.exit(f'installtest: {method}: {r["error"]}')
+    return r['result']
+
+t = 5.0
+def until(path, limit=600):
+    """Runs the machine on, a second at a time, until the guest makes path."""
+    global t
+    while not os.path.exists(f'{run}/{path}'):
+        if t > limit:
+            sys.exit(f'installtest: {path} did not appear by {limit} s')
+        t += 1
+        ctl('run_until', {'seconds': t})
+
+def wait(s):
+    global t
+    t += s
+    ctl('run_until', {'seconds': t})
+
+shots = 0
+def click(x, y, settle=4):
+    """Shows the screen as it is (install-N.png), clicks at x, y, and lets
+    the Installer get on for settle seconds."""
+    global t, shots
+    shots += 1
+    ctl('capture.screenshot', {'path': f'{run}/install-{shots}.png'})
+    ctl('input.mouse_to', {'x': x, 'y': y})
+    ctl('run_until', {'seconds': t + 0.2})
+    ctl('input.mouse', {'left': True})
+    ctl('run_until', {'seconds': t + 0.5})
+    ctl('input.mouse', {'left': False})
+    ctl('run_until', {'seconds': t + 0.8})
+    t += 1
+    wait(settle)
+
+# Where the Installer's buttons are on install-030's screen.
+LEFT = (272, 199)       # Proceed With Install, Proceed, Yes
+FINAL = (381, 213)      # the last screen's Proceed
+
+NO = (490, 199)         # No
+
+def average(*answers, startup=False, last=FINAL):
+    """An AVERAGE run: welcome and options, the questions, the confirmation
+    of an S:User-Startup change, the last screen."""
+    click(*LEFT)        # welcome: Proceed With Install (Intermediate)
+    click(*LEFT)        # Install for Real, no log: Proceed
+    for a in answers:
+        click(*a, 6)
+    if startup:
+        click(*LEFT)    # S:User-Startup: Proceed
+    click(*last)
+
+until('step-1')
+wait(12)                # the Installer compiles the script and opens
+click(*LEFT, 10)        # welcome: Proceed With Install (Novice)
+click(*FINAL)           # ARI is installed: Proceed
+until('step-2'); wait(12)
+average(LEFT, LEFT, startup=True)       # boot? Yes; ari.audio? Yes
+until('step-3'); wait(12)
+click(*LEFT, 10)                        # Novice: no questions
+click(*FINAL)
+until('step-4'); wait(12)
+average(NO, LEFT, startup=True)         # boot? No; ari.audio? Yes
+until('step-5'); wait(12)
+click(*LEFT, 10)                        # Novice deinstall
+click(*FINAL)
+until('step-6'); wait(12)
+average(LEFT, LEFT, startup=True)
+until('step-7'); wait(12)
+average(NO, startup=True)               # keep the settings? No
+until('done')
+EOF
+
+kill $pid 2>/dev/null || true
+wait $pid 2>/dev/null || true
+cat "$run/out.txt"
+
+python3 - "$run" <<'EOF'
+import sys
+run = sys.argv[1]
+t = open(f'{run}/out.txt', encoding='latin-1').read()
+fail = []
+def section(name):
+    return t.split(f'== {name}')[1].split('== ')[0] if f'== {name}' in t else ''
+if 'rc=0' not in section('unpacked'):
+    fail.append('LhA did not unpack the archive')
+s = section('installed')
+if 'rc=0' not in s or 'missing' in s:
+    fail.append('the NOVICE install did not install every file')
+s = section('play')
+if s.count('rc=0') != 2 or 'paula (default): ' not in s:
+    fail.append('AriPlay or SimplePlay did not play through the installed files')
+s = section('boot yes')
+if 'rc=0' not in s or "the user's own line" not in s:
+    fail.append('installing again did not keep the settings file')
+if 'Run >NIL: C:ARI' not in s:
+    fail.append('the AVERAGE install did not add the server to S:User-Startup')
+if 'Run >NIL: C:ARI' not in section('novice again'):
+    fail.append('a NOVICE install took out the line the user had chosen')
+s = section('boot no')
+if 'Run >NIL: C:ARI' in s or 'still marked' in s:
+    fail.append('answering No did not take the server out of S:User-Startup')
+def left(s):
+    return [f for f in s.split() if f.startswith(('C:', 'LIBS:', 'SYS:', 'DEVS:'))
+            and f'have {f}' in s]
+s = section('removed')
+if 'rc=0' not in s or left(s):
+    fail.append(f'the deinstall left {", ".join(left(s)) or "an error"}')
+if 'have ENVARC:ARI/Settings' not in s or 'have ENVARC:ARI/Installed' in s:
+    fail.append('the NOVICE deinstall did not keep the settings, or kept its own record')
+if 'rc=0' in section('server'):
+    fail.append('the server still runs after the deinstall')
+s = section('all removed')
+if 'rc=0' not in s or left(s) or 'have ENVARC:ARI' in s or 'have ENV:ARI' in s:
+    fail.append('the deinstall without keeping the settings left '
+                + (", ".join(left(s)) or "ENVARC:ARI or ENV:ARI"))
+if 'C:ARI' in section('startup'):
+    fail.append('the deinstall left the server in S:User-Startup')
+for f in fail:
+    print(f'installtest: FAIL: {f}')
+print(f'installtest: {len(fail)} failures' if fail else
+      f'installtest: PASS (each step: {run}/install-*.png)')
+sys.exit(1 if fail else 0)
+EOF

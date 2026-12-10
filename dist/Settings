@@ -1,0 +1,28 @@
+# ARI settings. The server reads ENV:ARI/Settings when it starts and
+# watches it while it runs; ENVARC:ARI/Settings is the copy that survives
+# a restart, so change both. One setting per line; '#' starts a comment.
+# A setting given to ARI on its command line overrides the one here. See
+# ARI.guide, "Settings Reference".
+#
+# Outputs, one OUTPUT line each; the first is the default output.
+#   OUTPUT paula                Paula, the Amiga's own sound
+#   OUTPUT ahi:0x000A0003       a sound card through its AHI driver: the
+#                               audio mode ID as AHI prefs shows it,
+#                               optionally with a rate (ahi:0x000A0003,44100)
+#   OUTPUT null                 mixes and discards (for testing)
+#   OUTPUT file:RAM:out.wav     records the mix to a WAV file
+OUTPUT paula
+
+# The mixing rate in Hz, and how much audio each mix pass makes (ms).
+#RATE 22050
+#QUANTUM 10
+
+# Seconds with nothing playing before Paula or a card is let go.
+#HOLD 3
+
+# Paula: 14 for 14-bit (four channels), 8 for 8-bit (two channels);
+# blocks mixed ahead; audio.device precedence; dither 8-bit output.
+#MODE 14
+#AHEAD 2
+#PRECEDENCE -90
+#DITHER NO
