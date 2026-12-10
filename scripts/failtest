@@ -1,0 +1,199 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The failure cases (docs/proposal.md, "Testing") on a Copperline machine
+# (default bench-030), each while a stream keeps playing on Paula:
+# - drivers that fail to load: two hosted modes in a mode file of the
+#   test's own, one naming a driver that is not there, one whose driver
+#   file is damaged (ari.library cut short); both are listed as failed
+#   with the reason, and the server runs on Paula. (A driver file that is
+#   a whole program but no library, such as a copy of C:List, is not
+#   tested: OpenLibrary never returns from it, docs/phase5.md.)
+# - clients that exit without closing anything (bench/leaver: a stream,
+#   a notification to its own port, the library open): twenty in
+#   processes of their own, three as commands of the test's Shell (the
+#   process lives on, the command has gone), then one broken mid-write;
+#   the server closes what they held, never sends to their ports, and
+#   gives back the rings (free memory after the twenty is within 4 KB of
+#   before; one ring is 86 KB);
+# - overload: twelve streams on Paula degrade the output and drop
+#   streams, the oldest kept; with eleven of them stopped it recovers to
+#   no degradation and the first stream plays on. (Twelve AriPlays take
+#   so much CPU themselves that streams underrun meanwhile:
+#   docs/optimisation.md.)
+# A hosted mode that cannot be hosted is scripts/ahitest's, and ari.audio
+# with the server not running or not installed is scripts/ahiaudiotest's.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/failtest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$root" "$run" <<'EOF'
+import math, struct, sys
+root, run = sys.argv[1:3]
+sys.dont_write_bytecode = True
+sys.path.insert(0, f'{root}/ahi')
+from mkmodefile import chunk, audm
+r = 22050
+d = b''.join(struct.pack('<hh', int(8000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(8000 * math.sin(2 * math.pi * 441 * i / r))) for i in range(r))
+open(f'{run}/tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+# Hardware ID 0xF0 is a test's own: one file per driver, as AHI has them.
+for name, mode in (('missing', 0x00F00001), ('broken', 0x00F00002)):
+    body = b'AHIM' + chunk(b'AUDN', name.encode() + b'\0')
+    body += chunk(b'AUDM', audm(mode, f'FAILTEST:{name}', True, False))
+    open(f'{run}/FAILTEST-{name}', 'wb').write(chunk(b'FORM', body))
+open(f'{run}/broken.audio', 'wb').write(open(f'{root}/build/amiga/library/ari.library', 'rb').read()[:2000])
+EOF
+
+T=ARI:amiga/tools
+{
+    cat <<'EOF'
+FailAt 21
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+MakeDir DEVS:AHI >NIL:
+MakeDir DEVS:AudioModes >NIL:
+Copy ARI:run/FAILTEST-#? DEVS:AudioModes/ QUIET
+Copy ARI:run/broken.audio DEVS:AHI/ QUIET
+MakeDir ENV:ARI
+Echo >ENV:ARI/Settings "OUTPUT paula"
+Echo >>ENV:ARI/Settings "OUTPUT ahi:0x00F00001"
+Echo >>ENV:ARI/Settings "OUTPUT ahi:0x00F00002"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt
+Wait 2
+Echo "== outputs"
+ARI:amiga/tools/AriCtl LIST
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: ARI:run/tone.wav LOOP NAME=keeper
+Wait 1
+Echo "== playing"
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/bench/leaver
+Wait 3
+Echo "== before"
+Avail TOTAL
+EOF
+    for i in $(seq 20); do echo "Run >NIL: ARI:amiga/bench/leaver"; echo "Wait 1"; done
+    cat <<'EOF'
+Wait 3
+Echo "== after"
+Avail TOTAL
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/bench/leaver >NIL:
+ARI:amiga/bench/leaver >NIL:
+ARI:amiga/bench/leaver >NIL:
+Wait 3
+Echo "== in the Shell"
+ARI:amiga/tools/AriCtl LIST
+Run >NIL: ARI:amiga/bench/leaver >ARI:run/leaver.txt WAIT
+Wait 1
+Echo "== left waiting"
+ARI:amiga/tools/AriCtl LIST
+Status >ENV:lp COMMAND=ARI:amiga/bench/leaver
+Break $lp C
+Wait 3
+Echo "== broken"
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriPlay ARI:run/tone.wav NAME=after
+Echo "rc=$RC"
+Copy ARI:amiga/tools/AriPlay RAM:AriLoad QUIET
+Copy ARI:run/tone.wav RAM:tone.wav QUIET
+EOF
+    for i in $(seq 11); do echo "Run >NIL: RAM:AriLoad >NIL: RAM:tone.wav LOOP NAME=load$i"; done
+    cat <<'EOF'
+Wait 6
+Echo "== overload"
+ARI:amiga/tools/AriCtl LIST
+EOF
+    for i in $(seq 11); do
+        echo "Status >ENV:lp COMMAND=RAM:AriLoad"
+        echo "Break \$lp C"
+        echo "Wait 1"
+    done
+    cat <<'EOF'
+Wait 8
+Echo "== recovered"
+ARI:amiga/tools/AriCtl LIST
+Status >ENV:lp COMMAND=ARI:amiga/tools/AriPlay
+Break $lp C
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Echo "== server"
+Type ARI:run/srv.txt
+Delete DEVS:AudioModes/FAILTEST-#? DEVS:AHI/broken.audio RAM:AriLoad RAM:tone.wav QUIET
+Delete ENV:ARI ALL QUIET >NIL:
+EOF
+} > "$run/failtest"
+
+"$root/scripts/machine" run "$machine" -t 300 Execute ARI:run/failtest | tee "$run/failtest.txt"
+
+python3 - "$run" <<'EOF'
+import re, sys
+run = sys.argv[1]
+t = open(f'{run}/failtest.txt', encoding='latin-1').read()
+fail = []
+def section(name):
+    m = re.search(r'== ' + name + r'\n(.*?)(?=\n== |\Z)', t, re.S)
+    return m.group(1) if m else ''
+def has(where, s, why):
+    if s not in section(where):
+        fail.append(why)
+def stream(where, name):
+    m = re.search(r'stream \d+ "' + name + r'"[^:]*: (\w+)', section(where))
+    return m.group(1) if m else None
+
+s = section('outputs')
+for drv in ('missing', 'broken'):
+    if not re.search(r'output \d+ FAILTEST:' + drv + r'.*: failed: cannot open DEVS:AHI/'
+                     + drv + r'\.audio', s) and not re.search(
+                     r'output \d+ ahi:0x00F0000\d: failed: cannot open DEVS:AHI/' + drv, s):
+        fail.append(f'the {drv} driver is not listed as failed with its reason')
+has('outputs', 'paula (default)', 'Paula is not the default output beside the failed ones')
+if stream('playing', 'keeper') != 'playing':
+    fail.append('the first stream does not play beside the failed outputs')
+num = lambda w: int(re.search(r'^(\d+)$', section(w), re.M).group(1))   # Avail TOTAL
+try:
+    grew = num('before') - num('after')
+    if grew > 4096:
+        fail.append(f'twenty clients that left cost {grew} bytes')
+except AttributeError:
+    fail.append('no free memory figures')
+if 'leaver' in section('after'):
+    fail.append('streams of clients that left are still listed')
+if 'leaver' in section('in the Shell'):
+    fail.append('streams of commands that left a Shell are still listed')
+if stream('left waiting', 'leaver') is None:
+    fail.append('the waiting leaver has no stream')
+if 'leaver' in section('broken'):
+    fail.append('the broken leaver\'s stream is still listed')
+has('broken', 'rc=0', 'a stream after the leavers did not play')
+s = section('overload')
+# Level 2 and above drop streams; a dropped stream that has also run dry
+# shows as underrun, so the level is the check.
+m = re.search(r', degraded (\d+)', s)
+if not m or int(m.group(1)) < 2:
+    fail.append('twelve streams did not degrade the output and drop streams')
+if stream('overload', 'keeper') in (None, 'dropped'):
+    fail.append('the first stream was dropped under overload (it is the oldest)')
+s = section('recovered')
+if ', degraded' in s or re.search(r'"load\d+"', s):
+    fail.append('the output did not recover once the load was stopped')
+if stream('recovered', 'keeper') != 'playing':
+    fail.append('the first stream is not playing after the overload')
+has('server', 'passes in', 'the server did not quit cleanly')
+
+for f in fail:
+    print('failtest: FAIL:', f)
+print('failtest: PASS' if not fail else f'failtest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

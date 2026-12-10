@@ -25,6 +25,13 @@ numbers are repeated on real hardware before release.
 
 No target is changed.
 
+Measured since:
+
+- **Memory** (Phase 5, `../phase5.md`, "Memory"): 95 KB at `-O3` (server
+  89.4 KB, `ari.library` 5.6 KB), against 64 KB; 62.8 KB with all but the
+  mixing code built `-Os`, CPU cost not measured. The target is neither
+  met nor changed: Simon will decide at tuning, after ARI is complete.
+
 ## Facts Phase 0 had to settle
 
 | Question | Answer | Record |

@@ -7,7 +7,9 @@ applications and AHI drivers. The design, scope and release plan are in
 Status: Phases 1 to 3 done under emulation ([docs/phase1.md](docs/phase1.md),
 [docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)); Phase
 4 done but for an AHI game in the corpus ([docs/phase4.md](docs/phase4.md));
-Phase 5, the tools, documentation and release archive, under way. The server mixes streams
+Phase 5, the tools, documentation, release archive, failure cases and
+soak, done under emulation, the memory target open and real hardware
+still to do ([docs/phase5.md](docs/phase5.md)). The server mixes streams
 from `ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing
 it with `audio.device` programs; to sound cards through their AHI drivers
 (Toccata so far, under Copperline); or to a null or WAV-file output,

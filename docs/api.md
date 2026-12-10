@@ -204,14 +204,18 @@ handle gets; `AriRemNotify()` is still called.
 - The server allocates and owns every ring; a client holds a handle.
 - Every stream and notify handle records its opening task, by address,
   stack bounds (`tc_SPLower`, `tc_SPUpper`) and identity: for a Shell
-  process the command it is running (`cli_Module`), for another process
-  its `pr_SegList`, for a task its name. A new task that reuses the
-  address does not pass as the old one, nor does a Shell's next command.
+  process the command it is running (`cli_Module` and the command's
+  name), for another process its `pr_SegList`, for a task its name. A
+  new task that reuses the address does not pass as the old one, nor
+  does a Shell's next command, unless it is the same command run again
+  (then the first one's handles are closed once another command runs). A
+  Shell command that changes its name (`SetProgramName()`) after opening
+  a stream or notification is taken for gone.
   A task with its identity on another stack is the same task (OS 3.2's
   `layout.gadget` lays out and draws on a stack of its own); the stack
   bounds decide only when the identity is null. Immediately before each
   signal or notification message, and once a second for every handle,
-  the server checks under `Forbid()` that the task is still in exec's
+  the server checks under `Disable()` that the task is still in exec's
   task lists; streams and handles of tasks that have gone are closed and
   their rings freed. A client must call `AriRemNotify()`
   before deleting the port it gave. A client that crashes while writing

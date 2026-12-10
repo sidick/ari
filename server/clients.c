@@ -19,14 +19,27 @@
 /* Something about a task that stays put while it runs, beside its stack:
  * a Shell runs each command on a new stack and a new seglist, and a
  * library may run a task on a stack of its own for a while (OS 3.2's
- * layout.gadget lays out and draws on one, which can take seconds). */
+ * layout.gadget lays out and draws on one, which can take seconds). In
+ * a Shell the next command's seglist is often loaded where the last
+ * one's was, so the command's name is taken in too; the same command run
+ * again straight after still looks the same until another runs, and a
+ * program that renames itself (SetProgramName()) after opening a stream
+ * looks gone. */
 APTR task_ident(struct Task *t)
 {
     if (t->tc_Node.ln_Type == NT_PROCESS) {
         struct Process *pr = (struct Process *)t;
 
-        if (pr->pr_CLI)
-            return (APTR)((struct CommandLineInterface *)BADDR(pr->pr_CLI))->cli_Module;
+        if (pr->pr_CLI) {
+            struct CommandLineInterface *cli = BADDR(pr->pr_CLI);
+            const UBYTE *name = BADDR(cli->cli_CommandName);
+            ULONG h = (ULONG)cli->cli_Module, i;
+
+            if (name)
+                for (i = 1; i <= name[0]; i++)
+                    h = (h << 5 | h >> 27) ^ name[i];
+            return (APTR)h;
+        }
         return (APTR)pr->pr_SegList;
     }
     return t->tc_Node.ln_Name;
@@ -40,7 +53,12 @@ int task_exists(struct Task *t, APTR lower, APTR upper, APTR ident)
     struct Node *n;
     int found = 0;
 
+    /* Disable(), as exec's FindTask(): an interrupt's Signal() moves a
+     * task from the wait list to the ready list (toccata.audio's process,
+     * many times a second), and a walk standing on it follows it there
+     * and misses the rest of the wait list: t would be taken for gone. */
     Forbid();
+    Disable();
     if (t == SysBase->ThisTask) {
         found = 1;
     } else {
@@ -49,6 +67,7 @@ int task_exists(struct Task *t, APTR lower, APTR upper, APTR ident)
         for (n = SysBase->TaskWait.lh_Head; !found && n->ln_Succ; n = n->ln_Succ)
             found = n == &t->tc_Node;
     }
+    Enable();
     if (found)
         found = task_ident(t) == ident &&
                 (ident || (t->tc_SPLower == lower && t->tc_SPUpper == upper));
@@ -67,11 +86,15 @@ struct client *client_get(struct server *srv, struct Task *task)
 {
     struct client *c;
     const char *name;
+    APTR ident;
     int i;
 
+    Forbid();                   /* the task may be another's (ARIN_Task) */
+    ident = task_ident(task);
+    Permit();
     for (c = (struct client *)srv->clients.mlh_Head; c->node.mln_Succ;
          c = (struct client *)c->node.mln_Succ)
-        if (c->task == task && !c->dead && c->ident == task_ident(task) &&
+        if (c->task == task && !c->dead && c->ident == ident &&
             c->sp_lower == task->tc_SPLower && c->sp_upper == task->tc_SPUpper) {
             c->handles++;
             return c;
@@ -82,7 +105,7 @@ struct client *client_get(struct server *srv, struct Task *task)
     c->task = task;
     c->sp_lower = task->tc_SPLower;
     c->sp_upper = task->tc_SPUpper;
-    c->ident = task_ident(task);
+    c->ident = ident;
     c->handles = 1;
     name = task->tc_Node.ln_Name;
     for (i = 0; name && name[i] && i < (int)sizeof(c->name) - 1; i++)
@@ -215,9 +238,11 @@ struct notify *notify_add(struct server *srv, struct client *c, struct TagItem *
     sn->port = port;
     sn->task = task;
     if (task) {
+        Forbid();               /* another task: its Shell may change command */
         sn->task_lower = task->tc_SPLower;
         sn->task_upper = task->tc_SPUpper;
         sn->task_ident = task_ident(task);
+        Permit();
     }
     sn->sigmask = task ? 1UL << bit : 0;
     sn->n = ari_engine_add_notify(&srv->engine, c, sn, events, types, task != NULL);

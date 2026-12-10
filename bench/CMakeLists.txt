@@ -22,3 +22,7 @@ target_link_libraries(latprobe PRIVATE ari_api)
 # Ctrl-C breaking a blocking write and drain, for scripts/itest.
 add_executable(blockwrite blockwrite.c)
 target_link_libraries(blockwrite PRIVATE ari_api)
+
+# A client that exits without closing anything, for scripts/failtest.
+add_executable(leaver leaver.c)
+target_link_libraries(leaver PRIVATE ari_api)

@@ -16,6 +16,10 @@ scripts/ahitest                         # a hosted AHI driver on toccata-030
 scripts/ahiaudiotest [v4|v6]            # ari.audio against stock AHI on toccata-060
 scripts/lattest                         # native output latency on toccata-030
 scripts/corpustest                      # real AHI programs through ari.audio on corpus-060
+scripts/mixertest                       # AriMixer on bench-030
+scripts/failtest                        # the failure cases on bench-030
+scripts/soaktest [ROUNDS]               # half an hour of mixed clients on toccata-030
+scripts/release && scripts/installtest  # the Aminet archive, installed on a fresh install-030
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
@@ -30,8 +34,10 @@ Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 Phase 0 is complete (go); records in `docs/phase0/`, summary in `verdict.md`.
 Phases 1 and 2 are complete; records in `docs/phase1.md` and `docs/phase2.md`.
 Phase 3 is done under Copperline (Toccata), real cards open; record in
-`docs/phase3.md`. Phase 4 (`ari.audio`, `ahi/`) is under way, the
-application corpus still to do; record in `docs/phase4.md`. `docs/api.md` is the API
+`docs/phase3.md`. Phase 4 (`ari.audio`, `ahi/`) is done but for an AHI
+game and an SDL port in the corpus; record in `docs/phase4.md`. Phase 5
+(tools, prefs, installer, docs, release archive, failure cases, soak) is
+done under emulation, the memory target open; record in `docs/phase5.md`. `docs/api.md` is the API
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in
 `library/library.c`, which is built without startup code (no libinit.o).

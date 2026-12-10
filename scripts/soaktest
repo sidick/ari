@@ -1,0 +1,132 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# A long run of mixed clients on a Copperline machine with a Toccata
+# (default toccata-030), the server on the Toccata at 22,050 Hz and on
+# Paula: a stream loops on Paula throughout, while, over and over, a
+# native client (SimplePlay) plays a tone on the card, AriPlay plays a
+# WAV on Paula, AriCtl changes the looping stream's gain and AriCtl LIST
+# reads everything. After ROUNDS rounds (default 750, about half an hour
+# of emulated time):
+# - neither output found its buffers empty (no underruns, no buffers
+#   missed), and the looping stream never ran dry;
+# - free memory is within 8 KB of what it was after the first round;
+# - every client returned 0, and the server quits cleanly.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/soaktest [ROUNDS [MACHINE]]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+rounds="${1:-750}"
+machine="${2:-toccata-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(6000 * math.sin(2 * math.pi * 330 * i / r)),
+                         int(6000 * math.sin(2 * math.pi * 495 * i / r))) for i in range(r))
+open(f'{run}/soak.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+EOF
+
+cat > "$run/soaktest" <<EOF
+FailAt 21
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Copy ARI:run/soak.wav RAM:soak.wav QUIET
+MakeDir ENV:ARI
+Echo >ENV:ARI/Settings "OUTPUT ahi:0x000A0003,22050"
+Echo >>ENV:ARI/Settings "OUTPUT paula"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt
+Wait 2
+Run >NIL: ARI:amiga/tools/AriPlay >ARI:run/bed.txt RAM:soak.wav LOOP NAME=bed OUTPUT=2
+Wait 2
+Echo >ENV:fails "0" NOLINE
+Echo >ENV:n "0" NOLINE
+Lab round
+ARI:amiga/examples/SimplePlay SECONDS=1 >NIL:
+If WARN
+  Eval \$fails + 1 TO ENV:fails LFORMAT "%N"
+EndIf
+ARI:amiga/tools/AriPlay RAM:soak.wav NAME=blip OUTPUT=2 >NIL:
+If WARN
+  Eval \$fails + 1 TO ENV:fails LFORMAT "%N"
+EndIf
+ARI:amiga/tools/AriCtl bed GAIN=-6dB >NIL:
+If WARN
+  Eval \$fails + 1 TO ENV:fails LFORMAT "%N"
+EndIf
+ARI:amiga/tools/AriCtl LIST >NIL:
+If WARN
+  Eval \$fails + 1 TO ENV:fails LFORMAT "%N"
+EndIf
+ARI:amiga/tools/AriCtl bed GAIN=100 >NIL:
+If WARN
+  Eval \$fails + 1 TO ENV:fails LFORMAT "%N"
+EndIf
+Eval \$n + 1 TO ENV:n LFORMAT "%N"
+If \$n EQ 1 VAL
+  Wait 3
+  Echo "== start"
+  Avail TOTAL
+EndIf
+If NOT \$n GE $rounds VAL
+  Skip round BACK
+EndIf
+Wait 3
+Echo "== end"
+Avail TOTAL
+Echo "rounds \$n, failed \$fails"
+ARI:amiga/tools/AriCtl LIST
+Status >ENV:bp COMMAND=ARI:amiga/tools/AriPlay
+Break \$bp C
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Echo "== server"
+Type ARI:run/srv.txt
+Delete RAM:soak.wav ENV:ARI ENV:n ENV:fails ALL QUIET >NIL:
+EOF
+
+"$root/scripts/machine" run "$machine" -t $((rounds * 8 + 120)) Execute ARI:run/soaktest | tee "$run/soaktest.txt"
+
+python3 - "$run" "$rounds" <<'EOF'
+import re, sys
+run, rounds = sys.argv[1], int(sys.argv[2])
+t = open(f'{run}/soaktest.txt', encoding='latin-1').read()
+fail = []
+def section(name):
+    m = re.search(r'== ' + name + r'\n(.*?)(?=\n== |\Z)', t, re.S)
+    return m.group(1) if m else ''
+try:
+    a = int(re.search(r'(\d+)', section('start')).group(1))
+    b = int(re.search(r'(\d+)', section('end')).group(1))
+    print(f'soaktest: free memory {a} after the first round, {b} at the end ({a - b:+d})')
+    if a - b > 8192:
+        fail.append(f'free memory fell by {a - b} bytes')
+except AttributeError:
+    fail.append('no free memory figures')
+m = re.search(r'rounds (\d+), failed (\d+)', t)
+if not m or int(m.group(1)) != rounds or int(m.group(2)):
+    fail.append('not every round ran, or a client failed: ' + (m.group(0) if m else 'no count'))
+m = re.search(r'stream \d+ "bed"[^\n]*underruns (\d+)', section('end'))
+if not m or int(m.group(1)):
+    fail.append('the looping stream ran dry' if m else 'the looping stream is not listed')
+s = section('server')
+outs = re.findall(r'output \d+, (\d+) underruns, (\d+) buffers missed', s)
+if len(outs) != 2 or any(u != '0' or b != '0' for u, b in outs):
+    fail.append(f'outputs underran: {outs or "no figures"}')
+if 'passes in' not in s:
+    fail.append('the server did not quit cleanly')
+for f in fail:
+    print('soaktest: FAIL:', f)
+print('soaktest: PASS' if not fail else f'soaktest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

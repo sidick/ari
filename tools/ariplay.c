@@ -99,6 +99,13 @@ static int play(struct AriStream *s, const struct ari_reader *rd,
                     break;
                 pos = 0;
             }
+            /* A ring that never fills (the program cannot keep up) never
+             * gets to the Wait below: look at its signals here too. */
+            sigs = SetSignal(0, state_mask | SIGBREAKF_CTRL_C);
+            if (sigs & state_mask)
+                check_silenced(s);
+            if (sigs & SIGBREAKF_CTRL_C)
+                return RETURN_WARN;
             continue;
         }
         sigs = Wait(s->as_SignalMask | state_mask | SIGBREAKF_CTRL_C);

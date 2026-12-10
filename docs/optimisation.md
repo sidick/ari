@@ -38,7 +38,15 @@ with `mixbench` or `enginebench`, before and after.
 | Thin 68030/50 margin | Four streams 61%, 28 kHz 14-bit 48%, dither 44% | `phase0/verdict.md`, "Risks" |
 | `adjust_pri` walks exec's ready list under `Disable()` on every wake with streams open | Usually stops at the first entry; not measured | `server/main.c` |
 | Paula and null with three 22,050 Hz streams on a 68030/50 | Server 47.6% of the CPU (`mixsrv.txt` in `scripts/mixertest`); with it, AriMixer at priority 0 takes about 2 s to build its window again (hide and show, a stream added) | `scripts/mixertest` |
+| `task_exists` walks exec's ready and wait lists under `Disable()` | Once a second per client, and before every notification delivered; the lists are short (a few dozen tasks), not measured. Caching each client's liveness for a pass, or one walk per scan, would cut it | `server/clients.c` |
 | AriMixer rebuilds the whole window for a stream added or removed | Every gadget is made and laid out again; adding or removing one row in place would avoid it | `tools/arimixer.c` |
+
+## Memory
+
+| Lead | Figures | Found in |
+| --- | --- | --- |
+| Server and `ari.library` over the 64 KB target | 95 KB of code and static data at `-O3`: server 78.9 KB code, 10.5 KB data and bss (main.c's buffers 10 KB), library 5.6 KB. Largest parts: `out_ahi.c` 13.5 KB, `main.c` 11.1 KB, engine 11.0 KB, `out_paula.c` 9.6 KB, prefs 8.7 KB, libnix about 6 KB. Built `-Os` except `engine.c`, `mix.c` and `ring.c` (kept `-O3`): server 60.0 KB, library 2.8 KB, 62.8 KB together; the CPU cost of that was not measured. Simon's choice: record it and decide at tuning, not trade speed for size now | `phase5.md`, "Memory" |
+| Overload starves the clients | Twelve AriPlays on Paula, 68030/50: the server degrades to level 4–5 and raises its priority to 19 when behind, and the clients at priority 0 then cannot fill their rings, so streams underrun though the mix keeps up. The policy times only the mix, not what the clients need | `scripts/failtest` |
 
 ## Test tooling
 
