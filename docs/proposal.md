@@ -20,8 +20,10 @@ An audio server for AmigaOS: one process owning a mixing graph, with a
 small stream-oriented native API and a control library. It is not built on
 AHI's design, but it keeps AHI's two assets:
 
-- **AHI applications keep working** by running the real `ahi.device` on
-  top of the server through a `ari.audio` AHI driver.
+- **AHI applications keep working** without AHI installed: ARI ships its
+  own `ahi.device`, written from AHI's published interface, which plays
+  each program as a stream of the server. Where stock AHI is kept, it
+  plays through the server instead by way of an `ari.audio` AHI driver.
 - **AHI drivers keep working** through an adapter that hosts an unmodified
   `.audio` driver as one of the server's outputs.
 
@@ -79,28 +81,28 @@ mistyped.
 
 | Release | Contents |
 | --- | --- |
-| 1.0 | Core mixer, native stream API, control library, Paula driver (mixed 8-bit and 14-bit), AHI-driver adapter for two or three qualified drivers (playback), `ari.audio`, null and file-writer outputs, Shell command, minimal mixer window, text prefs |
+| 1.0 | Core mixer, native stream API, control library, Paula driver (mixed 8-bit and 14-bit), AHI-driver adapter for two or three qualified drivers (playback), ARI's own `ahi.device` (playback), `ari.audio` for use under stock AHI, null and file-writer outputs, Shell command, minimal mixer window, text prefs |
 | 1.1 | Recording: inputs, capture streams, monitoring, record through hosted drivers and through `ari.audio` |
 | 1.2 | MHI: adapter for hardware decoders, MHI driver library that plays through the server, software decoders as separately distributed plugins |
 | 1.3 | Routing policy: requirements and best-match, device requester, per-application rules, roles, ducking, ARexx port, full prefs program |
 | 1.4 | Limiter, channel mapping, crossfeed; public plugin interface and SDK; the full declining framework |
 | 1.5 | Several outputs per bus, drift correction, network output and input, loopback |
 | Later, each its own decision | Paula direct and hardware-voice modes with the 68000 / 2.x build; `AUDIO:` handler; offloaded decoders (PPC, AAR); Intel HDA driver for x86ume; AROS port; performance guide with first-run calibration |
-| Notes only | Reimplemented `ahi.device`; offloading the mixer; offloaded effects over AAR |
+| Notes only | Offloading the mixer; offloaded effects over AAR |
 
 The order after 1.1 is a proposal and can change with demand.
 
 ## Architecture
 
 ```
- native clients        AHI applications
-      │                      │
-      │              stock ahi.device (v4 or v6)
-      │                      │
-      │                 ari.audio          (one stream per AHI
-      │                      │              allocation)
-      └──────────┬───────────┘
-                 ▼
+ native clients     AHI applications      AHI applications
+      │                   │                     │
+      │            ARI's ahi.device     stock ahi.device (v4 or v6)
+      │            (one stream per              │
+      │             program)               ari.audio   (one stream per
+      │                   │                     │       AHI allocation)
+      └───────────────────┼─────────────────────┘
+                          ▼
    ┌───────────────────────────────┐      control library
    │ server task: streams → bus →  │◄──── (Shell command, mixer,
    │ master, gain/mute/meter,      │       prefs; later ARexx)
@@ -227,7 +229,62 @@ about it:
   in AHI prefs, and the server must never host `device.audio` or
   `ari.audio` (a loop). The adapter refuses both by name.
 
-### `ari.audio` (AHI applications on top)
+### `ahi.device` (AHI applications without AHI)
+
+ARI's own `ahi.device`, installed as `DEVS:ahi.device` in place of
+AHI's. It is the normal way AHI programs play in 1.0; a user does not
+need AHI. Decided after Phase 5: `ari.audio` alone would have made
+every user of AHI software install and configure AHI first.
+
+- **Written from the published interface.** AHI's device is LGPL
+  (`docs/phase0/licence.md`), so this one is written from the developer
+  archive's autodocs and the SDK's headers, and from how stock AHI
+  behaves in tests. AHI's device source is not used for it.
+- **The API of AHI version 4,** which is what nearly all 68k software is
+  written to; version 6 additions are added where a program in the
+  corpus needs one. Playback only in 1.0: the recording calls and
+  `CMD_READ` fail cleanly and no mode reports recording, until 1.1.
+- **Low-level interface (`AHI_AllocAudio` and the rest).** One server
+  stream per allocation, so each tracker, game or SDL port has its own
+  gain, mute and meter, and they play at once. The channels of one
+  allocation (sounds, per-channel volume, pan and frequency, the sound
+  and player callbacks) are mixed by a channel mixer of ARI's own, in a
+  task per allocation on the client's side, which calls the player
+  callback at the rate the program asked for and writes the result into
+  the stream's ring. The channel mixer is portable C in `core/`, tested
+  on the host, integer only.
+- **Device interface (units 0 to 3, `CMD_WRITE`).** One server stream
+  per opener, so programs sharing a unit are mixed by the server and
+  each has its own gain, which stock AHI cannot do. Each unit plays on
+  an output chosen in ARI's settings.
+- **Audio modes.** Programs pick a mode by ID: from
+  `AHI_BestAudioID()`, from the requester, or from an ID saved in their
+  own settings under stock AHI. ARI's device lists modes of its own, each
+  naming a server output (and the default output); an ID it does not
+  know, such as one saved for a card's stock mode, plays on the default
+  output and never fails for that reason. `AHI_GetAudioAttrs()` answers
+  from the output's rate and format.
+- **The mode requester** (`AHI_AudioRequest()`) is ARI's own, in
+  GadTools so it runs on 3.0, listing the same modes.
+- **Effects.** Master volume and channel information in 1.0. Echo and
+  the output-buffer effect are decided in the phase by what the corpus
+  uses.
+- **Latency and CPU.** One mixer and one ring fewer than stock AHI over
+  `ari.audio`. The channel mixer's cost per voice is measured against
+  AHI 4.18's (`docs/phase0/ahi-mixer-cost.md`) and the latency against
+  the targets.
+- **AHI's own settings are not used.** `ENV:Sys/ahi.prefs` is ignored
+  and AHI's prefs program does not apply; units and outputs are set in
+  ARI's settings and AriMixer.
+- **Hosted drivers.** The adapter is already the drivers' host. A
+  driver that opens `ahi.device` itself now reaches ARI's; that is part
+  of each driver's qualification.
+
+### `ari.audio` (stock AHI on top)
+
+For a system that keeps stock AHI, by choice or because something
+needs it. Built first (Phase 4), and the differential tests against
+stock AHI run through it.
 
 - **One stream per AHI allocation.** AHI calls the driver's allocation
   once for each device unit in use and once for each program using the
@@ -316,8 +373,12 @@ AmigaOS has no resource tracking, so the rules are explicit:
 
 ### Installation and coexistence
 
-- The installer adds the server, the libraries, `ari.audio` and its
-  mode file; it does not change AHI prefs. The user selects the
+- The installer adds the server, the libraries and ARI's `ahi.device`.
+  A machine has one `DEVS:ahi.device`: where stock AHI is found, the
+  installer asks whether to replace it (the stock file is kept under
+  another name and restored on uninstall) or to keep it.
+- Where stock AHI is kept, the installer adds `ari.audio` and its mode
+  file instead and does not change AHI prefs. The user selects the
   `ari.audio` modes in AHI prefs for the units they want routed through
   the server, and can switch back the same way.
 - The server is started from the startup sequence (before the first AHI
@@ -463,13 +524,11 @@ Decoders are the candidates; they are heavy and tolerate delay.
 
 - **`AUDIO:` handler** as a library client, compatible with AHI's
   argument syntax (a reimplementation; AHI's is GPL). While stock AHI is
-  installed its own handler already plays through the server.
+  installed its own handler already plays through the server; a system
+  with ARI's `ahi.device` alone has no `AUDIO:` until this is done.
 - **Performance guide:** per CPU class, how many streams and what each
   feature costs, reproduced by the tests each release; first-run timing
   to pick defaults.
-- **Reimplemented `ahi.device`:** notes only. `ari.audio` already
-  gives each low-level AHI program its own stream, which was the main
-  reason for it.
 
 ## Non-goal: MIDI
 
@@ -514,9 +573,11 @@ with no output present.
 - **Main repository, MPL-2.0** (file-level copyleft, without Exhibit B;
   chosen in Phase 0, see `docs/phase0/licence.md`): core, server,
   libraries, native drivers, the AHI-driver
-  adapter, `ari.audio`, tools. AHI's headers are used for structure
-  definitions, from the toolchain's SDK and never copied into the
-  repository; AHI source is a behavioural reference only.
+  adapter, `ahi.device`, `ari.audio`, tools. AHI's headers are used for
+  structure definitions, from the toolchain's SDK and never copied into
+  the repository; AHI source is a behavioural reference only, and not
+  that for ARI's `ahi.device`, which is written from the autodocs and
+  from tests against stock AHI.
 - **Separate repository and separate archive for GPL and LGPL plugins.**
   Plugins are shared libraries opened at run time through their own jump
   tables, not link libraries, so copyleft decoder code (the fixed-point
@@ -545,12 +606,14 @@ with no output present.
   theft and return; the release-Paula control.
 - **Adapter:** Toccata under Copperline; each further qualified driver on
   real hardware.
-- **Differential for `ari.audio`:** the same AHI test programs through
-  stock AHI direct to a driver and through `ari.audio` to the same
+- **Differential for `ahi.device` and `ari.audio`:** the same AHI test
+  programs through stock AHI direct to a driver, through ARI's
+  `ahi.device`, and through stock AHI over `ari.audio`, all to the same
   driver. Method: captures aligned by cross-correlation, compared by
   error energy against a threshold fixed in Phase 0.
-- **Application corpus** via AmiBake and AmiPilot, using programs in
-  their AHI output modes: AmigaAMP, DeliTracker and HippoPlayer with AHI
+- **Application corpus** via AmiBake and AmiPilot, on a machine with no
+  AHI installed and on one with stock AHI, using programs in their AHI
+  output modes: AmigaAMP, DeliTracker and HippoPlayer with AHI
   output selected, an AHI game, an SDL port, two at once, plus a native
   client.
 - **Failure cases:** client exit without close, driver that fails to
@@ -585,16 +648,29 @@ once, v4 and v6 hosts; differential harness; application corpus.
 
 **Phase 5 (2–3 weekends).** Shell command, minimal mixer window, prefs
 file handling, module state report, installer, user and developer
-documentation with an example client, Aminet release.
+documentation with an example client, release archive.
 
-Total: about 16–23 weekends.
+**Phase 6 (6–9 weekends).** ARI's `ahi.device`: the channel mixer in the
+core; the device and its low-level interface, one stream per
+allocation; device units, one stream per opener; modes and the
+requester; unit settings; the installer's replace-or-keep choice; the
+differential and the corpus on a machine with no AHI. Then the Aminet
+release.
+
+Total: about 22–32 weekends.
 
 ## Risks
 
-- **CPU budget on a 68030,** including AHI's mixer running once per
-  low-level client in front of the server's. Phase 0 has a stop condition.
-- **Latency through AHI, `ari.audio`, the server and a hosted driver.**
-  Four buffering stages; trackers and games are the sensitive cases.
+- **CPU budget on a 68030,** including a channel mixer running once per
+  low-level client in front of the server's (ARI's, or AHI's under
+  stock AHI). Phase 0 has a stop condition.
+- **Latency through stock AHI, `ari.audio`, the server and a hosted
+  driver.** Four buffering stages; trackers and games are the sensitive
+  cases. ARI's `ahi.device` has one stage fewer.
+- **Compatibility of ARI's `ahi.device`.** AHI software depends on
+  behaviour the autodocs do not spell out (callback timing and context,
+  saved mode IDs, version checks). It is found one program at a time,
+  against stock AHI in the differential and the corpus.
 - **Hosted drivers are individually unpredictable.** Hence qualification
   one at a time and a short supported list at 1.0.
 - **Paula collisions** with software that never asks. Mitigated by
@@ -609,11 +685,14 @@ Total: about 16–23 weekends.
 
 ## Success criteria for release 1.0
 
-- Two unmodified low-level AHI programs and one native client play at
-  once through a qualified sound-card driver and through Paula, each with
-  its own gain, mute and meter.
-- Two programs sharing an AHI unit through the device interface play
-  together as that unit's single stream.
+- With no AHI installed, two unmodified low-level AHI programs and one
+  native client play at once through a qualified sound-card driver and
+  through Paula, each with its own gain, mute and meter.
+- With no AHI installed, two programs sharing an AHI unit through the
+  device interface play together, each with its own gain.
+- Under stock AHI with `ari.audio`, the same low-level programs play at
+  once, and two programs sharing a unit play as that unit's single
+  stream.
 - The latency and CPU targets fixed in Phase 0 are met on the stated
   machine.
 - The differential against stock AHI passes for the corpus at the fixed

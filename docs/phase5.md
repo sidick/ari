@@ -155,6 +155,11 @@ From the proposal, against the evidence so far.
 
 ## Left for Simon
 
+1.0 is not released from here: after this phase Simon decided that
+AHI programs must play without AHI installed, so ARI's own `ahi.device`
+is Phase 6 of 1.0 ([proposal.md](proposal.md), "`ahi.device`"). The
+success criteria above are the proposal's as they stood in Phase 5.
+
 - Real hardware (proposal, "Testing"): a stock A1200, and an accelerated
   machine with a qualified sound card. On the A1200, which Paula
   channels are left and right (`phase0/verdict.md`), and 14-bit

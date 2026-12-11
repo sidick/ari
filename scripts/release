@@ -28,7 +28,10 @@ if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
 else
     date=$(date -u +%d.%m.%Y)
 fi
-uploader="$(git config user.email) ($(git config user.name))"
+if ! uploader="$(git config user.email) ($(git config user.name))"; then
+    echo "release: git user.name and user.email must be set (the readme's Uploader)" >&2
+    exit 1
+fi
 
 scripts/toolchain sh -c 'cmake --preset amiga >/dev/null && cmake --build --preset amiga'
 
