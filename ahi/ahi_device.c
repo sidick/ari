@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include <devices/ahi.h>
+#include <devices/newstyle.h>
 #include <devices/timer.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
@@ -242,22 +243,26 @@ static ULONG tick_frames(struct alloc *a)
     return whole ? whole : 1;
 }
 
-/* Mixes n frames into the output buffer, in the stream's format; returns
- * the bytes. */
-static ULONG mix_block(struct alloc *a, ULONG n)
+/* Mixes n frames of cm into out in the stream's format; returns the bytes. */
+static ULONG mix_into(struct ari_chmix *cm, int32_t *acc, WORD *out, int stereo, ULONG n)
 {
     ULONG i;
 
-    memset(a->acc, 0, n * 2 * sizeof(int32_t));
-    ari_chmix_mix(&a->cm, a->acc, n);
-    if (a->mode->stereo) {
+    memset(acc, 0, n * 2 * sizeof(int32_t));
+    ari_chmix_mix(cm, acc, n);
+    if (stereo) {
         for (i = 0; i < n * 2; i++)
-            a->out[i] = ari_clip16(a->acc[i] >> ARI_MIX_SHIFT);
+            out[i] = ari_clip16(acc[i] >> ARI_MIX_SHIFT);
         return n * 4;
     }
     for (i = 0; i < n; i++)
-        a->out[i] = ari_clip16((a->acc[2 * i] + a->acc[2 * i + 1]) >> ARI_MIX_SHIFT);
+        out[i] = ari_clip16((acc[2 * i] + acc[2 * i + 1]) >> ARI_MIX_SHIFT);
     return n * 2;
+}
+
+static ULONG mix_block(struct alloc *a, ULONG n)
+{
+    return mix_into(&a->cm, a->acc, a->out, a->mode->stereo, n);
 }
 
 static void puller_main(void)
@@ -374,7 +379,7 @@ out:
 /* Sends msg to the puller and waits for the reply, on a port that needs
  * no allocation, so starting and stopping cannot fail: it uses exec's
  * SIGB_SINGLE, which is free between such waits. */
-static void ask_puller(struct alloc *a, struct Message *msg)
+static void ask_process(struct Process *p, struct Message *msg)
 {
     struct MsgPort port;
 
@@ -389,7 +394,7 @@ static void ask_puller(struct alloc *a, struct Message *msg)
     msg->mn_Node.ln_Type = NT_MESSAGE;
     msg->mn_ReplyPort = &port;
     msg->mn_Length = sizeof(*msg);
-    PutMsg(&a->puller->pr_MsgPort, msg);
+    PutMsg(&p->pr_MsgPort, msg);
     WaitPort(&port);
     GetMsg(&port);
 }
@@ -398,7 +403,7 @@ static void stop_puller(struct alloc *a)
 {
     if (!a->puller)
         return;
-    ask_puller(a, &a->stop);
+    ask_process(a->puller, &a->stop);
     a->puller = NULL;
 }
 
@@ -411,7 +416,7 @@ static ULONG start_puller(struct alloc *a)
                                   TAG_DONE);
     if (!a->puller)
         return AHIE_NOMEM;
-    ask_puller(a, &a->start);
+    ask_process(a->puller, &a->start);
     if (!a->started) {          /* no stream (no server), or no timer */
         a->puller = NULL;
         return AHIE_UNKNOWN;
@@ -421,7 +426,7 @@ static ULONG start_puller(struct alloc *a)
 
 /* ---- the low-level calls ------------------------------------------------ */
 
-static void set_name(struct alloc *a)
+static void set_name(char *name)
 {
     struct Process *me = (struct Process *)FindTask(NULL);
     const char *task_name = me->pr_Task.tc_Node.ln_Name;
@@ -434,13 +439,13 @@ static void set_name(struct alloc *a)
         ULONG n = b[0] < NAME_LEN - 1 ? b[0] : NAME_LEN - 1;
         const char *file;
 
-        memcpy(a->name, b + 1, n);
-        file = (const char *)FilePart((STRPTR)a->name);
-        memmove(a->name, file, strlen(file) + 1);
+        memcpy(name, b + 1, n);
+        file = (const char *)FilePart((STRPTR)name);
+        memmove(name, file, strlen(file) + 1);
     } else if (task_name)
-        strncpy(a->name, task_name, NAME_LEN - 1);
-    if (!a->name[0])
-        strcpy(a->name, "AHI");
+        strncpy(name, task_name, NAME_LEN - 1);
+    if (!name[0])
+        strcpy(name, "AHI");
 }
 
 static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
@@ -493,7 +498,7 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     a->master = 0x10000;
     a->pub.ahiac_UserData = user;
     InitSemaphore(&a->lock);
-    set_name(a);
+    set_name(a->name);
     if (ari_chmix_init(&a->cm, &ari_mix_ops_c, a->mixfreq, 4096, CHANNELS(a), a->nchannels,
                        SOUNDS(a), a->nsounds)) {
         FreeVec(a);
@@ -1022,21 +1027,687 @@ static ULONG DevPrivate(void)
     return 0;
 }
 
-/* ---- the device interface: not built yet ---------------------------------- */
+/* ---- the device interface -------------------------------------------------
+ *
+ * Units 0 to 3. Every OpenDevice() is an opener with a stream of the ARI
+ * server of its own, so programs sharing a unit are mixed by the server and
+ * each has its own gain. An opener's CMD_WRITE requests (and the copies
+ * programs make of its I/O request, which carry the same io_Unit) are
+ * sounds on the channels of a channel mixer of the opener's: requests that
+ * are not linked play at the same time, and a request linked to another
+ * (ahir_Link) is queued behind it on its channel, for gapless double
+ * buffering. A request is replied when it has been mixed.
+ *
+ * CMD_STOP and CMD_START nest, count per unit and hold every opener of the
+ * unit; CMD_FLUSH and CMD_RESET abort every request of every opener. */
 
-static void DevBeginIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *base))
+#define UNITS       4
+#define VOICES      16          /* requests playing at once, per opener */
+#define UNIT_RATE   22050
+#define UNIT_PASS   (UNIT_RATE / 50)    /* frames per block */
+#define IDLE_MS     3000        /* the stream is closed after this much silence */
+#define OPEN_GRACE_US 5000      /* for the requests sent with the one that opened the stream */
+#define PULLER_STACK_IO 8192
+
+enum { R_NEW, R_WAIT, R_QUEUED, R_ACTIVE };
+
+struct req {
+    struct Node node;
+    struct IORequest *io;
+    struct AHIRequest *link;    /* ahir_Link at the time of the write */
+    UBYTE state, chan, slot, begun;
+    ULONG frames, fsize;
+};
+
+struct unit;
+
+struct opener {
+    struct Node node;           /* in the unit's list */
+    struct unit *unit;
+    struct SignalSemaphore lock;    /* the requests, the mixer and the channels */
+    struct List reqs;
+    struct req *cur[VOICES], *nxt[VOICES];
+    struct Process *puller;
+    struct Message start, stop;
+    LONG started;
+    ULONG stops;                /* CMD_STOPs this opener's program has sent and not undone */
+    struct Task *ptask;         /* BeginIO signals this with wake */
+    ULONG wake;
+    char name[NAME_LEN];
+    struct ari_chmix cm;
+    struct ari_channel ch[VOICES];
+    struct ari_ch_sound snd[2 * VOICES];
+    int32_t acc[BLOCK * 2];
+    WORD out[BLOCK * 2];
+};
+
+struct unit {
+    struct List openers;
+    LONG stopped;               /* CMD_STOP nesting */
+    ULONG nopen;
+};
+
+static struct unit *units[UNITS];
+static struct SignalSemaphore unit_lock;    /* the unit table and the openers' lists */
+
+#define STD(io) ((struct IOStdReq *)(io))
+
+static void new_list(struct List *l)
 {
-    (void)base;
-    io->io_Error = IOERR_NOCMD;
+    l->lh_Head = (struct Node *)&l->lh_Tail;
+    l->lh_Tail = NULL;
+    l->lh_TailPred = (struct Node *)&l->lh_Head;
+}
+
+static void io_done(struct IORequest *io, BYTE err)
+{
+    io->io_Error = err;
     if (!(io->io_Flags & IOF_QUICK))
         ReplyMsg(&io->io_Message);
 }
 
+/* Replies a request and forgets it. bytes is what was played. */
+static void req_finish(struct req *r, BYTE err, ULONG bytes)
+{
+    struct IORequest *io = r->io;
+
+    Remove(&r->node);
+    STD(io)->io_Actual = bytes;
+    io->io_Error = err;
+    ReplyMsg(&io->io_Message);
+    FreeVec(r);
+}
+
+static struct req *req_find(struct opener *o, const void *io)
+{
+    struct req *r;
+
+    for (r = (struct req *)o->reqs.lh_Head; r->node.ln_Succ; r = (struct req *)r->node.ln_Succ)
+        if (r->io == io)
+            return r;
+    return NULL;
+}
+
+static void req_load(struct opener *o, struct req *r, UBYTE chan, UBYTE slot)
+{
+    const struct AHIRequest *ar = (struct AHIRequest *)r->io;
+
+    ari_chmix_load(&o->cm, slot, (UBYTE)sample_type(ar->ahir_Type), STD(r->io)->io_Data, r->frames);
+    r->chan = chan;
+    r->slot = slot;
+}
+
+static void req_play(struct opener *o, struct req *r, ULONG flags)
+{
+    const struct AHIRequest *ar = (struct AHIRequest *)r->io;
+
+    ari_chmix_set_vol(&o->cm, r->chan, ar->ahir_Volume, ar->ahir_Position, flags);
+    ari_chmix_set_freq(&o->cm, r->chan, ar->ahir_Frequency, flags);
+    ari_chmix_set_sound(&o->cm, r->chan, r->slot, 0, 0, flags);     /* the whole sound */
+}
+
+/* Starts r now on an idle channel. */
+static void start_first(struct opener *o, struct req *r, UBYTE chan)
+{
+    req_load(o, r, chan, (UBYTE)(2 * chan));
+    req_play(o, r, ARI_CH_IMM);
+    r->state = R_ACTIVE;
+    r->begun = 0;
+    o->cur[chan] = r;
+}
+
+/* Queues the first request waiting behind chan's current one, if the
+ * channel has room for another. Returns 1 if it did. */
+static int queue_waiting(struct opener *o, UBYTE chan)
+{
+    struct req *r;
+
+    if (o->nxt[chan] || !o->cur[chan])
+        return 0;
+    for (r = (struct req *)o->reqs.lh_Head; r->node.ln_Succ; r = (struct req *)r->node.ln_Succ)
+        if (r->state == R_WAIT && r->chan == chan) {
+            req_load(o, r, chan, (UBYTE)(o->cur[chan]->slot ^ 1));
+            req_play(o, r, 0);
+            r->state = R_QUEUED;
+            o->nxt[chan] = r;
+            return 1;
+        }
+    return 0;
+}
+
+/* The channel's segment has started (the core calls it for each). The
+ * first time is the request beginning; after that it is the queued request
+ * taking over, so the one before it is done. Either way, the one after
+ * this must be queued now, or silence, so the sound does not repeat. */
+static void opener_started(void *ctx, uint16_t chan)
+{
+    struct opener *o = ctx;
+    struct req *r = o->cur[chan];
+
+    if (!r)
+        return;
+    if (!r->begun) {
+        r->begun = 1;
+    } else if (o->nxt[chan]) {
+        struct req *n = o->nxt[chan];
+
+        req_finish(r, 0, r->frames * r->fsize);
+        o->cur[chan] = n;
+        o->nxt[chan] = NULL;
+        n->state = R_ACTIVE;
+        n->begun = 1;
+    }
+    if (!queue_waiting(o, (UBYTE)chan) && !o->nxt[chan])
+        ari_chmix_set_sound(&o->cm, chan, ARI_CH_NOSOUND, 0, 0, 0);
+}
+
+/* Gives each new request a channel, or chains it behind the request it is
+ * linked to. Requests are taken in the order they came. */
+static void unit_assign(struct opener *o)
+{
+    struct req *r, *next;
+
+    if (o->unit->stopped)
+        return;
+    for (r = (struct req *)o->reqs.lh_Head; r->node.ln_Succ; r = next) {
+        struct req *l;
+        UBYTE c;
+
+        next = (struct req *)r->node.ln_Succ;
+        if (r->state != R_NEW)
+            continue;
+        l = r->link ? req_find(o, r->link) : NULL;
+        if (l && l != r) {
+            if (l->state == R_NEW)
+                continue;                   /* the one it follows is waiting for a channel */
+            r->chan = l->chan;
+            r->state = R_WAIT;
+            queue_waiting(o, r->chan);
+            continue;
+        }
+        for (c = 0; c < VOICES && o->cur[c]; c++)
+            ;
+        if (c == VOICES)
+            continue;                       /* all in use: it waits its turn */
+        start_first(o, r, c);
+    }
+}
+
+/* Requests whose sound has ended with nothing after it. */
+static void unit_reap(struct opener *o)
+{
+    UBYTE c;
+
+    for (c = 0; c < VOICES; c++)
+        if (o->cur[c] && o->cur[c]->begun && ari_chmix_idle(&o->cm, c)) {
+            struct req *r = o->cur[c];
+
+            o->cur[c] = NULL;
+            req_finish(r, 0, r->frames * r->fsize);
+        }
+}
+
+/* Takes r out, replying it aborted with how much was played. */
+static void req_abort(struct opener *o, struct req *r)
+{
+    ULONG played = 0;
+    UBYTE c = r->chan;
+
+    if (r->state == R_ACTIVE) {
+        struct req *n = o->nxt[c];
+
+        played = ari_chmix_position(&o->cm, c) * r->fsize;
+        ari_chmix_set_sound(&o->cm, c, ARI_CH_NOSOUND, 0, 0, ARI_CH_IMM);
+        o->cur[c] = NULL;
+        o->nxt[c] = NULL;
+        if (n) {
+            start_first(o, n, c);           /* the queued one starts now */
+            queue_waiting(o, c);
+        }
+    } else if (r->state == R_QUEUED) {
+        o->nxt[c] = NULL;
+        ari_chmix_set_sound(&o->cm, c, ARI_CH_NOSOUND, 0, 0, 0);
+        queue_waiting(o, c);
+    }
+    req_finish(r, IOERR_ABORTED, played);
+}
+
+static ULONG abort_all(struct opener *o)
+{
+    struct req *r;
+    ULONG n = 0;
+
+    while ((r = (struct req *)o->reqs.lh_Head)->node.ln_Succ) {
+        /* Waiting ones first, so aborting a request does not start another. */
+        struct req *w = r;
+
+        for (; w->node.ln_Succ; w = (struct req *)w->node.ln_Succ)
+            if (w->state == R_NEW || w->state == R_WAIT) {
+                r = w;
+                break;
+            }
+        if (r->state == R_QUEUED && o->cur[r->chan] == NULL)
+            r->state = R_WAIT;
+        req_abort(o, r);
+        n++;
+    }
+    return n;
+}
+
+/* Everything the opener is doing is held in the audio for a moment each
+ * block: assign, mix (or silence while stopped), reap. */
+static ULONG opener_block(struct opener *o, ULONG n, int *busy)
+{
+    ULONG bytes;
+
+    ObtainSemaphore(&o->lock);
+    unit_assign(o);
+    if (o->unit->stopped) {
+        bytes = n * 4;
+        memset(o->out, 0, bytes);
+    } else {
+        bytes = mix_into(&o->cm, o->acc, o->out, 1, n);
+    }
+    unit_reap(o);
+    *busy = o->unit->stopped || o->reqs.lh_Head->ln_Succ != NULL;
+    ReleaseSemaphore(&o->lock);
+    return bytes;
+}
+
+static void fail_all(struct opener *o, BYTE err)
+{
+    struct req *r;
+
+    ObtainSemaphore(&o->lock);
+    while ((r = (struct req *)o->reqs.lh_Head)->node.ln_Succ) {
+        UBYTE c = r->chan;
+
+        if (r->state == R_ACTIVE || r->state == R_QUEUED) {
+            ari_chmix_set_sound(&o->cm, c, ARI_CH_NOSOUND, 0, 0, ARI_CH_IMM);
+            if (o->cur[c] == r)
+                o->cur[c] = NULL;
+            if (o->nxt[c] == r)
+                o->nxt[c] = NULL;
+        }
+        req_finish(r, err, 0);
+    }
+    ReleaseSemaphore(&o->lock);
+}
+
+static int has_requests(struct opener *o)
+{
+    int has;
+
+    ObtainSemaphore(&o->lock);
+    has = o->reqs.lh_Head->ln_Succ != NULL;
+    ReleaseSemaphore(&o->lock);
+    return has;
+}
+
+static void opener_main(void)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    struct Message *m;
+    struct opener *o;
+    struct AriStream *s = NULL;
+    struct Library *ari;
+    ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask = 0, wmask, pend = 0, off = 0;
+    ULONG produced = 0, idle = 0, wm_frames = WATERMARK_MS * UNIT_RATE / 1000;
+    LONG err;
+    BYTE wbit = AllocSignal(-1);
+    int want = 1, closed = 0;
+    struct MsgPort *tport = CreateMsgPort();
+    struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
+    int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
+
+    WaitPort(&me->pr_MsgPort);
+    m = GetMsg(&me->pr_MsgPort);
+    o = (struct opener *)((UBYTE *)m - offsetof(struct opener, start));
+    ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
+    o->started = ari && timer && wbit >= 0;
+    if (!o->started)
+        goto out;               /* m is the start message */
+    AriBase = ari;
+    wmask = 1UL << wbit;
+    o->wake = wmask;
+    o->ptask = &me->pr_Task;
+    ReplyMsg(m);
+
+    for (;;) {
+        ULONG sigs;
+
+        if (!s && !closed && has_requests(o)) {
+            s = AriOpenStream(ARIA_Format, ARIFMT_S16_STEREO, ARIA_Rate, UNIT_RATE,
+                              ARIA_BufferMs, WATERMARK_MS + 2 * (UNIT_PASS * 1000 / UNIT_RATE) + 20,
+                              ARIA_WatermarkMs, WATERMARK_MS,
+                              ARIA_Name, (ULONG)o->name,
+                              ARIA_Error, (ULONG)&err,
+                              TAG_DONE);
+            if (!s) {
+                fail_all(o, AHIE_UNKNOWN);     /* no server */
+            } else {
+                /* A program playing sounds together sends their requests
+                 * one after the other, and the first opened the stream:
+                 * the rest get a moment to arrive, so they all start in
+                 * the first block. The signals stay pending. */
+                smask = s->as_SignalMask;
+                timed_wait(tr, OPEN_GRACE_US, 0);
+                want = 1;
+                produced = idle = 0;
+            }
+        }
+        if (s && !pend && (want || produced < wm_frames)) {
+            int busy;
+
+            pend = opener_block(o, UNIT_PASS, &busy);
+            produced += UNIT_PASS;
+            off = 0;
+            idle = busy ? 0 : idle + UNIT_PASS;
+        }
+        if (s && closed) {
+            /* The server has gone: requests are played out in time, unheard. */
+            pend = 0;
+            if (timed_wait(tr, UNIT_PASS * 1000000 / UNIT_RATE, pmask | wmask) & pmask) {
+                if ((m = GetMsg(&me->pr_MsgPort)) != NULL)
+                    break;
+            }
+            want = 1;
+            if (idle > IDLE_MS * UNIT_RATE / 1000) {
+                AriCloseStream(s);
+                s = NULL;
+                smask = 0;
+                closed = 0;
+            }
+            continue;
+        }
+        if (s && pend) {
+            LONG n = AriWriteStream(s, (UBYTE *)o->out + off, pend / 4, 0);
+
+            if (n < 0) {
+                closed = 1;
+                continue;
+            }
+            off += n * 4;
+            pend -= n * 4;
+        }
+        if (s && !pend && idle > IDLE_MS * UNIT_RATE / 1000 && !has_requests(o)) {
+            AriCloseStream(s);              /* nothing to play for a while */
+            s = NULL;
+            smask = 0;
+            pend = 0;
+            continue;
+        }
+        want = 0;
+        if (s && !pend && produced < wm_frames)
+            continue;
+        if (s && !pend)
+            SetSignal(0, smask);
+        sigs = Wait(pmask | wmask | smask);
+        if (sigs & smask) {
+            want = 1;
+            produced = 0;
+        }
+        if ((sigs & pmask) && (m = GetMsg(&me->pr_MsgPort)) != NULL)
+            break;              /* the stop message */
+    }
+    if (s) {
+        /* A request is replied once mixed, and a program may close at
+         * once: what is still in the ring is heard first. */
+        AriDrainStream(s, 0);
+        AriCloseStream(s);
+    }
+
+out:
+    if (timer)
+        CloseDevice(&tr->tr_node);
+    if (tr)
+        DeleteIORequest(&tr->tr_node);
+    if (tport)
+        DeleteMsgPort(tport);
+    if (wbit >= 0)
+        FreeSignal(wbit);
+    if (ari)
+        CloseLibrary(ari);
+    Forbid();                   /* gone before the code can be unloaded */
+    ReplyMsg(m);
+}
+
+static void write_cmd(struct opener *o, struct IORequest *io)
+{
+    struct AHIRequest *ar = (struct AHIRequest *)io;
+    ULONG fs, frames;
+    struct req *r;
+
+    if (io->io_Message.mn_Length < sizeof(struct AHIRequest)) {
+        io_done(io, IOERR_NOCMD);           /* an AHI 2 request has no format */
+        return;
+    }
+    if (sample_type(ar->ahir_Type) == ~0UL) {
+        io_done(io, AHIE_BADSAMPLETYPE);
+        return;
+    }
+    fs = frame_bytes(ar->ahir_Type);
+    if (STD(io)->io_Length % fs) {
+        io_done(io, IOERR_BADLENGTH);
+        return;
+    }
+    if (!ar->ahir_Frequency) {
+        io_done(io, AHIE_UNKNOWN);
+        return;
+    }
+    frames = STD(io)->io_Length / fs;
+    if (!frames) {
+        STD(io)->io_Actual = 0;
+        io_done(io, 0);
+        return;
+    }
+    r = AllocVec(sizeof(*r), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!r) {
+        io_done(io, AHIE_NOMEM);
+        return;
+    }
+    r->io = io;
+    r->link = ar->ahir_Link;
+    r->frames = frames;
+    r->fsize = fs;
+    /* Queued: replied later. SendIO() only clears IOF_QUICK; the type is
+     * NT_REPLYMSG from CreateIORequest(), and WaitIO() takes that for a
+     * reply that has come and Remove()s the request from nothing. */
+    io->io_Flags &= ~IOF_QUICK;
+    io->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+    STD(io)->io_Actual = 0;
+    ObtainSemaphore(&o->lock);
+    AddTail(&o->reqs, &r->node);
+    ReleaseSemaphore(&o->lock);
+    Signal(o->ptask, o->wake);
+}
+
+static void unit_wake(struct unit *u)
+{
+    struct opener *o;
+
+    for (o = (struct opener *)u->openers.lh_Head; o->node.ln_Succ;
+         o = (struct opener *)o->node.ln_Succ)
+        Signal(o->ptask, o->wake);
+}
+
+static const UWORD supported_cmds[] = {
+    CMD_WRITE, CMD_STOP, CMD_START, CMD_FLUSH, CMD_RESET, NSCMD_DEVICEQUERY, 0
+};
+
+static void DevBeginIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *base))
+{
+    struct opener *o = (struct opener *)io->io_Unit;
+
+    (void)base;
+    if (!o) {
+        io_done(io, IOERR_NOCMD);           /* the low-level interface has no commands */
+        return;
+    }
+    switch (io->io_Command) {
+    case CMD_WRITE:
+        write_cmd(o, io);
+        return;
+    case CMD_STOP:
+        ObtainSemaphore(&unit_lock);
+        o->unit->stopped++;
+        o->stops++;
+        ReleaseSemaphore(&unit_lock);
+        break;
+    case CMD_START:
+        ObtainSemaphore(&unit_lock);
+        if (o->stops)
+            o->stops--;
+        if (o->unit->stopped > 0 && --o->unit->stopped == 0)
+            unit_wake(o->unit);
+        ReleaseSemaphore(&unit_lock);
+        break;
+    case CMD_FLUSH:
+    case CMD_RESET: {
+        struct opener *p;
+        ULONG n = 0;
+
+        ObtainSemaphore(&unit_lock);
+        for (p = (struct opener *)o->unit->openers.lh_Head; p->node.ln_Succ;
+             p = (struct opener *)p->node.ln_Succ) {
+            ObtainSemaphore(&p->lock);
+            n += abort_all(p);
+            ReleaseSemaphore(&p->lock);
+        }
+        ReleaseSemaphore(&unit_lock);
+        STD(io)->io_Actual = n;
+        break;
+    }
+    case NSCMD_DEVICEQUERY: {
+        struct NSDeviceQueryResult *q = STD(io)->io_Data;
+
+        if (!q || STD(io)->io_Length < sizeof(*q)) {
+            io_done(io, IOERR_BADLENGTH);
+            return;
+        }
+        q->nsdqr_DevQueryFormat = 0;
+        q->nsdqr_SizeAvailable = sizeof(*q);
+        q->nsdqr_DeviceType = NSDEVTYPE_UNKNOWN;
+        q->nsdqr_DeviceSubType = 0;
+        q->nsdqr_SupportedCommands = (UWORD *)supported_cmds;
+        STD(io)->io_Actual = sizeof(*q);
+        break;
+    }
+    default:
+        io_done(io, IOERR_NOCMD);           /* CMD_READ: no recording yet */
+        return;
+    }
+    io_done(io, 0);
+}
+
 static LONG DevAbortIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *base))
 {
-    (void)io;
+    struct opener *o = (struct opener *)io->io_Unit;
+    struct req *r;
+    LONG res = IOERR_NOCMD;
+
     (void)base;
-    return IOERR_NOCMD;
+    if (!o)
+        return res;
+    ObtainSemaphore(&o->lock);
+    if ((r = req_find(o, io)) != NULL) {
+        req_abort(o, r);
+        res = 0;
+    }
+    ReleaseSemaphore(&o->lock);
+    return res;
+}
+
+/* OpenDevice() on a unit: an opener, its puller, its place in the unit. */
+static int unit_open(struct IORequest *io, ULONG unit)
+{
+    struct unit *u;
+    struct opener *o;
+    struct Library *ari;
+    LONG err = ARIERR_NOSERVER;
+
+    /* Without a server there is nothing to play to. */
+    ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
+    if (ari) {
+        AriBase = ari;
+        err = AriStartServer();
+        CloseLibrary(ari);
+    }
+    if (err)
+        return 0;
+    o = AllocVec(sizeof(*o), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!o)
+        return 0;
+    InitSemaphore(&o->lock);
+    new_list(&o->reqs);
+    set_name(o->name);
+    if (ari_chmix_init(&o->cm, &ari_mix_ops_c, UNIT_RATE, 4096, o->ch, VOICES, o->snd,
+                       2 * VOICES)) {
+        FreeVec(o);
+        return 0;
+    }
+    o->cm.hifi = modes[0].hifi;
+    o->cm.started = opener_started;
+    o->cm.ctx = o;
+    o->puller = CreateNewProcTags(NP_Entry, (ULONG)opener_main, NP_Name, (ULONG)"ahi.device",
+                                  NP_Priority, PULLER_PRI, NP_StackSize, PULLER_STACK_IO,
+                                  TAG_DONE);
+    if (!o->puller) {
+        FreeVec(o);
+        return 0;
+    }
+    ask_process(o->puller, &o->start);
+    if (!o->started) {
+        o->puller = NULL;
+        FreeVec(o);
+        return 0;
+    }
+    ObtainSemaphore(&unit_lock);
+    u = units[unit];
+    if (!u) {
+        u = AllocVec(sizeof(*u), MEMF_PUBLIC | MEMF_CLEAR);
+        if (!u) {
+            ReleaseSemaphore(&unit_lock);
+            ask_process(o->puller, &o->stop);
+            FreeVec(o);
+            return 0;
+        }
+        new_list(&u->openers);
+        units[unit] = u;
+    }
+    o->unit = u;
+    AddTail(&u->openers, &o->node);
+    u->nopen++;
+    ReleaseSemaphore(&unit_lock);
+    io->io_Unit = (struct Unit *)o;
+    return 1;
+}
+
+static void unit_close(struct opener *o)
+{
+    struct unit *u = o->unit;
+    ULONG idx;
+
+    ObtainSemaphore(&o->lock);
+    abort_all(o);                           /* programs close with nothing outstanding */
+    ReleaseSemaphore(&o->lock);
+    /* The puller reads o->unit: it goes before the unit can. */
+    ask_process(o->puller, &o->stop);
+    ObtainSemaphore(&unit_lock);
+    Remove(&o->node);
+    if (o->stops) {                         /* a STOP its program never undid */
+        u->stopped = u->stopped > (LONG)o->stops ? u->stopped - (LONG)o->stops : 0;
+        if (!u->stopped)
+            unit_wake(u);
+    }
+    if (--u->nopen == 0) {
+        for (idx = 0; idx < UNITS; idx++)
+            if (units[idx] == u)
+                units[idx] = NULL;
+        FreeVec(u);
+    }
+    ReleaseSemaphore(&unit_lock);
+    FreeVec(o);
 }
 
 /* ---- device housekeeping -------------------------------------------------- */
@@ -1061,23 +1732,39 @@ static BPTR DevExpunge(REG(a6, struct DevBase *base))
 static void DevOpen(REG(d0, ULONG unit), REG(a1, struct IORequest *io), REG(d1, ULONG flags),
                     REG(a6, struct DevBase *base))
 {
+    int version_ok = io->io_Message.mn_Length < sizeof(struct AHIRequest) ||
+                     ((struct AHIRequest *)io)->ahir_Version <= DEV_VERSION;
+
     (void)flags;
-    if (unit == AHI_NO_UNIT &&
-        (io->io_Message.mn_Length < sizeof(struct AHIRequest) ||
-         ((struct AHIRequest *)io)->ahir_Version <= DEV_VERSION)) {
+    if (version_ok && unit == AHI_NO_UNIT) {
         base->lib.lib_OpenCnt++;
         base->lib.lib_Flags &= ~LIBF_DELEXP;
+        io->io_Unit = NULL;
         io->io_Device = (struct Device *)base;
         io->io_Error = 0;
         return;
     }
-    /* The device interface (units 0 to 3) is not built yet. */
+    if (version_ok && unit < UNITS) {
+        /* unit_open waits for its puller, and exec may expunge the device
+         * meanwhile: count the opener first. */
+        base->lib.lib_OpenCnt++;
+        base->lib.lib_Flags &= ~LIBF_DELEXP;
+        if (unit_open(io, unit)) {
+            io->io_Device = (struct Device *)base;
+            io->io_Error = 0;
+            return;
+        }
+        base->lib.lib_OpenCnt--;
+    }
     io->io_Error = IOERR_OPENFAIL;
     io->io_Device = NULL;
 }
 
 static BPTR DevClose(REG(a1, struct IORequest *io), REG(a6, struct DevBase *base))
 {
+    if (io->io_Unit)
+        unit_close((struct opener *)io->io_Unit);
+    io->io_Unit = NULL;
     io->io_Device = NULL;
     if (--base->lib.lib_OpenCnt == 0 && (base->lib.lib_Flags & LIBF_DELEXP))
         return DevExpunge(base);
@@ -1100,6 +1787,7 @@ static struct DevBase *DevInit(REG(d0, struct DevBase *base), REG(a0, BPTR segli
     base->lib.lib_Revision = DEV_REVISION;
     base->lib.lib_IdString = (APTR)dev_id;
     base->seglist = seglist;
+    InitSemaphore(&unit_lock);
     DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 37);
     UtilityBase = OpenLibrary((STRPTR)"utility.library", 37);
     if (!DOSBase || !UtilityBase) {

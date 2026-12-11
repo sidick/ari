@@ -126,7 +126,8 @@ the core's mixing loops are most). Built:
   the HiFi pair. The normal pair plays the nearest frame and the HiFi
   pair interpolates. Rates 8000 to 48000 (seven offered, the nearest
   taken).
-- The requester calls exist and report the requester cancelled.
+- The requester calls exist and report the requester cancelled. (The
+  device interface came after: M6.3, below.)
 - One puller process per allocation: calls the player hook at its rate
   (or every 20 ms without one), mixes the channels, writes the stream;
   a semaphore keeps the program's calls and the puller's passes apart,
@@ -146,6 +147,56 @@ at 40 ms latency.
 Found on the way: `AHI_SetSound()` with length 0 plays the whole sound
 (the test client relies on it, and plays on stock AHI), so the channel
 mixer does the same.
+
+### M6.3: the device interface (units 0 to 3, `CMD_WRITE`)
+
+Every `OpenDevice()` of a unit is an opener with a stream of the server
+of its own and a channel mixer of its own, so programs sharing a unit are
+mixed by the server and each has its own gain, which stock AHI cannot
+give. The copies a program makes of its request share the opener (they
+carry its `io_Unit`).
+
+- **`CMD_WRITE`.** Sample types 8 and 16 bit, mono and stereo, any
+  frequency to 16 times the unit's, volume and position per request.
+  Requests that are not linked play at the same time (up to 16 per
+  opener; more wait their turn rather than being muted). A request linked
+  by `ahir_Link` is queued as the next segment of its predecessor's
+  channel, so double buffering has no gap. A request is replied when it
+  has been mixed, with `io_Actual` its length; its sound memory is the
+  program's until then.
+- **`CMD_STOP` / `CMD_START`** nest and count per unit; while stopped
+  nothing is mixed and the writes sent meanwhile all begin together at the
+  START. **`CMD_FLUSH`**, **`CMD_RESET`** and `AbortIO()` reply requests
+  aborted (`IOERR_ABORTED`) with `io_Actual` the bytes played; a close
+  aborts what is outstanding. **`NSCMD_DEVICEQUERY`** lists the commands.
+  `CMD_READ` is refused until 1.1.
+- **Units** play at 22,050 Hz in the stereo 16-bit mode, nearest frame.
+  Choosing these per unit comes with the unit settings (next).
+- **The stream** is opened by the first write and closed after three
+  seconds with nothing to play, and again on the next. A short grace
+  period after it opens (5 ms) lets the burst of writes a program sends
+  at once all arrive before the first block is mixed; without it two
+  writes sent back to back began one block apart. It costs 5 ms on the
+  first sound after a stream opens.
+- **Closing** drains the stream before closing it: a program may close
+  the unit the moment its last write is replied, and that was a block
+  before the sound has played.
+
+Found on the way, by the worker that debugged the first hang with
+Copperline's reverse execution: exec's `SendIO()` clears `IOF_QUICK` but
+leaves the request's node type as `NT_REPLYMSG`, so a device that keeps a
+request must set `NT_MESSAGE` or the client's first `WaitIO()` takes it
+for already replied and writes zero over address 4: a Guru at the next task
+switch. The same run showed that a Copperline run that times out leaves
+the machine disk dirty and the next boot stops at "Error validating";
+`scripts/machine build` restores it (`CLAUDE.md`).
+
+`scripts/devtest` checks, on `bench-030` with no AHI: chained writes of
+a one-second sound play as three seconds with no gap, exactly; two writes
+at once are the sum, exactly; the same two held by `CMD_STOP` start
+together at the `CMD_START`; `AbortIO()` replies -2 with part played; the
+query lists the commands; two openers of two units are two streams; a
+missing unit is refused.
 
 ## Open points, to settle by measuring stock AHI on `ahi-030`
 
@@ -172,9 +223,7 @@ the check.
 1. The low-level interface against stock AHI: the same test signals
    through both on `ahi-030`, to settle the open points above (pan law,
    scaling, hook timing).
-2. Device units and `CMD_WRITE` (and `CMD_STOP`, `CMD_START`, `CMD_FLUSH`,
-   `CMD_RESET`, `NSCMD_DEVICEQUERY`, double buffering by `ahir_Link`).
-3. The requester.
-4. The installer's replace-or-keep choice, the user documentation, the
+2. Unit settings (mode, rate and which output per unit), the requester.
+3. The installer's replace-or-keep choice, the user documentation, the
    corpus on a machine with no AHI, the differential, the Phase 6
    success criteria.

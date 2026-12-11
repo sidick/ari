@@ -68,4 +68,11 @@ with `mixbench` or `enginebench`, before and after.
   (`outs`, and `nl` for interpolation) that can be skipped when the
   chunk is far from the segment end. Short loops re-enter the loop many
   times per block.
+- **ahi.device's first sound after a stream opens waits 5 ms**
+  (`OPEN_GRACE_US`) so that a program's burst of writes all arrive
+  before the first block is mixed. A smarter rule (mix the first block
+  as late as the stream's watermark allows) would cost nothing.
+- **Units play at 22,050 Hz, nearest frame**, whatever the program
+  writes at: a 44.1 kHz stream is decimated without a filter. The unit
+  settings should offer the rate and the HiFi (interpolating) mode.
 

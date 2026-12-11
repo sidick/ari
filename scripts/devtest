@@ -14,7 +14,12 @@
 #   sound gets at the centre pan (mono: the sum of the sides);
 # - two programs at once are two streams of the server and are heard
 #   together;
-# - the device interface (units 0 to 3) is refused for now.
+# - the device interface: CMD_WRITE of a one-second sound in chained,
+#   double-buffered requests plays as three seconds without a gap; two
+#   writes that are not linked play together; the same two sent between
+#   CMD_STOP and CMD_START begin together; AbortIO replies a write
+#   aborted with what was played; NSCMD_DEVICEQUERY answers; two openers
+#   of two units are two streams; a unit that does not exist is refused.
 #
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/devtest [MACHINE]
@@ -57,8 +62,25 @@ Run >NIL: $C play 00480001 22050 4 5
 Wait 2
 ARI:amiga/tools/AriCtl LIST
 Wait 4
+Echo "== query"
+$C devquery 0
+Echo "== chain"
+$C dev 0 22050 3 6
+Echo "rc=\$RC"
+Echo "== mix"
+$C devmix 0 22050 7 8
+Echo "== stop"
+$C devstop 0 22050 9 10
+Echo "== abort"
+$C devabort 0 22050 4 11
+Echo "== openers"
+Run >NIL: $C dev 0 22050 3 12
+Run >NIL: $C dev 1 22050 3 13
+Wait 2
+ARI:amiga/tools/AriCtl LIST
+Wait 4
 Echo "== unit"
-$C dev 0 22050 1 1
+$C dev 5 22050 1 1
 Echo "rc=\$RC"
 ARI:amiga/tools/AriCtl QUIT
 Wait 1
@@ -66,7 +88,7 @@ Echo "== done"
 EOF
 
 rm -f "$run/devout.wav"
-"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/devtest | tee "$run/devtest.txt"
+"$root/scripts/machine" run "$machine" -t 240 Execute ARI:run/devtest | tee "$run/devtest.txt"
 
 python3 - "$run" <<'EOF'
 import re, struct, sys
@@ -105,10 +127,21 @@ od = t.split('== on demand')[1].split('== play')[0]
 expect('rc=0' in od and re.search(r'output 1 file \(default\): active', od), 'an AHI program starts the server')
 pl = t.split('== play')[1].split('== two')[0]
 expect(pl.count('rc=0') == 3, 'three modes played')
-two = t.split('== two')[1].split('== unit')[0]
+two = t.split('== two')[1].split('== query')[0]
 expect(two.count('(ahi.device)') == 2, 'two programs, two streams')
 expect('cannot open ahi.device' in t and t.split('== unit')[1].count('rc=20') == 1,
-       'a device unit is refused for now')
+       'a unit that does not exist is refused')
+# (ahiclient's own lines are not in step with the script's Echo lines: the
+# script's output is buffered. So these look at the whole transcript.)
+expect(re.search(r'query error 0 size 16 type 0 commands: 3 .* 4000', t),
+       'NSCMD_DEVICEQUERY lists the commands')
+expect('rc=0' in t.split('== chain')[1].split('== mix')[0], 'chained writes complete')
+expect(t.count('both done, errors 0 0') == 2, 'two writes at once, and the held two, complete')
+ab = re.search(r'aborted error (-?\d+) actual (\d+) of (\d+)', t)
+expect(ab and ab.group(1) == '-2' and 20000 < int(ab.group(2)) < int(ab.group(3)) - 20000,
+       'AbortIO replies the write aborted with part played')
+op = t.split('== openers')[1].split('== unit')[0]
+expect(op.count('(ahi.device)') >= 2, 'two openers, two streams')
 expect('== done' in t, 'the machine finished')
 
 d = open(f'{run}/devout.wav', 'rb').read()
@@ -124,26 +157,41 @@ else:
     fr = struct.unpack(f'<{n * 2}h', body[:n * 4])
     L, R = fr[0::2], fr[1::2]
 
-    def find(seq, expected, label):
-        head = expected[:64]
+    def find(seq, head, label):
+        head = list(head)
         for k in range(len(seq) - len(head)):
-            if seq[k] != 0 and list(seq[k:k + 64]) == head:
+            if seq[k] != 0 and list(seq[k:k + len(head)]) == head:
                 return k
         fail.append(f'{label}: the signal is not in the file')
         return None
+
+    def check_run(want, label, times=1):
+        k = find(L, want[:64], label)
+        if k is not None:
+            n_want = len(want) * times
+            ok = k + n_want <= n and all(L[k + j] == want[j % len(want)] and
+                                         R[k + j] == want[j % len(want)] for j in range(n_want))
+            expect(ok, f'{label}: the file holds it exactly')
+
+    s6 = [v >> 1 for v in sig(22050, 6)]
+    check_run(s6, 'chained writes, three seconds without a gap', 3)
+    a7, b8 = sig(22050, 7), sig(22050, 8)
+    check_run([(x + y) >> 1 for x, y in zip(a7, b8)], 'two writes at once')
+    a9, b10 = sig(22050, 9), sig(22050, 10)
+    check_run([(x + y) >> 1 for x, y in zip(a9, b10)], 'writes held by CMD_STOP start together')
 
     for seed, mid, label in ((1, '1', '16-bit stereo'), (2, '2', 'mono'), (3, '3', 'HiFi')):
         s = sig(22050, seed)
         if mid == '2':
             want = s                                    # sum of both sides at half gain
-            k = find(L, want, label)
+            k = find(L, want[:64], label)
             if k is not None:
                 ok = all(L[k + j] == want[j % 22050] and R[k + j] == want[j % 22050]
                          for j in range(22050 * 2) if k + j < n)
                 expect(ok, f'{label}: the file holds the signal exactly, twice over')
         else:
             want = [v >> 1 for v in s]
-            k = find(L, want, label)
+            k = find(L, want[:64], label)
             if k is not None:
                 ok = all(L[k + j] == want[j % 22050] and R[k + j] == want[j % 22050]
                          for j in range(22050 * 2) if k + j < n)

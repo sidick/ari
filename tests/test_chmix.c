@@ -595,6 +595,26 @@ static void test_reload_shorter(void)
     free(p);
 }
 
+/* A one-shot is idle once it has played, and says how far it got. */
+static void test_idle_position(void)
+{
+    int16_t d[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 10);
+    CHECK(ari_chmix_idle(&cm, 0) && ari_chmix_position(&cm, 0) == 0);
+    CHECK(ari_chmix_idle(&cm, NCH + 1));
+    play(0, 0, RATE);
+    ari_chmix_set_sound(&cm, 0, ARI_CH_NOSOUND, 0, 0, 0);
+    CHECK(!ari_chmix_idle(&cm, 0));
+    mix(4);
+    CHECK(!ari_chmix_idle(&cm, 0) && ari_chmix_position(&cm, 0) == 4);
+    mix(5);
+    CHECK(ari_chmix_position(&cm, 0) == 9);
+    mix(1);
+    CHECK(ari_chmix_idle(&cm, 0) && ari_chmix_position(&cm, 0) == 0);
+}
+
 int main(void)
 {
     test_step();
@@ -616,5 +636,6 @@ int main(void)
     test_two_channels();
     test_queued_vol_freq();
     test_reload_shorter();
+    test_idle_position();
     return TEST_RESULT();
 }

@@ -387,3 +387,15 @@ void ari_chmix_mix(struct ari_chmix *cm, int32_t *acc, uint32_t frames)
     for (i = 0; i < cm->nchannels; i++)
         mix_channel(cm, i, acc, frames);
 }
+
+int ari_chmix_idle(const struct ari_chmix *cm, uint16_t channel)
+{
+    return channel >= cm->nchannels || cm->ch[channel].sound == ARI_CH_NOSOUND;
+}
+
+uint32_t ari_chmix_position(const struct ari_chmix *cm, uint16_t channel)
+{
+    if (ari_chmix_idle(cm, channel))
+        return 0;
+    return cm->ch[channel].pos;
+}

@@ -24,6 +24,9 @@ scripts/release && scripts/installtest  # the Aminet archive, installed on a fre
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
+A Copperline run that times out leaves its machine disk dirty and the next
+boot stops at "Error validating"; `scripts/machine build MACHINE` restores it.
+
 Timing: volamos first (`--clock-mhz 50`, `--cache`, `--mem-wait`), then
 Copperline on a test machine for gate figures:
 `scripts/machine build bench-030 && scripts/machine run bench-030 ARI:amiga/bench/mixbench 10`.

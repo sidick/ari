@@ -15,6 +15,17 @@
  *   ahiclient dev UNIT FREQ SECS SEED
  *       Device: CMD_WRITE of the signal to ahi.device unit UNIT, as 16-bit
  *       mono at FREQ, SECS times.
+ *   ahiclient devmix UNIT FREQ SEEDA SEEDB
+ *       Device: two one-second writes at once (not linked), so they play
+ *       together.
+ *   ahiclient devstop UNIT FREQ SEEDA SEEDB
+ *       The same two writes sent between CMD_STOP and CMD_START: they begin
+ *       together, when the START comes.
+ *   ahiclient devabort UNIT FREQ SECS SEED
+ *       Device: a write of SECS seconds, aborted after one, and what the
+ *       device says of it.
+ *   ahiclient devquery UNIT
+ *       Device: NSCMD_DEVICEQUERY.
  *   ahiclient mark MODEID FREQ COUNT
  *   ahiclient devmark UNIT FREQ COUNT
  *       Latency: COUNT times, half a second apart, start a 20 ms burst
@@ -33,6 +44,7 @@
 #include <string.h>
 
 #include <devices/ahi.h>
+#include <devices/newstyle.h>
 #include <exec/exec.h>
 #include <proto/ahi.h>
 #include <proto/dos.h>
@@ -199,6 +211,86 @@ static int play_device(struct AHIRequest *io0, ULONG freq, ULONG secs, WORD *sig
     return RETURN_OK;
 }
 
+/* A command on a copy of the open request: copies share the unit. */
+static LONG dev_cmd(const struct AHIRequest *proto, UWORD cmd)
+{
+    struct AHIRequest *r = AllocVec(sizeof(*r), MEMF_PUBLIC);
+    LONG err;
+
+    if (!r)
+        return -1;
+    *r = *proto;
+    r->ahir_Std.io_Command = cmd;
+    err = DoIO((struct IORequest *)r);
+    FreeVec(r);
+    return err;
+}
+
+/* Two writes that are not linked. */
+static int mix_device(struct AHIRequest *io, ULONG freq, WORD *a, WORD *b, int stop)
+{
+    struct AHIRequest base = *io, *r2 = AllocVec(sizeof(*r2), MEMF_PUBLIC);
+
+    if (!r2)
+        return RETURN_FAIL;
+    *r2 = base;
+    if (stop)
+        dev_cmd(&base, CMD_STOP);
+    write_req(io, a, freq, freq, NULL);
+    write_req(r2, b, freq, freq, NULL);
+    SendIO((struct IORequest *)io);
+    SendIO((struct IORequest *)r2);
+    if (stop) {
+        Delay(25);                  /* nothing may have started */
+        dev_cmd(&base, CMD_START);
+    }
+    WaitIO((struct IORequest *)io);
+    WaitIO((struct IORequest *)r2);
+    printf("ahiclient: both done, errors %ld %ld\n", (long)io->ahir_Std.io_Error,
+           (long)r2->ahir_Std.io_Error);
+    FreeVec(r2);
+    return RETURN_OK;
+}
+
+static int abort_device(struct AHIRequest *io, ULONG freq, ULONG secs, WORD *sig)
+{
+    ULONG i;
+    WORD *big = AllocVec(freq * secs * 2, MEMF_PUBLIC);
+
+    if (!big)
+        return RETURN_FAIL;
+    for (i = 0; i < freq * secs; i++)
+        big[i] = sig[i % freq];
+    write_req(io, big, freq * secs, freq, NULL);
+    SendIO((struct IORequest *)io);
+    Delay(50);
+    AbortIO((struct IORequest *)io);
+    WaitIO((struct IORequest *)io);
+    printf("ahiclient: aborted error %ld actual %lu of %lu\n", (long)io->ahir_Std.io_Error,
+           (unsigned long)io->ahir_Std.io_Actual, (unsigned long)(freq * secs * 2));
+    FreeVec(big);
+    return RETURN_OK;
+}
+
+static int query_device(struct AHIRequest *io)
+{
+    struct NSDeviceQueryResult q;
+    LONG err;
+    const UWORD *c;
+
+    memset(&q, 0, sizeof(q));
+    io->ahir_Std.io_Command = NSCMD_DEVICEQUERY;
+    io->ahir_Std.io_Data = &q;
+    io->ahir_Std.io_Length = sizeof(q);
+    err = DoIO((struct IORequest *)io);
+    printf("ahiclient: query error %ld size %lu type %lu commands:", (long)err,
+           (unsigned long)q.nsdqr_SizeAvailable, (unsigned long)q.nsdqr_DeviceType);
+    for (c = q.nsdqr_SupportedCommands; c && *c; c++)
+        printf(" %x", (unsigned)*c);
+    printf("\n");
+    return err ? RETURN_FAIL : RETURN_OK;
+}
+
 static int mark_device(struct AHIRequest *io, ULONG freq, ULONG count, WORD *level)
 {
     ULONG i;
@@ -223,26 +315,34 @@ static int mark_device(struct AHIRequest *io, ULONG freq, ULONG count, WORD *lev
 int main(int argc, char **argv)
 {
     const char *cmd = argc >= 2 ? argv[1] : "";
-    int dev = !strcmp(cmd, "dev") || !strcmp(cmd, "devmark");
+    int mix2 = !strcmp(cmd, "devmix") || !strcmp(cmd, "devstop");
+    int dev = !strcmp(cmd, "dev") || !strcmp(cmd, "devmark") || mix2 ||
+              !strcmp(cmd, "devabort") || !strcmp(cmd, "devquery");
     int marking = !strcmp(cmd, "mark") || !strcmp(cmd, "devmark");
     int play = !strcmp(cmd, "play");
     struct MsgPort *port;
     struct AHIRequest *io = NULL;
     ULONG id = 0, freq = 0, n = 0, i;
-    WORD *sig = NULL;
+    WORD *sig = NULL, *sig2 = NULL;
     int rc = RETURN_FAIL;
 
-    if (!(argc == 3 && !strcmp(cmd, "info")) &&
-        !(argc == 6 && (play || !strcmp(cmd, "dev"))) && !(argc == 5 && marking)) {
+    if (!(argc == 3 && (!strcmp(cmd, "info") || !strcmp(cmd, "devquery"))) &&
+        !(argc == 6 && (play || mix2 || !strcmp(cmd, "dev") || !strcmp(cmd, "devabort"))) &&
+        !(argc == 5 && marking)) {
         printf("usage: ahiclient info MODEID | play MODEID FREQ SECS SEED |"
-               " dev UNIT FREQ SECS SEED | mark MODEID FREQ COUNT | devmark UNIT FREQ COUNT\n");
+               " dev UNIT FREQ SECS SEED | devmix|devstop UNIT FREQ SEEDA SEEDB |"
+               " devabort UNIT FREQ SECS SEED | devquery UNIT | mark MODEID FREQ COUNT |"
+               " devmark UNIT FREQ COUNT\n");
         return RETURN_FAIL;
     }
     id = strtoul(argv[2], NULL, dev ? 10 : 16);
     if (argc >= 5) {
         freq = strtoul(argv[3], NULL, 10);
         n = strtoul(argv[4], NULL, 10);
-        if (marking) {
+        if (mix2) {
+            sig = make_signal(freq, strtoul(argv[4], NULL, 10));
+            sig2 = make_signal(freq, strtoul(argv[5], NULL, 10));
+        } else if (marking) {
             sig = AllocVec(freq * 2, MEMF_PUBLIC);
             if (!sig)
                 return RETURN_FAIL;
@@ -250,7 +350,7 @@ int main(int argc, char **argv)
                 sig[i] = BURST_LEVEL;
         } else
             sig = make_signal(freq, strtoul(argv[5], NULL, 10));
-        if (!sig || (marking && !mark_start())) {
+        if (!sig || (mix2 && !sig2) || (marking && !mark_start())) {
             printf("ahiclient: out of memory\n");
             if (sig)
                 FreeVec(sig);
@@ -274,6 +374,12 @@ int main(int argc, char **argv)
                 rc = mark_lowlevel(id, freq, n, sig);
             else if (!strcmp(cmd, "dev"))
                 rc = play_device(io, freq, n, sig);
+            else if (mix2)
+                rc = mix_device(io, freq, sig, sig2, !strcmp(cmd, "devstop"));
+            else if (!strcmp(cmd, "devabort"))
+                rc = abort_device(io, freq, n, sig);
+            else if (!strcmp(cmd, "devquery"))
+                rc = query_device(io);
             else
                 rc = mark_device(io, freq, n, sig);
             CloseDevice((struct IORequest *)io);
@@ -287,5 +393,7 @@ int main(int argc, char **argv)
         mark_end();
     if (sig)
         FreeVec(sig);
+    if (sig2)
+        FreeVec(sig2);
     return rc;
 }

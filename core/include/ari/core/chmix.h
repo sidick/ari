@@ -134,6 +134,14 @@ void ari_chmix_set_freq(struct ari_chmix *cm, uint16_t channel, uint32_t freq,
 void ari_chmix_set_vol(struct ari_chmix *cm, uint16_t channel, int32_t vol,
                        int32_t pan, uint32_t flags);
 
+/* True when nothing is playing on the channel: it was never started, or
+ * its last segment ended with silence queued after it. */
+int ari_chmix_idle(const struct ari_chmix *cm, uint16_t channel);
+
+/* Source frames played of the channel's current segment; for a one-shot,
+ * how far it got. 0 when idle. */
+uint32_t ari_chmix_position(const struct ari_chmix *cm, uint16_t channel);
+
 /* Add `frames` output frames of every channel into acc (interleaved
  * stereo int32_t, already cleared or holding other mixing). */
 void ari_chmix_mix(struct ari_chmix *cm, int32_t *acc, uint32_t frames);
