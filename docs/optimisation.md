@@ -53,3 +53,19 @@ with `mixbench` or `enginebench`, before and after.
 | Lead | Figures | Found in |
 | --- | --- | --- |
 | Corpus analysis in pure Python | The coarse alignment search (8001 × 959 multiplies per program) is the slowest part; `scripts/ahiaudiotest` has a near copy | `scripts/corpustest` |
+
+## Channel mixer
+
+- **Interpolation costs 2.4 times nearest-frame playback** in
+  `ari_chmix_mix()`: 12.4% against 5.1% of a 68030/50 per voice
+  (`bench/chmixbench`, `docs/phase6.md`). Ideas: a direct loop for the
+  common 2:1 and 1:2 ratios; interpolating on 8-bit samples with a
+  16x16 multiply instead of the shared 16-bit loop; the normal (non-HiFi)
+  mode IDs defaulting to nearest, as AHI's normal modes do.
+- **Per-chunk overheads in `mix_channel()`.** `ari_ch_gains()` runs for
+  every chunk although volume and pan change only on a set call (cache
+  the gains in the channel), and each chunk does two 32-bit divisions
+  (`outs`, and `nl` for interpolation) that can be skipped when the
+  chunk is far from the segment end. Short loops re-enter the loop many
+  times per block.
+

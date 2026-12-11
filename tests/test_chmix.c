@@ -1,0 +1,600 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+#include <stdlib.h>
+#include <string.h>
+
+#include <ari/core/chmix.h>
+
+#include "test.h"
+
+#define RATE    1000
+#define UNITY   4096        /* the gain of a full-volume, far-left channel */
+#define FULL    0x10000
+#define LEFT    0
+#define NCH     4
+#define NSND    4
+#define BLOCK   4096
+
+static struct ari_channel chs[NCH];
+static struct ari_ch_sound snds[NSND];
+static struct ari_chmix cm;
+static int32_t acc[2 * BLOCK];
+
+static unsigned starts[NCH];
+static unsigned start_log;
+static void (*on_start)(unsigned channel, unsigned count);
+
+static void started(void *ctx, uint16_t channel)
+{
+    (void)ctx;
+    starts[channel]++;
+    start_log++;
+    if (on_start)
+        on_start(channel, starts[channel]);
+}
+
+static void setup(int32_t master)
+{
+    CHECK(ari_chmix_init(&cm, &ari_mix_ops_c, RATE, master, chs, NCH, snds, NSND) == 0);
+    cm.started = started;
+    memset(starts, 0, sizeof(starts));
+    start_log = 0;
+    on_start = NULL;
+}
+
+/* A sound's data with poison after it, so a read past the end shows. */
+static int16_t *poisoned16(const int16_t *src, unsigned n)
+{
+    int16_t *p = malloc((n + 8) * sizeof(int16_t));
+    unsigned i;
+
+    memcpy(p, src, n * sizeof(int16_t));
+    for (i = 0; i < 8; i++)
+        p[n + i] = 30000;
+    return p;
+}
+
+/* Start `sound` whole on `channel` at freq Hz, full volume, far left. */
+static void play(uint16_t channel, uint16_t sound, uint32_t freq)
+{
+    ari_chmix_set_vol(&cm, channel, FULL, LEFT, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, channel, freq, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, channel, sound, 0, cm.snd[sound].length, ARI_CH_IMM);
+}
+
+static void mix(unsigned frames)
+{
+    memset(acc, 0, sizeof(acc));
+    ari_chmix_mix(&cm, acc, frames);
+}
+
+static void test_step(void)
+{
+    CHECK(ari_ch_step(1000, 1000) == 65536);
+    CHECK(ari_ch_step(500, 1000) == 32768);
+    CHECK(ari_ch_step(2000, 1000) == 131072);
+    CHECK(ari_ch_step(1, 3) == 21845);
+    CHECK(ari_ch_step(22050, 44100) == 32768);
+    CHECK(ari_ch_step(0, 1000) == 0);
+    CHECK(ari_ch_step(1000000, 1000) == (uint32_t)ARI_CH_MAX_RATIO << 16);
+    CHECK(ari_ch_step(1, 100000) == 1);             /* never rounds to a stop */
+    CHECK(ari_ch_step(8363, 44100) == 12428);       /* a tracker's C-2 */
+}
+
+static void test_gains(void)
+{
+    int16_t l, r;
+
+    ari_ch_gains(FULL, 0, 4096, 0, &l, &r);
+    CHECK(l == 4096 && r == 0);
+    ari_ch_gains(FULL, 0x8000, 4096, 0, &l, &r);
+    CHECK(l == 2048 && r == 2048);
+    ari_ch_gains(FULL, FULL, 4096, 0, &l, &r);
+    CHECK(l == 0 && r == 4096);
+    ari_ch_gains(FULL, 0x8000, 4096, 1, &l, &r);    /* stereo: a balance */
+    CHECK(l == 4096 && r == 4096);
+    ari_ch_gains(FULL, 0, 4096, 1, &l, &r);
+    CHECK(l == 4096 && r == 0);
+    ari_ch_gains(FULL, FULL, 4096, 1, &l, &r);
+    CHECK(l == 0 && r == 4096);
+    ari_ch_gains(-FULL, 0, 4096, 0, &l, &r);        /* inverted */
+    CHECK(l == -4096 && r == 0);
+    ari_ch_gains(FULL, 0, 2048, 0, &l, &r);         /* master */
+    CHECK(l == 2048);
+    ari_ch_gains(2 * FULL, 0, 4096, 0, &l, &r);
+    CHECK(l == 8192);
+    ari_ch_gains(0x7fffffff, 0, 32767, 0, &l, &r);  /* clamps, no overflow */
+    CHECK(l > 0);
+    ari_ch_gains(FULL, -0x8000, 4096, 0, &l, &r);   /* surround plays as its mirror */
+    CHECK(l == 2048 && r == 2048);
+    ari_ch_gains(FULL, INT32_MIN, 4096, 0, &l, &r);
+    CHECK(r == 4096);
+}
+
+static void test_init_load(void)
+{
+    static const int16_t d[4] = { 1, 2, 3, 4 };
+
+    CHECK(ari_chmix_init(&cm, NULL, RATE, 4096, chs, NCH, snds, NSND) != 0);
+    CHECK(ari_chmix_init(&cm, &ari_mix_ops_c, 0, 4096, chs, NCH, snds, NSND) != 0);
+    CHECK(ari_chmix_init(&cm, &ari_mix_ops_c, RATE, 4096, NULL, NCH, snds, NSND) != 0);
+    setup(4096);
+    CHECK(ari_chmix_load(&cm, NSND, ARI_CHS_M16, d, 4) == ARI_CH_E_RANGE);
+    CHECK(ari_chmix_load(&cm, 0, 9, d, 4) == ARI_CH_E_TYPE);
+    CHECK(ari_chmix_load(&cm, 0, ARI_CHS_M16, NULL, 4) == ARI_CH_E_TYPE);
+    CHECK(ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 0) == ARI_CH_E_TYPE);
+    CHECK(ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 4) == ARI_CH_OK);
+    /* Idle channels and calls on channels that do not exist do nothing. */
+    mix(8);
+    CHECK(acc[0] == 0 && acc[15] == 0 && start_log == 0);
+    ari_chmix_set_sound(&cm, NCH, 0, 0, 4, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, NCH, 1000, ARI_CH_IMM);
+    ari_chmix_set_vol(&cm, NCH, FULL, 0, ARI_CH_IMM);
+}
+
+/* A sound with nothing queued repeats; one with silence queued stops. */
+static void test_loop_and_oneshot(void)
+{
+    int16_t d[10];
+    int16_t *p;
+    unsigned i;
+    int ok = 1;
+
+    for (i = 0; i < 10; i++)
+        d[i] = (int16_t)(100 * (i + 1));
+    p = poisoned16(d, 10);
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 10);
+    play(0, 0, RATE);
+    mix(25);
+    for (i = 0; i < 25; i++)
+        if (acc[2 * i] != d[i % 10] * UNITY || acc[2 * i + 1] != 0)
+            ok = 0;
+    CHECK(ok);
+    CHECK(starts[0] == 3);              /* the start, and two repeats */
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 10);
+    play(0, 0, RATE);
+    ari_chmix_set_sound(&cm, 0, ARI_CH_NOSOUND, 0, 0, 0);
+    mix(16);
+    ok = 1;
+    for (i = 0; i < 16; i++)
+        if (acc[2 * i] != (i < 10 ? d[i] * UNITY : 0))
+            ok = 0;
+    CHECK(ok);
+    mix(16);
+    CHECK(acc[0] == 0 && acc[2 * 15] == 0);
+    CHECK(starts[0] == 1);
+    free(p);
+}
+
+static void queue_b(unsigned channel, unsigned count)
+{
+    if (count == 1)
+        ari_chmix_set_sound(&cm, (uint16_t)channel, 1, 2, 3, 0);
+}
+
+/* A segment queued from the callback takes over at the end of the first,
+ * and then repeats itself. */
+static void test_queued_segment(void)
+{
+    int16_t a[4] = { 10, 20, 30, 40 }, b[6] = { 1, 2, 3, 4, 5, 6 };
+    int16_t *pa = poisoned16(a, 4), *pb = poisoned16(b, 6);
+    static const int16_t want[] = { 10, 20, 30, 40, 3, 4, 5, 3, 4, 5, 3 };
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, pa, 4);
+    ari_chmix_load(&cm, 1, ARI_CHS_M16, pb, 6);
+    on_start = queue_b;
+    play(0, 0, RATE);
+    mix(11);
+    for (i = 0; i < 11; i++)
+        if (acc[2 * i] != want[i] * UNITY)
+            ok = 0;
+    CHECK(ok);
+    CHECK(starts[0] == 4);              /* A, B, then B again twice (frames 7, 10) */
+    free(pa);
+    free(pb);
+}
+
+/* A sound longer than the inner loops' 16-bit position, played across
+ * many mix calls and wrapping. */
+static void test_long_sound(void)
+{
+    enum { N = 70000 };
+    int16_t *d = malloc((N + 8) * sizeof(int16_t));
+    unsigned g, i, block;
+    int ok = 1;
+
+    for (i = 0; i < N; i++)
+        d[i] = (int16_t)((i * 7) % 20011 - 10000);
+    for (i = 0; i < 8; i++)
+        d[N + i] = 30000;
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, N);
+    play(0, 0, RATE);
+    for (g = 0; g < 160000; g += block) {
+        block = g % 3 ? BLOCK : 1777;
+        mix(block);
+        for (i = 0; i < block; i++)
+            if (acc[2 * i] != d[(g + i) % N] * UNITY)
+                ok = 0;
+    }
+    CHECK(ok);
+    CHECK(starts[0] == 3);
+    free(d);
+}
+
+/* Half speed interpolates between frames. */
+static void test_resample(void)
+{
+    int16_t d[8], *p;
+    unsigned k;
+    int ok = 1;
+
+    for (k = 0; k < 8; k++)
+        d[k] = (int16_t)(k * 1000);
+    p = poisoned16(d, 8);
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 8);
+    play(0, 0, RATE / 2);
+    mix(16);
+    for (k = 0; k < 12; k++)
+        if (acc[2 * k] != (int32_t)(k / 2 * 1000 + (k & 1) * 500) * UNITY)
+            ok = 0;
+    CHECK(ok);
+    /* Near the end nothing past the sound is read (the poison would show),
+     * and it wraps and goes on. */
+    ok = 1;
+    for (k = 0; k < 16; k++)
+        if (acc[2 * k] > 8 * 1000 * UNITY || acc[2 * k] < 0)
+            ok = 0;
+    CHECK(ok);
+
+    /* Twice speed, with the poison right after the last frame. */
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 8);
+    play(0, 0, RATE * 2);
+    mix(16);
+    ok = 1;
+    for (k = 0; k < 16; k++)
+        if (acc[2 * k] > 7 * 1000 * UNITY)
+            ok = 0;
+    CHECK(ok);
+    free(p);
+}
+
+/* Without hifi the nearest frame plays: no interpolation, same pitch. */
+static void test_nearest(void)
+{
+    int16_t d[8], *p;
+    unsigned k;
+    int ok = 1;
+
+    for (k = 0; k < 8; k++)
+        d[k] = (int16_t)(k * 1000);
+    p = poisoned16(d, 8);
+    setup(4096);
+    cm.hifi = 0;
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 8);
+    play(0, 0, RATE / 2);
+    mix(16);
+    for (k = 0; k < 16; k++)
+        if (acc[2 * k] != (int32_t)(k / 2 * 1000) * UNITY)
+            ok = 0;
+    CHECK(ok);
+    free(p);
+}
+
+/* Loops at a fractional step keep their pitch: the overshoot at each end
+ * carries into the next pass. */
+static void test_loop_pitch(void)
+{
+    int16_t d[4] = { 100, 200, 300, 400 };
+    int16_t *p = poisoned16(d, 4);
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 4);
+    play(0, 0, RATE * 3 / 2);           /* 1.5 source frames per output frame */
+    mix(60);
+    CHECK(starts[0] == 23);             /* 90 source frames: 22 repeats */
+    free(p);
+}
+
+static void test_pause(void)
+{
+    int16_t d[20], *p;
+    unsigned i;
+    int ok = 1;
+
+    for (i = 0; i < 20; i++)
+        d[i] = (int16_t)(50 * (i + 1));
+    p = poisoned16(d, 20);
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 20);
+    play(0, 0, RATE);
+    mix(5);
+    ari_chmix_set_freq(&cm, 0, 0, ARI_CH_IMM);
+    mix(5);
+    for (i = 0; i < 5; i++)
+        if (acc[2 * i] != 0)
+            ok = 0;
+    ari_chmix_set_freq(&cm, 0, RATE, ARI_CH_IMM);
+    mix(5);
+    for (i = 0; i < 5; i++)
+        if (acc[2 * i] != d[5 + i] * UNITY)
+            ok = 0;
+    CHECK(ok);
+    CHECK(starts[0] == 1);              /* pausing does not restart it */
+    free(p);
+}
+
+static void test_bad_calls(void)
+{
+    int16_t d[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    int16_t *p = poisoned16(d, 10);
+    int ok = 1;
+    unsigned i;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 10);
+
+    /* Backwards, empty, past the end, unknown, not loaded: silence. */
+    ari_chmix_set_freq(&cm, 0, RATE, ARI_CH_IMM);
+    ari_chmix_set_vol(&cm, 0, FULL, LEFT, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, 0, 0, 9, -4, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 0, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 0, 10, 4, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 2, 0, 4, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 99, 0, 4, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0 && start_log == 0);
+
+    /* A length past the end is cut: frames 8 and 9 repeat. */
+    ari_chmix_set_sound(&cm, 0, 0, 8, 1000, ARI_CH_IMM);
+    mix(5);
+    for (i = 0; i < 5; i++)
+        if (acc[2 * i] != d[8 + i % 2] * UNITY)
+            ok = 0;
+    CHECK(ok);
+
+    /* Unloading silences the channel, and a queued segment with it. */
+    ari_chmix_set_sound(&cm, 0, 0, 0, 10, 0);
+    ari_chmix_unload(&cm, 0);
+    mix(4);
+    CHECK(acc[0] == 0 && acc[6] == 0);
+    mix(30);
+    CHECK(acc[0] == 0);
+    free(p);
+}
+
+/* Queued calls on a channel with nothing to wait for apply at once. */
+static void test_queue_on_idle(void)
+{
+    int16_t d[6] = { 10, 20, 30, 40, 50, 60 };
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 6);
+    ari_chmix_set_vol(&cm, 0, FULL, LEFT, 0);
+    ari_chmix_set_freq(&cm, 0, RATE, 0);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 6, 0);
+    mix(6);
+    for (i = 0; i < 6; i++)
+        if (acc[2 * i] != d[i] * UNITY)
+            ok = 0;
+    CHECK(ok);
+
+    /* Paused, then a queued frequency starts it again. */
+    ari_chmix_set_freq(&cm, 0, 0, ARI_CH_IMM);
+    mix(3);
+    ari_chmix_set_vol(&cm, 0, FULL / 2, LEFT, 0);   /* still paused: now */
+    ari_chmix_set_freq(&cm, 0, RATE, 0);
+    mix(3);
+    CHECK(acc[0] == d[0] * (UNITY / 2));
+}
+
+/* A queued segment starts at its own first frame, not part way in, even
+ * when the first one ends between two output frames. */
+static void test_queued_starts_clean(void)
+{
+    int16_t a[3] = { 1, 2, 3 }, b[5] = { 50, 60, 70, 80, 90 };
+    static const int16_t want[] = { 1, 2, 50, 60, 80 };
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    cm.hifi = 0;
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, a, 3);
+    ari_chmix_load(&cm, 1, ARI_CHS_M16, b, 5);
+    play(0, 0, RATE * 7 / 4);           /* 1.75 source frames per output frame */
+    ari_chmix_set_sound(&cm, 0, 1, 0, 5, 0);
+    mix(5);
+    for (i = 0; i < 5; i++)
+        if (acc[2 * i] != want[i] * UNITY)
+            ok = 0;
+    CHECK(ok);
+}
+
+static void test_init_checks(void)
+{
+    struct ari_mix_ops bad = ari_mix_ops_c;
+
+    CHECK(ari_chmix_init(&cm, &ari_mix_ops_c, ARI_CH_MAX_RATE + 1, 4096, chs, NCH, snds, NSND) != 0);
+    bad.mix_s16_mono_nearest = NULL;
+    CHECK(ari_chmix_init(&cm, &bad, RATE, 4096, chs, NCH, snds, NSND) != 0);
+    bad = ari_mix_ops_c;
+    bad.version = 1;
+    CHECK(ari_chmix_init(&cm, &bad, RATE, 4096, chs, NCH, snds, NSND) != 0);
+}
+
+static void restart(unsigned channel, unsigned count)
+{
+    (void)count;
+    ari_chmix_set_sound(&cm, (uint16_t)channel, 0, 0, 4, ARI_CH_IMM);
+}
+
+/* A callback that restarts its own channel (which AHI forbids) cannot
+ * hang the mixer. */
+static void test_runaway_callback(void)
+{
+    int16_t d[4] = { 1, 2, 3, 4 };
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 4);
+    on_start = restart;
+    play(0, 0, RATE);
+    mix(100);
+    CHECK(starts[0] > 0 && starts[0] <= 70);
+}
+
+static void test_formats(void)
+{
+    static const int8_t m8[4] = { 10, -20, 30, -40 };
+    static const int16_t s16[8] = { 1000, -500, 2000, -1000, 3000, -1500, 4000, -2000 };
+    static const int8_t s8[8] = { 1, -1, 2, -2, 3, -3, 4, -4 };
+    int ok = 1;
+    unsigned i;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M8, m8, 4);
+    ari_chmix_load(&cm, 1, ARI_CHS_S16, s16, 4);
+    ari_chmix_load(&cm, 2, ARI_CHS_S8, s8, 4);
+
+    play(0, 0, RATE);
+    mix(4);
+    for (i = 0; i < 4; i++)
+        if (acc[2 * i] != m8[i] * 256 * UNITY)
+            ok = 0;
+    CHECK(ok);
+
+    /* Stereo keeps its sides; at the centre both sides are at full gain. */
+    ari_chmix_set_sound(&cm, 0, ARI_CH_NOSOUND, 0, 0, ARI_CH_IMM);
+    ari_chmix_set_vol(&cm, 1, FULL, 0x8000, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, 1, RATE, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, 1, 1, 0, 4, ARI_CH_IMM);
+    mix(4);
+    for (i = 0; i < 4; i++)
+        if (acc[2 * i] != s16[2 * i] * UNITY || acc[2 * i + 1] != s16[2 * i + 1] * UNITY)
+            ok = 0;
+    CHECK(ok);
+
+    ari_chmix_set_sound(&cm, 1, ARI_CH_NOSOUND, 0, 0, ARI_CH_IMM);
+    ari_chmix_set_vol(&cm, 2, FULL, 0x8000, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, 2, RATE, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, 2, 2, 0, 4, ARI_CH_IMM);
+    mix(4);
+    for (i = 0; i < 4; i++)
+        if (acc[2 * i] != s8[2 * i] * 256 * UNITY ||
+            acc[2 * i + 1] != s8[2 * i + 1] * 256 * UNITY)
+            ok = 0;
+    CHECK(ok);
+}
+
+/* Channels add; each has its own volume and pan. */
+static void test_two_channels(void)
+{
+    int16_t d[6] = { 100, 200, 300, 400, 500, 600 };
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 6);
+    play(0, 0, RATE);
+    play(1, 0, RATE);
+    ari_chmix_set_vol(&cm, 1, FULL / 2, FULL, ARI_CH_IMM);
+    mix(6);
+    for (i = 0; i < 6; i++)
+        if (acc[2 * i] != d[i] * UNITY || acc[2 * i + 1] != d[i] * (UNITY / 2))
+            ok = 0;
+    CHECK(ok);
+    CHECK(starts[0] == 1 && starts[1] == 1);
+}
+
+/* A queued volume and frequency wait for the end of the segment. */
+static void test_queued_vol_freq(void)
+{
+    int16_t d[10] = { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100 };
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 10);
+    play(0, 0, RATE);
+    ari_chmix_set_vol(&cm, 0, 0, LEFT, 0);
+    mix(20);
+    for (i = 0; i < 20; i++)
+        if (acc[2 * i] != (i < 10 ? d[i] * UNITY : 0))
+            ok = 0;
+    CHECK(ok);
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 10);
+    play(0, 0, RATE);
+    ari_chmix_set_freq(&cm, 0, 0, 0);       /* stop at the end of this pass */
+    mix(20);
+    for (i = 0; i < 20; i++)
+        if (acc[2 * i] != (i < 10 ? d[i] * UNITY : 0))
+            ok = 0;
+    CHECK(ok);
+}
+
+/* The sound is shortened under a playing channel: no read past the new end. */
+static void test_reload_shorter(void)
+{
+    int16_t d[10] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    int16_t *p = poisoned16(d, 10);
+    unsigned i;
+    int ok = 1;
+
+    setup(4096);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 10);
+    play(0, 0, RATE);
+    mix(6);
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, p, 4);
+    mix(10);
+    for (i = 0; i < 10; i++)
+        if (acc[2 * i] > 10 * UNITY)
+            ok = 0;
+    CHECK(ok);
+    free(p);
+}
+
+int main(void)
+{
+    test_step();
+    test_gains();
+    test_init_load();
+    test_loop_and_oneshot();
+    test_queued_segment();
+    test_long_sound();
+    test_resample();
+    test_nearest();
+    test_loop_pitch();
+    test_pause();
+    test_bad_calls();
+    test_runaway_callback();
+    test_queue_on_idle();
+    test_queued_starts_clean();
+    test_init_checks();
+    test_formats();
+    test_two_channels();
+    test_queued_vol_freq();
+    test_reload_shorter();
+    return TEST_RESULT();
+}

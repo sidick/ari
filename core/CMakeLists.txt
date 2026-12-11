@@ -9,6 +9,7 @@ configure_file(include/ari/core/version.h.in include/ari/core/version.h @ONLY)
 add_library(ari_core STATIC
     src/ahimode.c
     src/audiofile.c
+    src/chmix.c
     src/engine.c
     src/mix.c
     src/overload.c

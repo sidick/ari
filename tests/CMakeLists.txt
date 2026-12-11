@@ -14,6 +14,7 @@ endfunction()
 
 ari_add_test(clip)
 ari_add_test(mix)
+ari_add_test(chmix)
 ari_add_test(ring)
 ari_add_test(engine)
 ari_add_test(audiofile)
