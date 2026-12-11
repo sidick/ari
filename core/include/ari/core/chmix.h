@@ -115,8 +115,9 @@ int ari_chmix_load(struct ari_chmix *cm, uint16_t sound, uint8_t type,
 void ari_chmix_unload(struct ari_chmix *cm, uint16_t sound);
 
 /* AHI_SetSound(): play frames offset to offset+length-1 of a sound, then
- * repeat them unless something else is queued. ARI_CH_NOSOUND silences the
- * channel. The range is cut to the sound. A channel plays once it has a
+ * repeat them unless something else is queued. A length of 0 is the rest of
+ * the sound; a negative length (backwards) silences the channel, as does
+ * ARI_CH_NOSOUND. The range is cut to the sound. A channel plays once it has a
  * sound and a frequency. Without ARI_CH_IMM the call waits for the end of
  * the current segment, unless the channel is silent (or, for frequency
  * and volume, paused): then there is nothing to wait for and it applies

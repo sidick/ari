@@ -169,13 +169,14 @@ void ari_chmix_set_sound(struct ari_chmix *cm, uint16_t channel, uint16_t sound,
         return;
     c = &cm->ch[channel];
     s = sound < cm->nsounds ? &cm->snd[sound] : NULL;
-    /* Not a sound we have, no frames to play, or backwards: silence. */
-    if (!s || !s->data || length <= 0 || offset >= s->length) {
+    /* Not a sound we have, or backwards: silence. A length of 0 is the rest
+     * of the sound, as stock AHI plays it. */
+    if (!s || !s->data || length < 0 || offset >= s->length) {
         sound = ARI_CH_NOSOUND;
         offset = 0;
         len = 0;
     } else {
-        len = (uint32_t)length;
+        len = length ? (uint32_t)length : s->length;
         if (len > s->length - offset)
             len = s->length - offset;
     }

@@ -1,0 +1,155 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ARI's own ahi.device (docs/phase6.md) on a Copperline machine with no AHI
+# (default bench-030), against the server's file output:
+# - the device is the one in use (version 4), and lists its modes with
+#   their attributes; an unknown mode is refused; an AHI program with no
+#   server running starts one;
+# - an AHI program plays the signal of ahi/ahiclient.c through each of
+#   the 16-bit stereo, mono and HiFi modes, and the WAV the server writes
+#   holds it exactly: the same frames, each side at the half-gain a mono
+#   sound gets at the centre pan (mono: the sum of the sides);
+# - two programs at once are two streams of the server and are heard
+#   together;
+# - the device interface (units 0 to 3) is refused for now.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/devtest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+C=ARI:amiga/ahi/ahiclient
+cat > "$run/devtest" <<EOF
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Copy ARI:amiga/ahi/ahi.device DEVS: QUIET
+Copy ARI:amiga/server/ARI C: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Version ahi.device
+Echo "== modes"
+$C info 00480001
+$C info 00480002
+$C info 00480003
+$C info 00480004
+$C info 00480009
+Echo "== on demand"
+MakeDir ENV:ARI
+Echo "OUTPUT file:ARI:run/devout.wav" >ENV:ARI/Settings
+$C play 00480001 22050 1 9
+Echo "rc=\$RC"
+ARI:amiga/tools/AriCtl LIST
+Echo "== play"
+$C play 00480001 22050 3 1
+Echo "rc=\$RC"
+$C play 00480002 22050 3 2
+Echo "rc=\$RC"
+$C play 00480003 22050 3 3
+Echo "rc=\$RC"
+Echo "== two"
+Run >NIL: $C play 00480001 22050 4 4
+Run >NIL: $C play 00480001 22050 4 5
+Wait 2
+ARI:amiga/tools/AriCtl LIST
+Wait 4
+Echo "== unit"
+$C dev 0 22050 1 1
+Echo "rc=\$RC"
+ARI:amiga/tools/AriCtl QUIT
+Wait 1
+Echo "== done"
+EOF
+
+rm -f "$run/devout.wav"
+"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/devtest | tee "$run/devtest.txt"
+
+python3 - "$run" <<'EOF'
+import re, struct, sys
+run = sys.argv[1]
+t = open(f'{run}/devtest.txt').read()
+fail = []
+def expect(cond, what):
+    if not cond:
+        fail.append(what)
+
+def sig(freq, seed):
+    """ahi/ahiclient.c's make_signal(), in C's integer arithmetic."""
+    def div(a, b):                      # C division truncates toward zero
+        q = abs(a) // abs(b)
+        return q if (a < 0) == (b < 0) else -q
+    step = ((441 * seed) << 32) // freq & 0xffffffff
+    ph, out = 0, []
+    for _ in range(freq):
+        x = (ph >> 16) - 32768
+        ax = abs(x)
+        sine = div(4 * ax * (32768 - ax), 32768) * (-1 if x < 0 else 1)
+        seed = (seed * 1103515245 + 12345) & 0xffffffff
+        noise = (seed >> 16) % 6001 - 3000
+        v = (div(sine * 5000, 32768) + noise + 32768) % 65536 - 32768
+        out.append(v)
+        ph = (ph + step) & 0xffffffff
+    return out
+
+expect('ahi.device 4.' in t, 'ARI\'s ahi.device, version 4, is the one in use')
+for mid, name in (('00480001', '16 bit stereo++'), ('00480002', '16 bit mono'),
+                  ('00480003', 'HiFi 16 bit stereo++'), ('00480004', 'HiFi 16 bit mono')):
+    expect(re.search(rf'ahiclient: {mid} "ARI:{re.escape(name)}" driver ari realtime 1 record 0 '
+                     r'bits 16 rates 7', t), f'mode {mid} listed with its attributes')
+expect('ahiclient: no mode 00480009' in t, 'an unknown mode is refused')
+od = t.split('== on demand')[1].split('== play')[0]
+expect('rc=0' in od and re.search(r'output 1 file \(default\): active', od), 'an AHI program starts the server')
+pl = t.split('== play')[1].split('== two')[0]
+expect(pl.count('rc=0') == 3, 'three modes played')
+two = t.split('== two')[1].split('== unit')[0]
+expect(two.count('(ahi.device)') == 2, 'two programs, two streams')
+expect('cannot open ahi.device' in t and t.split('== unit')[1].count('rc=20') == 1,
+       'a device unit is refused for now')
+expect('== done' in t, 'the machine finished')
+
+d = open(f'{run}/devout.wav', 'rb').read()
+if d[:4] != b'RIFF':
+    fail.append('no WAV from the file output')
+else:
+    # Find the data chunk.
+    i = 12
+    while i < len(d) - 8 and d[i:i + 4] != b'data':
+        i += 8 + struct.unpack('<I', d[i + 4:i + 8])[0]
+    body = d[i + 8:]
+    n = len(body) // 4
+    fr = struct.unpack(f'<{n * 2}h', body[:n * 4])
+    L, R = fr[0::2], fr[1::2]
+
+    def find(seq, expected, label):
+        head = expected[:64]
+        for k in range(len(seq) - len(head)):
+            if seq[k] != 0 and list(seq[k:k + 64]) == head:
+                return k
+        fail.append(f'{label}: the signal is not in the file')
+        return None
+
+    for seed, mid, label in ((1, '1', '16-bit stereo'), (2, '2', 'mono'), (3, '3', 'HiFi')):
+        s = sig(22050, seed)
+        if mid == '2':
+            want = s                                    # sum of both sides at half gain
+            k = find(L, want, label)
+            if k is not None:
+                ok = all(L[k + j] == want[j % 22050] and R[k + j] == want[j % 22050]
+                         for j in range(22050 * 2) if k + j < n)
+                expect(ok, f'{label}: the file holds the signal exactly, twice over')
+        else:
+            want = [v >> 1 for v in s]
+            k = find(L, want, label)
+            if k is not None:
+                ok = all(L[k + j] == want[j % 22050] and R[k + j] == want[j % 22050]
+                         for j in range(22050 * 2) if k + j < n)
+                expect(ok, f'{label}: the file holds the signal exactly, twice over')
+for f in fail:
+    print('devtest: FAIL:', f)
+print('devtest: PASS' if not fail else f'devtest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

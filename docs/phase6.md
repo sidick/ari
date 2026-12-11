@@ -106,6 +106,47 @@ approximate, so the figures are to be checked on the same machine in
 Copperline once the device exists. Per-voice cost of the server's mix of
 the allocation's stream comes on top.
 
+### M6.2: the device, low-level interface (`ahi/ahi_device.c`)
+
+`DEVS:ahi.device`, version 4.1, built like `ari.audio` (no startup code,
+ROMTag and function table in the one file; 21.8 KB of code, of which
+the core's mixing loops are most). Built:
+
+- `OpenDevice()` for `AHI_NO_UNIT`; units 0 to 3 are refused for now.
+  `BeginIO()` answers `IOERR_NOCMD`.
+- `AHI_AllocAudioA()` (starting the server if it is not running),
+  `AHI_FreeAudio()`, `AHI_ControlAudioA()` (play and stop, the mix
+  frequency query, output volume, the hooks and player rate changed
+  while running), `AHI_SetVol()`, `AHI_SetFreq()`, `AHI_SetSound()`,
+  `AHI_LoadSound()`, `AHI_UnloadSound()`, `AHI_PlayA()` with loops,
+  `AHI_SetEffect()` for master volume, `AHI_SampleFrameSize()`.
+- The mode database: `AHI_NextAudioID()`, `AHI_GetAudioAttrsA()`,
+  `AHI_BestAudioIDA()` with `AHIB_Dizzy`. Four modes, the same IDs and
+  names as `ari.audio`'s (hardware 0x48): 16-bit stereo and mono, and
+  the HiFi pair. The normal pair plays the nearest frame and the HiFi
+  pair interpolates. Rates 8000 to 48000 (seven offered, the nearest
+  taken).
+- The requester calls exist and report the requester cancelled.
+- One puller process per allocation: calls the player hook at its rate
+  (or every 20 ms without one), mixes the channels, writes the stream;
+  a semaphore keeps the program's calls and the puller's passes apart,
+  and nests, so the hooks can call back. It writes blocks until it has
+  put a watermark's worth in the stream each time the server asks,
+  because a player tick can be shorter than the server's quantum. With
+  the server gone it goes on calling the player in time, unheard.
+
+`scripts/devtest` on `bench-030` (OS 3.2.2, no AHI): the modes and their
+attributes, the on-demand start, and `ahiclient` playing its signal at the
+mixing rate through the three kinds of mode into the server's file
+output: the file holds the signal exactly (each side at half gain for a
+mono sound at the centre pan; the sum of the sides in a mono mode), twice
+over; two programs are two streams, heard together, with no underruns,
+at 40 ms latency.
+
+Found on the way: `AHI_SetSound()` with length 0 plays the whole sound
+(the test client relies on it, and plays on stock AHI), so the channel
+mixer does the same.
+
 ## Open points, to settle by measuring stock AHI on `ahi-030`
 
 These are behaviours the documents do not give. Each is measured against
@@ -120,8 +161,6 @@ the check.
   The device sets the mixer's `master` gain; which scaling stock AHI
   applies by default on 4.18, and how it relates to channels and
   volume, is to be measured.
-- **Length zero.** The mixer treats `AHI_SetSound()` with length 0 as
-  silence.
 - **Negative pan** (surround) plays as its mirror.
 - **Volumes above 1.0** are accepted to 8.0 and then cut.
 - **Which task calls the hooks, and how late.** Programs written for
@@ -130,13 +169,12 @@ the check.
 
 ## Next
 
-1. The device itself: library base, `OpenDevice` for unit `AHI_NO_UNIT`,
-   `AHI_AllocAudioA` and the puller task, `AHI_ControlAudioA`, the Set
-   calls, `AHI_LoadSound`, `AHI_PlayA`; a test client on `ahi-030` with
-   the device in place of AHI's, against stock AHI.
-2. The mode database and `AHI_BestAudioIDA` and friends.
-3. Device units and `CMD_WRITE`.
-4. The requester.
-5. The installer's replace-or-keep choice, the user documentation, the
+1. The low-level interface against stock AHI: the same test signals
+   through both on `ahi-030`, to settle the open points above (pan law,
+   scaling, hook timing).
+2. Device units and `CMD_WRITE` (and `CMD_STOP`, `CMD_START`, `CMD_FLUSH`,
+   `CMD_RESET`, `NSCMD_DEVICEQUERY`, double buffering by `ahir_Link`).
+3. The requester.
+4. The installer's replace-or-keep choice, the user documentation, the
    corpus on a machine with no AHI, the differential, the Phase 6
    success criteria.

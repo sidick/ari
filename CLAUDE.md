@@ -18,6 +18,7 @@ scripts/lattest                         # native output latency on toccata-030
 scripts/corpustest                      # real AHI programs through ari.audio on corpus-060
 scripts/mixertest                       # AriMixer on bench-030
 scripts/failtest                        # the failure cases on bench-030
+scripts/devtest                         # ARI's own ahi.device on bench-030 (no AHI installed)
 scripts/soaktest [ROUNDS]               # half an hour of mixed clients on toccata-030
 scripts/release && scripts/installtest  # the Aminet archive, installed on a fresh install-030
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic

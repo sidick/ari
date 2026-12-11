@@ -351,9 +351,6 @@ static void test_bad_calls(void)
     ari_chmix_set_sound(&cm, 0, 0, 9, -4, ARI_CH_IMM);
     mix(4);
     CHECK(acc[0] == 0);
-    ari_chmix_set_sound(&cm, 0, 0, 0, 0, ARI_CH_IMM);
-    mix(4);
-    CHECK(acc[0] == 0);
     ari_chmix_set_sound(&cm, 0, 0, 10, 4, ARI_CH_IMM);
     mix(4);
     CHECK(acc[0] == 0);
@@ -363,6 +360,29 @@ static void test_bad_calls(void)
     ari_chmix_set_sound(&cm, 0, 99, 0, 4, ARI_CH_IMM);
     mix(4);
     CHECK(acc[0] == 0 && start_log == 0);
+
+    /* A length of 0 is the rest of the sound, from the offset. */
+    ari_chmix_set_sound(&cm, 0, 0, 7, 0, ARI_CH_IMM);
+    mix(5);
+    for (i = 0; i < 5; i++)
+        if (acc[2 * i] != d[7 + i % 3] * UNITY)
+            ok = 0;
+    CHECK(ok);
+    ok = 1;
+
+    /* Length 0 past the end, on a sound not loaded, and queued. */
+    ari_chmix_set_sound(&cm, 0, 0, 10, 0, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 1, 0, 0, ARI_CH_IMM);
+    mix(4);
+    CHECK(acc[0] == 0);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 2, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, 0, 0, 5, 0, 0);    /* then frames 5 to 9 */
+    mix(8);
+    CHECK(acc[2 * 1] == d[1] * UNITY && acc[2 * 2] == d[5] * UNITY &&
+          acc[2 * 6] == d[9] * UNITY && acc[2 * 7] == d[5] * UNITY);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 10, ARI_CH_IMM);
 
     /* A length past the end is cut: frames 8 and 9 repeat. */
     ari_chmix_set_sound(&cm, 0, 0, 8, 1000, ARI_CH_IMM);
