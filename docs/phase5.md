@@ -71,10 +71,11 @@ Seen and not tested:
 
 - **A driver file that is a program but not a library** (a copy of
   `C:List` as `DEVS:AHI/broken.audio`): the driver task's `OpenLibrary()`
-  never returns, so the server never finishes starting. Not investigated
-  whether `OpenLibrary()` does the same for any caller (exec's loader
-  is common to all); a damaged file, which is the realistic case, fails
-  cleanly.
+  never returned, so the server never finished starting. This is the
+  OS, not ARI: opening a program as a library almost always crashes the
+  machine, for any caller, stock AHI included. Under Copperline it hung
+  rather than crashed. Nothing to fix in ARI; a damaged file, the
+  realistic case, fails cleanly.
 - **Overload starves the clients too.** In the overload case the server
   raises its priority when behind, and the twelve clients at priority 0
   then cannot fill their rings, so streams underrun though the mix keeps

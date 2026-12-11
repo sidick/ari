@@ -10,7 +10,8 @@
 #   file is damaged (ari.library cut short); both are listed as failed
 #   with the reason, and the server runs on Paula. (A driver file that is
 #   a whole program but no library, such as a copy of C:List, is not
-#   tested: OpenLibrary never returns from it, docs/phase5.md.)
+#   tested: opening a program as a library brings the OS down, for any
+#   caller, docs/phase5.md.)
 # - clients that exit without closing anything (bench/leaver: a stream,
 #   a notification to its own port, the library open): twenty in
 #   processes of their own, three as commands of the test's Shell (the
