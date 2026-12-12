@@ -1,0 +1,28 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Phase 7 floor machine (docs/phase0/verdict.md, "Added since"): a stock
+# A1200. 68EC020 at 14.19 MHz, 2 MB chip RAM and no fast RAM, no FPU, AGA,
+# OS 3.2.2. No CPU library: the 68020 has no MMU and OS 3.2.2's CPU
+# CHECKINSTALL does not ask for one below the 68030.
+#
+# AmiBake knows the CPU family only, and scripts/machine clocks every
+# machine at ARI_CPU_MHZ (default 50): run this one as scripts/perf does,
+#
+#   scripts/machine build bench-020
+#   ARI_CPU_MHZ=14.19 ARI_COPPERLINE_ARGS="--cpu 68EC020" \
+#       scripts/machine run bench-020 ARI:amiga/bench/mixbench 10
+#
+# The 68EC020 differs from the 68020 only in its 24-bit address bus, which
+# a machine with 2 MB of chip RAM never notices; it is named for fidelity.
+
+base     = "os3.2.2"
+machine  = { cpu = "68020", fpu = false, ram = "chip:2M", chipset = "aga" }
+packages = []
+output   = ["hdf"]
+emit     = ["copperline"]
+
+[[run]]
+command = "C:Execute"
+args    = "ARI:run/autorun"

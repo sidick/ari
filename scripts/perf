@@ -1,0 +1,1022 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+"""The Phase 7 performance baseline (docs/phase7.md), reproduced by one
+command. Every figure is written to build/perf/<step>.json and the
+tables to build/perf/baseline.md, so a later run compares figure for
+figure.
+
+    scripts/toolchain cmake --build --preset amiga      # the Release build
+    scripts/perf [STEP ...]
+
+Steps, in the order they run with no argument:
+
+  kernels   the mixing kernels under volamos --clock-mhz (bench/mixbench,
+            bench/enginebench per output stage, bench/chmixbench), on a
+            68020 at 14.19 MHz (flat bus, and with chip-RAM waits), a
+            68030/50 and a 68060/50
+  bench     the server's own mix share under Copperline ("mixing took"
+            on QUIT) and the machine's CPU (bench/idlecpu) for the floor
+            scenario on machines/bench-020 (two 22,050 Hz streams to
+            Paula 8-bit; also one stream, 14-bit, and 44.1 kHz sources),
+            three streams to Paula and null on bench-030, one 44.1 kHz
+            stream to the Toccata on toccata-030 and toccata-060, and
+            twelve streams on bench-030
+  corpus    scripts/corpusdev once: the real AHI programs' CPU through
+            ARI's ahi.device against stock AHI, and the all-at-once case
+  latency   scripts/lattest (native streams), and the AHI-program latency
+            lines of the corpus run
+  sizes     m68k-amigaos-size of C:ARI, ari.library, ahi.device, ari.audio
+  gaps      the two cases Phase 6 did not run, on corpus-060: HippoPlayer
+            and DeliTracker together through ARI's device to the Toccata,
+            and Play16 and HippoPlayer together through Paula
+  report    build/perf/baseline.md from the JSON files present
+
+  profile   (not in the default run) Copperline instruction sampling of
+            the floor scenario, one 44.1 kHz stream to the Toccata on the
+            68030/50, and the heavy corpus case on the 68060/50 through
+            ARI's device and through ari.audio; tables by function and
+            by area in build/perf/profile-*.md
+
+Copperline runs are deterministic. A run that times out leaves its
+machine disk dirty; this script rebuilds the machine then. Machines are
+built on first use. Do not run two steps at once: they share build/run.
+"""
+
+import array
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUN = f'{ROOT}/build/run'
+OUT = f'{ROOT}/build/perf'
+AMIGA = f'{ROOT}/build/amiga'
+
+FLOOR_MHZ = 14.19
+FLOOR_CPU = '68EC020'
+
+
+def log(*a):
+    print('perf:', *a, flush=True)
+
+
+def save(step, data):
+    os.makedirs(OUT, exist_ok=True)
+    with open(f'{OUT}/{step}.json', 'w') as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+
+
+def load(step):
+    try:
+        return json.load(open(f'{OUT}/{step}.json'))
+    except FileNotFoundError:
+        return None
+
+
+def sh(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    return r.returncode, r.stdout + r.stderr
+
+
+# ----------------------------------------------------------------------
+# Test material
+
+def wav(path, rate, secs, tones=(441, 882), amps=(12000, -8000)):
+    """A 16-bit stereo WAV, a tone per channel, seamless over its length."""
+    n = rate * secs
+    d = b''.join(struct.pack('<hh', int(amps[0] * math.sin(2 * math.pi * tones[0] * i / rate)),
+                             int(amps[1] * math.sin(2 * math.pi * tones[1] * i / rate)))
+                 for i in range(n))
+    with open(path, 'wb') as f:
+        f.write(b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+                struct.pack('<IHHIIHH', 16, 1, 2, rate, rate * 4, 4, 16) +
+                b'data' + struct.pack('<I', len(d)) + d)
+
+
+def svx8(path, rate=11025, secs=1):
+    body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / rate)) & 0xff for i in range(rate * secs))
+    form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', rate, 0, 0, rate, 1, 0, 0x10000) +
+            b'BODY' + struct.pack('>I', len(body)) + body)
+    with open(path, 'wb') as f:
+        f.write(b'FORM' + struct.pack('>I', len(form)) + form)
+
+
+def material():
+    os.makedirs(RUN, exist_ok=True)
+    if not os.path.exists(f'{RUN}/perf-22k.wav'):
+        wav(f'{RUN}/perf-22k.wav', 22050, 2)
+        wav(f'{RUN}/perf-22k-b.wav', 22050, 2, (660, 330), (9000, 9000))
+        wav(f'{RUN}/perf-44k.wav', 44100, 2)
+        wav(f'{RUN}/perf-44k-b.wav', 44100, 2, (660, 330), (9000, 9000))
+        svx8(f'{RUN}/perf.8svx')
+
+
+# ----------------------------------------------------------------------
+# Machines
+
+def machine_env(machine):
+    """Clock and CPU flags for a machine: the floor machine runs at the
+    A1200's clock as a 68EC020, every other one at 50 MHz."""
+    env = dict(os.environ)
+    if machine == 'bench-020':
+        env['ARI_CPU_MHZ'] = str(FLOOR_MHZ)
+        env['ARI_COPPERLINE_ARGS'] = (env.get('ARI_COPPERLINE_ARGS', '') + f' --cpu {FLOOR_CPU}').strip()
+    return env
+
+
+def machine_build(machine):
+    log(f'building {machine}')
+    rc, out = sh([f'{ROOT}/scripts/machine', 'build', machine])
+    if rc:
+        sys.exit(f'perf: scripts/machine build {machine} failed:\n{out}')
+
+
+def machine_run(machine, script, limit=300, stems=False, rebuild=False):
+    """Boots the machine and runs the AmigaDOS script on it; returns the
+    script's output. A run that does not finish leaves the disk dirty: the
+    machine is rebuilt and the step fails."""
+    os.makedirs(RUN, exist_ok=True)
+    if rebuild or not os.path.exists(f'{ROOT}/build/machines/{machine}/{machine}.run.toml'):
+        machine_build(machine)
+    with open(f'{RUN}/perf-guest', 'w') as f:
+        f.write(script)
+    env = machine_env(machine)
+    if stems:
+        subprocess.run(['rm', '-rf', f'{RUN}/stems'])
+        os.makedirs(f'{RUN}/stems')
+        env['ARI_COPPERLINE_ARGS'] = (env.get('ARI_COPPERLINE_ARGS', '') +
+                                      f' --audio-stems {RUN}/stems --audio-stems-mode source,channel').strip()
+    log(f'running {machine} (up to {limit} emulated s)')
+    rc, out = sh([f'{ROOT}/scripts/machine', 'run', machine, '-t', str(limit),
+                  'Execute', 'ARI:run/perf-guest'], env=env)
+    if rc:
+        machine_build(machine)
+        sys.exit(f'perf: {machine} did not finish; rebuilt. Output:\n{out}')
+    return out
+
+
+def section(text, name):
+    m = re.search(r'== ' + re.escape(name) + r'\n(.*?)(?=\n== |\Z)', text, re.S)
+    return m.group(1) if m else ''
+
+
+def idle_passes(text):
+    m = re.search(r'idlecpu: (\d+) passes/s', text)
+    return int(m.group(1)) if m else None
+
+
+def server_line(text):
+    """(passes, run_s, busy_ms, pct) from the server's quit line."""
+    m = re.search(r'ARI: (\d+) passes in ([\d.]+) s, mixing took (\d+) ms \(([\d.]+)%\)', text)
+    return (int(m.group(1)), float(m.group(2)), int(m.group(3)), float(m.group(4))) if m else None
+
+
+def underruns(text):
+    return [int(u) for u in re.findall(r'output \d+, (\d+) underruns', text)]
+
+
+def streams(text):
+    return re.findall(r'stream \d+ "([^"]*)" \(([^)]*)\): (\w+)[^\n]*peak (\d+)%/(\d+)%[^\n]*underruns (\d+)', text)
+
+
+# ----------------------------------------------------------------------
+# kernels
+
+CPUS = [
+    # label, volamos --cpu, MHz, extra flags
+    ('68020/14.19', '68ec020', FLOOR_MHZ, []),
+    # Chip RAM as Copperline models it on an A1200 (docs/internals/cpu.md):
+    # a read waits for a colour-clock slot and a return phase, about ten
+    # clocks from the boundary it starts on against the 020's three-clock
+    # cycle, so 7 extra clocks per read; writes are posted (about 1).
+    # The 68020 has no data cache, so volamos bills every data read.
+    ('68020/14.19 chip', '68ec020', FLOOR_MHZ, ['--mem-wait', '7,1']),
+    ('68030/50', '68030', 50, []),
+    ('68060/50', '68060', 50, []),
+]
+
+
+def volamos(cpu, mhz, prog, args, extra=()):
+    cmd = ['volamos', '--cpu', cpu, '--clock-mhz', str(mhz), '--cache', *extra, f'{AMIGA}/bench/{prog}', *args]
+    rc, out = sh(cmd)
+    if rc:
+        sys.exit(f'perf: {" ".join(cmd)} failed:\n{out}')
+    m = re.search(r'volamos: (\d+) emulated cycles', out)
+    return out, int(m.group(1))
+
+
+def step_kernels():
+    res = {'mixbench': {}, 'enginebench': {}, 'chmixbench': {}, 'volamos': sh(['volamos', '--version'])[1].strip()}
+    for label, cpu, mhz, extra in CPUS:
+        quantum = 0.02 * mhz * 1e6             # cycles in 20 ms
+        out, _ = volamos(cpu, mhz, 'mixbench', ['2'], extra)
+        res['mixbench'][label] = {m.group(1).strip(): [float(m.group(2)), int(m.group(3))]
+                                  for m in re.finditer(r'^(.*?)\s+([\d.]+)%\s+worst quantum (\d+) us', out, re.M)}
+        eng = {}
+        for rate, stage in (('22050', 's16'), ('22050', 's8'), ('22050', 's8d'), ('22050', 'p14'),
+                            ('22050', 'p14c'), ('44100', 's16')):
+            _, c1 = volamos(cpu, mhz, 'enginebench', ['500', rate, stage], extra)
+            _, c2 = volamos(cpu, mhz, 'enginebench', ['1000', rate, stage], extra)
+            cpp = (c2 - c1) / 500
+            eng[f'{stage}@{rate}'] = [round(cpp), round(100 * cpp / quantum, 1)]
+        res['enginebench'][label] = eng
+        ch = {}
+        for hifi in (1, 0):
+            for voices in (4, 8):
+                _, c1 = volamos(cpu, mhz, 'chmixbench', ['200', str(voices), 's16s', '44100', str(hifi)], extra)
+                _, c2 = volamos(cpu, mhz, 'chmixbench', ['400', str(voices), 's16s', '44100', str(hifi)], extra)
+                cpp = (c2 - c1) / 200
+                ch[f'{voices} voices {"hifi" if hifi else "nearest"}'] = [round(cpp), round(100 * cpp / quantum, 1)]
+            c4 = ch[f'4 voices {"hifi" if hifi else "nearest"}'][0]
+            c8 = ch[f'8 voices {"hifi" if hifi else "nearest"}'][0]
+            ch[f'per voice {"hifi" if hifi else "nearest"}'] = [round((c8 - c4) / 4), round(100 * (c8 - c4) / 4 / quantum, 1)]
+        res['chmixbench'][label] = ch
+        log(f'kernels on {label} done')
+    save('kernels', res)
+
+
+# ----------------------------------------------------------------------
+# bench: the server under Copperline
+
+SCENARIOS = [
+    # name, machine, server arguments, players [(file, gain, name)], note
+    # The floor target names 20 ms quanta; the Paula output's default is 10.
+    ('floor-2', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
+     [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')],
+     'the floor target: two 16-bit stereo 22,050 Hz streams, gains 50% and 80%, Paula 8-bit, 20 ms quanta'),
+    ('floor-1', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
+     [('RAM:perf-22k.wav', 50, 'a')], 'one 22,050 Hz stream, Paula 8-bit, 20 ms quanta'),
+    ('floor-2-q10', 'bench-020', 'OUTPUT=paula MODE=8',
+     [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')],
+     'the floor scenario with the default 10 ms quanta'),
+    ('floor-14', 'bench-020', 'OUTPUT=paula MODE=14 QUANTUM=20',
+     [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')], 'two 22,050 Hz streams, Paula 14-bit, 20 ms quanta'),
+    ('floor-44', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
+     [('RAM:perf-44k.wav', 50, 'a'), ('RAM:perf-44k-b.wav', 80, 'b')],
+     'two 44.1 kHz streams resampled to 22,050 Hz, Paula 8-bit, 20 ms quanta'),
+    ('mixer-3', 'bench-030', 'OUTPUT=paula OUTPUT=null',
+     [('RAM:perf-22k.wav', 50, 'tone.wav'), ('RAM:perf.8svx', 100, 'tone.8svx'), ('RAM:perf-22k.wav', 100, 'third')],
+     'the mixertest scenario: three streams to Paula 14-bit and null'),
+    ('toccata-030', 'toccata-030', 'OUTPUT=ahi:0x000A0003,44100',
+     [('RAM:perf-44k.wav', 50, 'a')], 'one 44.1 kHz stream to the Toccata'),
+    ('toccata-060', 'toccata-060', 'OUTPUT=ahi:0x000A0003,44100',
+     [('RAM:perf-44k.wav', 50, 'a')], 'one 44.1 kHz stream to the Toccata'),
+    ('overload-12', 'bench-030', 'OUTPUT=paula',
+     [('RAM:perf-22k.wav', 100, f'load{i}') for i in range(1, 13)], 'the failtest overload: twelve streams on Paula'),
+]
+
+
+def scenario_script(args, players, measure='ARI:amiga/bench/idlecpu 10'):
+    files = sorted({p[0] for p in players})
+    s = ['Copy ARI:amiga/library/ari.library LIBS: QUIET',
+         'Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:']
+    for f in files:
+        s.append(f'Copy ARI:run/{f[4:]} {f} QUIET')
+    s += ['Echo "== idle"', 'ARI:amiga/bench/idlecpu 2',
+          f'Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srv.txt {args} HOLD=1',
+          'Wait 1']
+    for f, gain, name in players:
+        s.append(f'Run >NIL: ARI:amiga/tools/AriPlay >NIL: {f} LOOP GAIN={gain} NAME={name}')
+    s += ['Echo "== load"', measure, 'ARI:amiga/tools/AriCtl LIST',
+          'ARI:amiga/tools/AriCtl QUIT FORCE', 'Wait 2',
+          'Echo "== server"', 'Type ARI:run/perf-srv.txt']
+    for f in files:
+        s.append(f'Delete {f} QUIET')
+    return '\n'.join(s) + '\n'
+
+
+def step_bench(only=None):
+    material()
+    res = load('bench') or {}
+    for name, machine, args, players, note in SCENARIOS:
+        if only and name not in only:
+            continue
+        out = machine_run(machine, scenario_script(args, players), limit=120)
+        idle = idle_passes(section(out, 'idle'))
+        loaded = idle_passes(section(out, 'load'))
+        srv = server_line(out)
+        r = {'machine': machine, 'args': args, 'note': note, 'players': players,
+             'idle_passes': idle, 'loaded_passes': loaded,
+             'cpu_pct': round(100 * (1 - loaded / idle), 1) if idle and loaded else None,
+             'server': srv, 'underruns': underruns(out),
+             'streams': streams(section(out, 'load')), 'raw': out}
+        if srv:
+            passes, run_s, busy_ms, pct = srv
+            # The server ran about a second before the players started.
+            r['mix_pct_streams'] = round(100 * busy_ms / max(run_s * 1000 - 1000, 1), 1)
+        res[name] = r
+        log(f'{name}: server {srv}, CPU {r["cpu_pct"]}%, underruns {r["underruns"]}')
+        save('bench', res)
+
+
+# ----------------------------------------------------------------------
+# corpus, latency, sizes
+
+def step_corpus():
+    log('running scripts/corpusdev (the whole corpus, about ten minutes of emulated time)')
+    rc, out = sh([f'{ROOT}/scripts/corpusdev'])
+    if 'corpusdev: CPU' not in out:
+        machine_build('corpus-060')
+        sys.exit(f'perf: corpusdev produced no CPU figures:\n{out[-3000:]}')
+    res = {'rc': rc,
+           'cpu': dict(re.findall(r'corpusdev: CPU, ([^:]+): ([\d.]+)%', out)),
+           'latency': dict(re.findall(r"corpusdev: latency, ([^:]+): ([\d.]+ to [\d.]+ ms)", out)),
+           'streams': re.findall(r'corpusdev: ([^\n]*underruns[^\n]*)', out),
+           'runs': re.findall(r'corpusdev: ([^\n]*dropouts[^\n]*)', out),
+           'fail': re.findall(r'corpusdev: FAIL: ([^\n]*)', out),
+           'server': re.findall(r'ARI: output \d+, \d+ underruns[^\n]*', out),
+           'raw': out}
+    save('corpus', res)
+
+
+def step_latency():
+    log('running scripts/lattest')
+    rc, out = sh([f'{ROOT}/scripts/lattest'])
+    res = {'lattest_rc': rc, 'native': dict(re.findall(r'lattest: ([^:]+): ([\d.]+ to [\d.]+ ms)', out)),
+           'raw': out}
+    if not res['native']:
+        machine_build('toccata-030')
+    corpus = load('corpus')
+    if corpus:
+        res['device'] = corpus['latency']
+    save('latency', res)
+
+
+def step_sizes():
+    files = {'C:ARI': 'server/ARI', 'ari.library': 'library/ari.library',
+             'ahi.device': 'ahi/ahi.device', 'ari.audio': 'ahi/ari.audio'}
+    rc, out = sh([f'{ROOT}/scripts/toolchain', 'm68k-amigaos-size', *[f'build/amiga/{f}' for f in files.values()]])
+    if rc:
+        sys.exit(f'perf: m68k-amigaos-size failed:\n{out}')
+    res = {}
+    for line in out.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 6:
+            name = [k for k, v in files.items() if f[5].endswith(v)]
+            if name:
+                res[name[0]] = {'text': int(f[0]), 'data': int(f[1]), 'bss': int(f[2]), 'total': int(f[3])}
+    res['flags'] = '-O3 (CMAKE_BUILD_TYPE=Release)'
+    save('sizes', res)
+
+
+# ----------------------------------------------------------------------
+# gaps: the two Phase 6 cases, on corpus-060
+
+CORPUS_SETUP = '''Delete DEVS:AHI/ari.audio DEVS:AudioModes/ARI QUIET >NIL:
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Copy ARI:corpus/asyncio/AsyncIO/libs/asyncio.library LIBS: QUIET
+Copy ARI:corpus/mpega/mpega_library/libs/mpega060.library LIBS:mpega.library QUIET
+Copy ARI:corpus/hip/HippoPlayer.group S:HippoPlayer.Group QUIET
+Copy ARI:corpus/media/amigaamp.prefs ENV:AmigaAMP.prefs QUIET
+Copy ARI:corpus/media/test.wav RAM:corpus.wav QUIET
+Copy ARI:corpus/media/test.mod RAM:test.mod QUIET
+MakeDir RAM:dg RAM:dp RAM:dc >NIL:
+Copy ARI:corpus/dt/AHI-NotePlayer/AHI-NotePlayer RAM:dg/ QUIET
+SetEnv DeliConfig RAM:dc
+AddDataTypes DEVS:DataTypes/ILBM
+If EXISTS DEVS:ahi.device.stock
+  Delete DEVS:ahi.device QUIET
+  Rename DEVS:ahi.device.stock DEVS:ahi.device
+EndIf
+Avail FLUSH >NIL:
+'''
+CORPUS_SWITCH = '''Rename DEVS:ahi.device DEVS:ahi.device.stock
+Copy ARI:amiga/ahi/ahi.device DEVS: QUIET
+Avail FLUSH >NIL:
+Version ahi.device
+MakeDir ENV:ARI >NIL:
+Echo "UNIT 0 RATE 44100 CHANNELS 4" >ENV:ARI/Units
+Echo "UNIT LOWLEVEL RATE 44100" >>ENV:ARI/Units
+'''
+CORPUS_RESTORE = '''Delete DEVS:ahi.device QUIET
+Rename DEVS:ahi.device.stock DEVS:ahi.device
+Delete ENV:ARI ALL QUIET >NIL:
+Avail FLUSH >NIL:
+Version ahi.device
+'''
+HIP = 'ARI:corpus/hip/HiP'
+AMP = 'ARI:corpus/amp/AmigaAMP/AmigaAMP'
+P16 = 'ARI:corpus/play16/Play16/Play16'
+MP3 = 'ARI:corpus/mp3/01-IAmCreated.mp3'
+DT = 'ARI:corpus/dt/DeliTracker_II/DeliTracker2 geniepath RAM:dg playerpath RAM:dp cx_popup no'
+DTPLAY = ("options results; address DELITRACKER; 'deletegenie Paula-NotePlayer'; "
+          "'playmod RAM:test.mod'; 'status m gna'; say 'delitracker: noteplayer' result")
+M = 'ARI:corpus/media'
+
+
+def step_gaps():
+    sh([f'{ROOT}/scripts/corpusmedia'])
+    script = CORPUS_SETUP + f'''Echo "== idle"
+ARI:amiga/bench/idlecpu 2
+Echo "== switch"
+''' + CORPUS_SWITCH + f'''Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
+Wait 1
+Echo "== toccata: hippoplayer and delitracker"
+Copy {M}/hip-ari.prefs S:HippoPlayer.prefs QUIET
+Copy {M}/np-ari.prefs RAM:dc/AHI-NotePlay.prefs QUIET
+Run >NIL: {HIP} {M}/test.mod
+Wait 4
+Run >NIL: {DT}
+Wait 6
+rx >ARI:run/perf-dt.txt "{DTPLAY}"
+Wait 3
+ARI:amiga/bench/idlecpu 4
+ARI:amiga/tools/AriCtl LIST
+Type ARI:run/perf-dt.txt
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+rx "address DELITRACKER quit"
+Wait 2
+{HIP} QUIT
+Wait 3
+ARI:amiga/tools/AriCtl QUIT
+Wait 2
+Echo "== toccata server"
+Type ARI:run/perf-srv.txt
+Echo "== paula"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srvp.txt OUTPUT=paula HOLD=1
+Wait 1
+Echo "== paula: play16 and hippoplayer"
+Run >NIL: {P16} RAM:corpus.wav OUT=AHI MODE=4718593 Q LOOP
+Wait 3
+Run >NIL: {HIP} {M}/test.mod
+Wait 4
+ARI:amiga/bench/idlecpu 4
+ARI:amiga/tools/AriCtl LIST
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+{HIP} QUIT
+Wait 1
+Status >ENV:p16 COMMAND={P16}
+Break $p16 C
+Wait 3
+ARI:amiga/tools/AriCtl QUIT
+Wait 2
+Echo "== paula server"
+Type ARI:run/perf-srvp.txt
+Echo "== restore"
+''' + CORPUS_RESTORE
+    out = machine_run('corpus-060', script, limit=240, stems=True)
+    idle = idle_passes(section(out, 'idle'))
+    res = {'raw': out, 'idle_passes': idle}
+    for key, name in (('toccata', 'toccata: hippoplayer and delitracker'), ('paula', 'paula: play16 and hippoplayer')):
+        s = section(out, name)
+        loaded = idle_passes(s)
+        res[key] = {'cpu_pct': round(100 * (1 - loaded / idle), 1) if idle and loaded else None,
+                    'streams': streams(s), 'server': underruns(section(out, f'{name.split(":")[0]} server')),
+                    'server_line': server_line(section(out, f'{name.split(":")[0]} server'))}
+    res['delitracker'] = 'delitracker: noteplayer AHI-NotePlayer' in out
+    res['restored'] = 'ahi.device 4.18' in section(out, 'restore')
+    # The captures: stretches of sound and digital-silence dropouts.
+    res['toccata']['runs'] = stem_runs(f'{RUN}/stems/toccata.wav')
+    res['paula']['runs'] = stem_runs(f'{RUN}/stems/paula-0.wav', f'{RUN}/stems/paula-1.wav', 0.01)
+    save('gaps', res)
+    log(f'gaps: toccata {res["toccata"]["cpu_pct"]}% {res["toccata"]["streams"]}; '
+        f'paula {res["paula"]["cpu_pct"]}% {res["paula"]["streams"]}')
+
+
+def stem_load(name):
+    b = open(name, 'rb').read()[0x44:]
+    x = array.array('f', b[:len(b) // 8 * 8])
+    return x[0::2], x[1::2]
+
+
+def stem_runs(name, name2=None, thresh=0.003):
+    """Stretches of sound at least a second long, separated by half a
+    second of silence: (start s, length s, dBFS, dropouts of 64 or more
+    frames of digital silence)."""
+    L, R = stem_load(name)
+    if name2:
+        R = stem_load(name2)[0]
+    loud = [i for i in range(0, len(L), 64) if abs(L[i]) > thresh or abs(R[i]) > thresh]
+    runs, start = [], loud[0] if loud else 0
+    for a, b in zip(loud, loud[1:] + [None]):
+        if b is None or b - a > 22050:
+            if a - start > 44100:
+                runs.append((start, a))
+            if b is not None:
+                start = b
+    out = []
+    for a, b in runs:
+        n = z = 0
+        for i in range(a + 44100, b):          # after the first second (programs start up)
+            if L[i] == 0.0 and R[i] == 0.0:
+                z += 1
+            else:
+                n += z >= 64
+                z = 0
+        rms = math.sqrt(sum(L[i] * L[i] + R[i] * R[i] for i in range(a, b, 7)) / len(range(a, b, 7)) / 2)
+        out.append([round(a / 44100, 1), round((b - a) / 44100, 1), round(20 * math.log10(max(rms, 1e-9)), 1), n])
+    return out
+
+
+# ----------------------------------------------------------------------
+# profile: Copperline instruction sampling
+
+def symbols(binary):
+    """Function symbols of a hunk executable as a sorted list of (offset in
+    hunk 0, name), static functions included: a hunk file's symbol table
+    has only the globals, so each object file's locals are placed by one
+    of its globals in the linked binary (the toolchain's nm, in Docker)."""
+    tc = [f'{ROOT}/scripts/toolchain', 'm68k-amigaos-nm', '-n']
+    rel = os.path.relpath(binary, ROOT)
+    rc, out = sh(tc + [rel])
+    glob = {}
+    for m in re.finditer(r'^([0-9a-f]+) [Tt] (\S+)$', out, re.M):
+        glob[m.group(2)] = int(m.group(1), 16)
+    table = [(off, name) for name, off in glob.items()]
+    objdir = os.path.join(os.path.dirname(rel), 'CMakeFiles', os.path.basename(rel) + '.dir')
+    objs = []
+    for lib in (objdir, 'build/amiga/core/CMakeFiles/ari_core.dir', 'build/amiga/library/CMakeFiles/ari_api.dir'):
+        for d, _, fs in os.walk(f'{ROOT}/{lib}'):
+            objs += [os.path.relpath(os.path.join(d, f), ROOT) for f in fs if f.endswith('.obj')]
+    if objs:
+        rc, out = sh(tc + objs)
+        for ch in re.split(r'\n(?=\S+\.obj:)', '\n' + out):
+            lines = ch.strip().splitlines()
+            if not lines or not lines[0].endswith('.obj:'):
+                continue
+            loc, g = [], []
+            for ln in lines[1:]:
+                m = re.match(r'^([0-9a-f]+) ([Tt]) (\S+)$', ln)
+                if m:
+                    (loc if m.group(2) == 't' else g).append((int(m.group(1), 16), m.group(3)))
+            base = None
+            for off, name in g:
+                if name in glob:
+                    base = glob[name] - off
+                    break
+            if base is not None:
+                table += [(base + off, name) for off, name in loc]
+    table = sorted((off, name.lstrip('_')) for off, name in table if not name.startswith('__'))
+    return table
+
+
+# The binaries whose code a profile attributes, by the name segs finds
+# them under in the guest.
+BINARIES = {
+    'ARI': 'server/ARI', 'AriPlay': 'tools/AriPlay', 'ari.library': 'library/ari.library',
+    'ahi.device': 'ahi/ahi.device', 'ari.audio': 'ahi/ari.audio', 'ahiclient': 'ahi/ahiclient',
+    'idlecpu': 'bench/idlecpu',
+}
+
+# Areas of ARI's own code, by function name (the object a function came
+# from is not kept).
+AREAS = [
+    (r'^ari_mix_', 'mix loops'), (r'^ari_out_', 'output stage'),
+    (r'^ari_ring_', 'ring'), (r'^ari_engine_|^ari_overload|^mix_stream|^stream_', 'engine'),
+    (r'^ari_chmix|^ari_ch_|^mix_channel|^segment_end|^chunk', 'channel mixer'),
+    (r'^paula_|^out_paula|^ari_paula|^pl_|^ring_irq|^irq_|^audio_', 'Paula output'),
+    (r'^ahi_|^out_ahi|^hook|^player|^driver_|^oa_', 'AHI host (out_ahi.c)'),
+    (r'^Dev|^dev_|^unit_|^puller|^lowlevel|^AHI_|^req', 'ahi.device'),
+    (r'^Lib|^lib_|^ari_|^Ari', 'ari.library / API'),
+    (r'^memset|^memcpy|^Printf|^putc|^vfprintf|^malloc|^free', 'C library'),
+]
+
+
+def area_of(module, name):
+    if module == 'ARI':
+        for pat, area in AREAS:
+            if re.match(pat, name):
+                return f'server: {area}'
+        return 'server: main.c, clients, proto, output'
+    if module == 'ahi.device':
+        for pat, area in AREAS[:5]:
+            if re.match(pat, name):
+                return f'ahi.device: {area}'
+        return 'ahi.device: device code'
+    return module
+
+
+def ctl_factory(info):
+    def ctl(method, params=None):
+        a = ['copperline-ctl', '--info', info, method]
+        if params is not None:
+            a.append(json.dumps(params))
+        r = subprocess.run(a, capture_output=True, text=True)
+        try:
+            j = json.loads(r.stdout)
+        except ValueError:
+            sys.exit(f'perf: copperline-ctl {method}: {r.stdout} {r.stderr}')
+        if 'error' in j:
+            sys.exit(f'perf: {method}: {j["error"]}')
+        return j.get('result', j)
+    return ctl
+
+
+def profile_run(name, machine, script, frames, stems=False):
+    """Runs the guest script on the machine under Copperline's control
+    server, stepping to the moment the guest writes ARI:run/perf-go; from
+    there every retired instruction is sampled for FRAMES frames into
+    build/perf/prof-NAME/1, and the emulator is then stopped. (A capture
+    needs free-running frames, which only `continue` gives; a `continue`
+    cannot be interrupted by a breakpoint or a second client in Copperline
+    1.2.0, so one capture is one run, and the guest never reaches its
+    end: the server's quit line is the bench step's.) An empty capture
+    first, stopped at once, records the OS's live symbol table."""
+    import glob as globmod
+    import threading
+    os.makedirs(RUN, exist_ok=True)
+    if not os.path.exists(f'{ROOT}/build/machines/{machine}/{machine}.run.toml'):
+        machine_build(machine)
+    with open(f'{RUN}/perf-guest', 'w') as f:
+        f.write(script)
+    with open(f'{RUN}/autorun', 'w') as f:
+        f.write('; Written by scripts/perf\nFailAt 21\nExecute ARI:run/perf-guest >ARI:run/out.txt\n'
+                'Echo >ARI:run/done "rc=$RC"\n')
+    for p in ('done', 'out.txt', 'ccp.json', 'perf-go'):
+        try:
+            os.remove(f'{RUN}/{p}')
+        except FileNotFoundError:
+            pass
+    prof = f'{OUT}/prof-{name}'
+    subprocess.run(['rm', '-rf', prof])
+    os.makedirs(prof)
+    env = machine_env(machine)
+    args = env.get('ARI_COPPERLINE_ARGS', '').split()
+    if stems:
+        subprocess.run(['rm', '-rf', f'{RUN}/stems'])
+        os.makedirs(f'{RUN}/stems')
+        args += ['--audio-stems', f'{RUN}/stems', '--audio-stems-mode', 'source,channel']
+    cmd = ['copperline', '-c', f'{ROOT}/build/machines/{machine}/{machine}.run.toml',
+           '--cpu-clock', env.get('ARI_CPU_MHZ', '50'), '--no-jit', '--noaudio',
+           '--control', ':0', '--control-info', f'{RUN}/ccp.json', *args]
+    log(f'profiling {name} on {machine}')
+    with open(f'{RUN}/copperline.log', 'w') as logf:
+        cl = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT)
+    try:
+        for _ in range(200):
+            if os.path.exists(f'{RUN}/ccp.json') and os.path.getsize(f'{RUN}/ccp.json'):
+                break
+            time.sleep(0.1)
+        ctl = ctl_factory(f'{RUN}/ccp.json')
+        t0 = time.time()
+        sec = 0.0
+        while not os.path.exists(f'{RUN}/perf-go'):
+            if time.time() - t0 > 3600:
+                sys.exit(f'perf: {name}: the guest never wrote perf-go')
+            sec += 0.2
+            ctl('run_until', {'seconds': sec})
+        ctl('profile.start', {'path': f'{prof}/rom', 'frames': 1, 'samples': True})
+        ctl('profile.stop')
+        ctl('profile.start', {'path': f'{prof}/1', 'frames': frames, 'samples': True})
+        th = threading.Thread(target=lambda: ctl('continue'))
+        th.daemon = True
+        th.start()
+        t1 = time.time()
+        while len(globmod.glob(f'{prof}/1/samples-*.bin')) < frames and time.time() - t1 < 1800:
+            time.sleep(0.5)
+        time.sleep(2)                     # the last frame's files
+        log(f'{name}: {len(globmod.glob(f"{prof}/1/samples-*.bin"))} frames captured at {sec:.1f} s')
+    finally:
+        cl.kill()
+        cl.wait()
+        # Only this run's control clients (the ones given its info file).
+        subprocess.run(['pkill', '-f', f'copperline-ctl --info {RUN}/ccp.json'])
+    out = open(f'{RUN}/out.txt').read() if os.path.exists(f'{RUN}/out.txt') else ''
+    with open(f'{prof}/run.json', 'w') as f:
+        json.dump({'out': out, 'seconds': sec}, f, indent=1)
+    return prof, out
+
+
+def segs_of(out, marker):
+    """The hunks segs printed in the guest output's section for a marker:
+    {name: [(start, size), ...]}."""
+    hunks = {}
+    for m in re.finditer(r'^segs (.+?) hunk (\d+) 0x([0-9a-f]+) 0x([0-9a-f]+)$', section(out, marker), re.M | re.I):
+        hunks.setdefault(m.group(1), []).append((int(m.group(3), 16), int(m.group(4), 16)))
+    return hunks
+
+
+def analyse(prof, n, hunks, rom):
+    """Attributes a capture's samples: per-function, per-module and
+    per-area tables (share of the captured time) and the totals."""
+    import bisect
+    import glob as globmod
+    d = f'{prof}/{n}'
+    try:
+        summary = json.load(open(f'{d}/profile.json'))
+    except FileNotFoundError:                 # a run killed after its capture
+        summary = {}
+    mods = []                                    # (start, end, module, table)
+    symtabs = {}
+    for mod, hs in hunks.items():
+        if mod in BINARIES and hs:
+            if mod not in symtabs:
+                symtabs[mod] = symbols(f'{AMIGA}/{BINARIES[mod]}')
+            mods.append((hs[0][0], hs[0][0] + hs[0][1], mod, symtabs[mod]))
+        elif hs:
+            for i, (a, sz) in enumerate(hs):
+                mods.append((a, a + sz, mod, [(0, f'hunk {i}')]))
+    mods.sort()
+    starts = [m[0] for m in mods]
+    offsets = [[t[0] for t in m[3]] for m in mods]
+    residents = sorted((r['tag'], r['end'], r['name']) for r in rom.get('residents', []))
+    rstarts = [r[0] for r in residents]
+    # The OS's live function table: LVO targets, in ROM or (OS 3.2.2's
+    # loaded modules) in RAM.
+    lvos = sorted((s['address'], s.get('module', 'OS'), s.get('name', '?'))
+                  for s in rom.get('symbols', []) if isinstance(s, dict) and s.get('address'))
+    lstarts = [l[0] for l in lvos]
+    roms = [(r['base'], r['base'] + r['size']) for r in rom.get('rom_ranges', [])]
+
+    def where(pc):
+        i = bisect.bisect_right(starts, pc) - 1
+        if i >= 0 and pc < mods[i][1]:
+            start, _, mod, table = mods[i]
+            off = pc - start
+            j = bisect.bisect_right(offsets[i], off) - 1
+            fn = table[j][1] if j >= 0 else f'+{off:x}'
+            return mod, fn
+        j = bisect.bisect_right(lstarts, pc) - 1
+        if j >= 0 and pc - lvos[j][0] < 0x1000:
+            return f'OS {lvos[j][1]}', lvos[j][2]
+        if any(a <= pc < b for a, b in roms):
+            i = bisect.bisect_right(rstarts, pc) - 1
+            modname = residents[i][2] if i >= 0 and pc < residents[i][1] else 'Kickstart'
+            return f'OS {modname}', f'{pc:06x}'
+        if pc < 0x200000:
+            return 'other code in chip RAM', f'{pc:06x}'
+        return 'other code in RAM (AHI, drivers, libraries, programs)', f'{pc:06x}'
+
+    by_fn, by_mod, wait_mod, wait_fn = {}, {}, {}, {}
+    total = 0
+    for fn in sorted(globmod.glob(f'{d}/samples-*.bin')):
+        bin_ = array.array('I', open(fn, 'rb').read())
+        meta = open(fn[:-4] + '.meta', 'rb').read()
+        rows = struct.unpack_from('<I', meta, 8)[0]
+        m = array.array('I', meta[12:12 + rows * 20])
+        pcs = []
+        k = 0
+        for w in bin_:
+            if w >= 0xffff0000:
+                leaf = pcs[0] if pcs else 0
+                cck = m[k * 5] if k < rows else 0xffffffff - w
+                wait = m[k * 5 + 2] if k < rows else 0
+                lvl = m[k * 5 + 3] if k < rows else 0xffffffff
+                k += 1
+                total += cck
+                key = ('interrupt dispatch', f'level {lvl}') if lvl != 0xffffffff else where(leaf)
+                by_fn[key] = by_fn.get(key, 0) + cck
+                wait_fn[key] = wait_fn.get(key, 0) + wait
+                by_mod[key[0]] = by_mod.get(key[0], 0) + cck
+                wait_mod[key[0]] = wait_mod.get(key[0], 0) + wait
+                pcs = []
+            else:
+                pcs.append(w)
+    areas = {}
+    for (mod, fn), c in by_fn.items():
+        a = area_of(mod, fn)
+        areas[a] = areas.get(a, 0) + c
+    t = max(total, 1)
+    return {'total_cck': total, 'frames': summary.get('frames_written', len(globmod.glob(f'{d}/samples-*.bin'))),
+            'samples_total': summary.get('samples_total'), 'samples_dropped': summary.get('samples_dropped'),
+            'functions': sorted(([mod, fn, round(100 * c / t, 2), round(100 * wait_fn[(mod, fn)] / t, 2)]
+                                 for (mod, fn), c in by_fn.items()), key=lambda x: -x[2])[:60],
+            'modules': sorted(([mod, round(100 * c / t, 2), round(100 * wait_mod[mod] / t, 2)]
+                               for mod, c in by_mod.items()), key=lambda x: -x[1]),
+            'areas': sorted(([a, round(100 * c / t, 2)] for a, c in areas.items()), key=lambda x: -x[1])}
+
+
+FLOOR_PROFILE = """Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Copy ARI:run/perf-22k.wav RAM: QUIET
+Copy ARI:run/perf-22k-b.wav RAM: QUIET
+Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srv.txt OUTPUT=paula MODE=8 QUANTUM=20 HOLD=1
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: RAM:perf-22k.wav LOOP GAIN=50 NAME=a
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: RAM:perf-22k-b.wav LOOP GAIN=80 NAME=b
+Wait 3
+Echo "== 1"
+ARI:amiga/bench/segs ARI AriPlay ari.library
+Echo >ARI:run/perf-go ""
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 1
+Echo "== server"
+Type ARI:run/perf-srv.txt
+"""
+
+TOCCATA_PROFILE = """Copy ARI:amiga/library/ari.library LIBS: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Copy ARI:run/perf-44k.wav RAM: QUIET
+Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: RAM:perf-44k.wav LOOP GAIN=50 NAME=a
+Wait 3
+Echo "== 1"
+ARI:amiga/bench/segs ARI AriPlay ari.library
+Echo >ARI:run/perf-go ""
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 1
+Echo "== server"
+Type ARI:run/perf-srv.txt
+"""
+
+
+def corpus_profile_script(device, which):
+    """The heavy corpus case on the 68060/50 at 44.1 kHz: AmigaAMP alone
+    ('amp'), HippoPlayer alone ('hip'), or AmigaAMP, HippoPlayer and
+    AriPlay at once ('all'), through ARI's ahi.device (device=True) or
+    through stock AHI and ari.audio; one capture, 5 s in."""
+    if device:
+        setup = CORPUS_SETUP + CORPUS_SWITCH
+    else:
+        setup = CORPUS_SETUP.replace('Delete DEVS:AHI/ari.audio DEVS:AudioModes/ARI QUIET >NIL:\n', '') + (
+            'Copy ARI:amiga/ahi/ari.audio DEVS:AHI/ QUIET\n'
+            'Copy ARI:amiga/ahi/ARI DEVS:AudioModes/ QUIET\n'
+            'MakeDir ENV:Sys >NIL:\n'
+            'Copy ARI:run/ahi.prefs ENV:Sys/ahi.prefs QUIET\n'
+            'Version ahi.device\n')
+    segs = 'ARI:amiga/bench/segs ARI AriPlay ari.library ahi.device ari.audio AmigaAMP HiP "AmigaAMP PlayTask"'
+    start = {'amp': f'Run >NIL: {AMP} {MP3} UNIT=0\nWait 5\n',
+             'hip': f'Run >NIL: {HIP} {M}/test.mod\nWait 5\n',
+             'all': f'Run >NIL: {AMP} {MP3} UNIT=0\nWait 5\nRun >NIL: Execute ARI:run/corpus-ariplay\nWait 1\n'
+                    f'Run >NIL: {HIP} {M}/test.mod\nWait 3\n'}[which]
+    return setup + f"""Run >NIL: ARI:amiga/server/ARI >ARI:run/perf-srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
+Wait 1
+Copy {M}/hip-ari.prefs S:HippoPlayer.prefs QUIET
+Echo "== 1"
+""" + start + f"""{segs}
+ARI:amiga/tools/AriCtl LIST
+Echo >ARI:run/perf-go ""
+Wait 10
+ARI:amiga/tools/AriCtl LIST
+"""
+
+
+PROFILE_CASES = {
+    # name: (machine, script, frames)
+    'floor': ('bench-020', FLOOR_PROFILE, 50),
+    'toccata-030': ('toccata-030', TOCCATA_PROFILE, 50),
+    'corpus-device-amp': ('corpus-060', ('device', 'amp'), 25),
+    'corpus-device-hip': ('corpus-060', ('device', 'hip'), 25),
+    'corpus-device-all': ('corpus-060', ('device', 'all'), 25),
+    'corpus-audio-amp': ('corpus-060', ('audio', 'amp'), 25),
+    'corpus-audio-hip': ('corpus-060', ('audio', 'hip'), 25),
+    'corpus-audio-all': ('corpus-060', ('audio', 'all'), 25),
+}
+
+
+def ahi_prefs(path):
+    """AHI's prefs: unit 0 and the music unit on ari.audio's 16-bit stereo
+    mode, unit 1 on the Toccata, all at 44.1 kHz (as scripts/corpustest)."""
+    def chunk(cid, body):
+        return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
+
+    def unit(n, mode):
+        return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 44100, 0, 0x10000, 0x10000, 0, 0))
+    body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
+            chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
+            unit(255, 0x00480001) + unit(0, 0x00480001) + unit(1, 0x000A0001))
+    with open(path, 'wb') as f:
+        f.write(chunk(b'FORM', body))
+
+
+def profile_analyse(name):
+    prof = f'{OUT}/prof-{name}'
+    run = json.load(open(f'{prof}/run.json'))
+    out = run['out']
+    machine = PROFILE_CASES[name][0]
+    try:
+        rom = json.load(open(f'{prof}/rom/profile.json')).get('rom_symbols', {})
+    except FileNotFoundError:
+        rom = json.load(open(f'{OUT}/rom-{machine}.json')).get('rom_symbols', {})
+    hunks = segs_of(out, '1')
+    c = analyse(prof, 1, hunks, rom)
+    c['hunks'] = hunks
+    res = {'machine': machine, 'out': out, 'captures': {1: c}}
+    md = [f'# Profile: {name} ({machine})', '',
+          f'Capture: {c["frames"] or len(hunks) and "?"} frames, {c["total_cck"]} colour clocks, dropped {c["samples_dropped"]}', '',
+          md_table([[a, f'{p}%'] for a, p in c['areas']], ['Area', 'Share']), '',
+          md_table([[m, f'{p}%', f'{w}%'] for m, p, w in c['modules']], ['Module', 'Share', 'of which bus wait']), '',
+          md_table([[m, f, f'{p}%', f'{w}%'] for m, f, p, w in c['functions'][:40]],
+                   ['Module', 'Function (OS: nearest symbol below)', 'Share', 'of which bus wait']), '']
+    save(f'profile-{name}', res)
+    with open(f'{OUT}/profile-{name}.md', 'w') as f:
+        f.write('\n'.join(md))
+    log(f'{name}: written {OUT}/profile-{name}.md')
+
+
+def step_profile(only=None):
+    material()
+    for name, (machine, script, frames) in PROFILE_CASES.items():
+        if only and name not in only:
+            continue
+        if isinstance(script, tuple):
+            sh([f'{ROOT}/scripts/corpusmedia'])
+            with open(f'{RUN}/corpus-ariplay', 'w') as f:
+                f.write('ChangeTaskPri 10\nARI:amiga/tools/AriPlay RAM:corpus.wav NAME=AriPlay\n')
+            ahi_prefs(f'{RUN}/ahi.prefs')
+            script = corpus_profile_script(script[0] == 'device', script[1])
+        profile_run(name, machine, script, frames)
+        profile_analyse(name)
+
+
+def step_profana(only=None):
+    for name in only or []:
+        profile_analyse(name)
+
+
+# ----------------------------------------------------------------------
+# report
+
+def md_table(rows, header):
+    w = [max(len(str(r[i])) for r in [header] + rows) for i in range(len(header))]
+    line = lambda r: '| ' + ' | '.join(str(c).ljust(w[i]) for i, c in enumerate(r)) + ' |'
+    return '\n'.join([line(header), '| ' + ' | '.join('-' * x for x in w) + ' |'] + [line(r) for r in rows])
+
+
+def step_report():
+    md = ['# Performance baseline (scripts/perf)', '']
+    k = load('kernels')
+    if k:
+        md += ['## A. Mixing kernels (volamos, cycles)', '', f'{k["volamos"]}; `--cache` on every run.', '']
+        labels = [c[0] for c in CPUS]
+        rows = []
+        for cfg in next(iter(k['mixbench'].values())):
+            rows.append([cfg] + [f'{k["mixbench"][l][cfg][0]}% ({k["mixbench"][l][cfg][1]} us)' if cfg in k['mixbench'][l] else '' for l in labels])
+        md += ['### mixbench (2 s of audio; share of the CPU, worst 20 ms quantum)', '', md_table(rows, ['Configuration'] + labels), '']
+        rows = []
+        for cfg in next(iter(k['enginebench'].values())):
+            rows.append([cfg] + [f'{k["enginebench"][l][cfg][0]:,} ({k["enginebench"][l][cfg][1]}%)' for l in labels])
+        md += ['### enginebench (one stream, cycles per 441-frame pass, share of the CPU)', '', md_table(rows, ['Stage@rate'] + labels), '']
+        rows = []
+        for cfg in next(iter(k['chmixbench'].values())):
+            rows.append([cfg] + [f'{k["chmixbench"][l][cfg][0]:,} ({k["chmixbench"][l][cfg][1]}%)' for l in labels])
+        md += ['### chmixbench (16-bit stereo voices at 44.1 kHz into 22,050 Hz, cycles per pass, share)', '',
+               md_table(rows, ['Voices'] + labels), '']
+    b = load('bench')
+    if b:
+        rows = []
+        for name, machine, args, players, note in SCENARIOS:
+            r = b.get(name)
+            if not r:
+                continue
+            s = r['server']
+            rows.append([name, machine, note, f'{s[2]} ms in {s[1]} s ({s[3]}%)' if s else 'no server line',
+                         f'{r.get("mix_pct_streams")}%', f'{r["cpu_pct"]}%', ', '.join(map(str, r['underruns'])),
+                         sum(int(x[5]) for x in r['streams'])])
+        md += ['## B. Server CPU (Copperline)', '',
+               md_table(rows, ['Scenario', 'Machine', 'What', 'Server: mixing took', 'Mix share over the streams',
+                               'Machine CPU (idlecpu)', 'Output underruns', 'Stream underruns']), '']
+    c = load('corpus')
+    if c:
+        rows = [[k, f'{v}%'] for k, v in c['cpu'].items()]
+        md += ['## C. Corpus CPU (scripts/corpusdev, 68060/50, 44.1 kHz)', '', md_table(rows, ['Case', 'CPU']), '',
+               'Streams: ' + '; '.join(c['streams']), '', 'Failures: ' + ('; '.join(c['fail']) or 'none'), '']
+    lt = load('latency')
+    if lt:
+        rows = [[k, v] for k, v in lt['native'].items()] + [[f'AHI program through ARI\'s device: {k}', v] for k, v in lt.get('device', {}).items()]
+        md += ['## D. Latency', '', md_table(rows, ['Path', 'Latency']), '']
+    sz = load('sizes')
+    if sz:
+        rows = [[k, f'{v["text"]:,}', f'{v["data"]:,}', f'{v["bss"]:,}', f'{v["total"]:,}'] for k, v in sz.items() if isinstance(v, dict)]
+        md += ['## E. Sizes (m68k-amigaos-size, bytes, ' + sz['flags'] + ')', '', md_table(rows, ['Part', 'text', 'data', 'bss', 'total']), '']
+    g = load('gaps')
+    if g:
+        rows = []
+        for key, what in (('toccata', 'HippoPlayer + DeliTracker through ahi.device to the Toccata'),
+                          ('paula', 'Play16 + HippoPlayer through ahi.device to Paula')):
+            r = g[key]
+            rows.append([what, f'{r["cpu_pct"]}%', '; '.join(f'{s[0]} {s[2]} peak {s[3]}/{s[4]} underruns {s[5]}' for s in r['streams']),
+                         ', '.join(map(str, r['server'])), '; '.join(f'{x[1]} s at {x[2]} dBFS, {x[3]} dropouts' for x in r['runs'])])
+        md += ['## F. The Phase 6 gaps (corpus-060)', '', md_table(rows, ['Case', 'CPU', 'Streams (AriCtl LIST)', 'Output underruns', 'Capture']), '']
+    text = '\n'.join(md)
+    os.makedirs(OUT, exist_ok=True)
+    with open(f'{OUT}/baseline.md', 'w') as f:
+        f.write(text)
+    print(text)
+
+
+STEPS = {'kernels': step_kernels, 'bench': step_bench, 'corpus': step_corpus, 'latency': step_latency,
+         'sizes': step_sizes, 'gaps': step_gaps, 'report': step_report, 'profile': step_profile,
+         'profana': step_profana}
+DEFAULT = ['kernels', 'bench', 'corpus', 'latency', 'sizes', 'gaps', 'report']
+
+
+def main(argv):
+    steps = argv or DEFAULT
+    for s in steps:
+        name, _, arg = s.partition(':')
+        if name not in STEPS:
+            sys.exit(__doc__)
+        if name in ('bench', 'profile', 'profana'):
+            STEPS[name](arg.split(',') if arg else None)
+        else:
+            STEPS[name]()
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

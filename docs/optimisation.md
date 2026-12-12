@@ -8,7 +8,9 @@ a measurement shows a regression, a cost that looks high, or an idea
 worth trying; remove an entry only when it is done or disproved, saying
 which in the commit.
 
-Figures are from Copperline unless marked otherwise.
+Figures are from Copperline unless marked otherwise. The Phase 7
+baseline (`phase7.md`, reproduced by `scripts/perf`) is the fixed point
+every change is measured against; its figures are marked "Phase 7".
 
 The minimum CPU is the 68020 (`phase0/verdict.md`, "Changed since"): a stock
 A1200 (68EC020 at 14 MHz, chip RAM only) is the floor machine and the
@@ -38,14 +40,20 @@ with `mixbench` or `enginebench`, before and after.
 
 | Lead | Figures | Found in |
 | --- | --- | --- |
-| Resampling loop in 68k assembly | AHI's hand-written mixer costs about 40% of ARI's C loop per voice; the first lever named in Phase 0 | `phase0/verdict.md`, "Risks" |
+| Resampling loop in 68k assembly | AHI's hand-written mixer costs about 40% of ARI's C loop per voice; the first lever named in Phase 0. Phase 7: the mix loop is 16% of the floor machine (nearest-frame loop, two streams) and 13% of the 68030/50 at 44.1 kHz (direct loop, one stream): smaller than the output stage in both profiles | `phase0/verdict.md`, "Risks"; `phase7.md`, "Profile" |
+| **The output stage costs as much as or more than the mix loop** | Phase 7 profiles: `ari_out_s8` 18.1% of the floor machine against the mix loop's 16.4%; `ari_out_s16` 22.1% of the 68030/50 at 44.1 kHz against 12.8%, two thirds of it bus cycles. volamos: `ari_out_s16` 46 cycles a sample on the 68020 (GCC's clip is two compare-and-branch pairs round an `asr.l`, one word store). An assembler stage (clip at the manual's cost, longword stores, Paula's split once per frame) is the first lever now; it must stay bit-identical to the C | `phase7.md`, "Profile" |
+| **`AriPlay`'s WAV reader costs as much as the server's mix of its stream** | Phase 7 floor profile: `ari_audio_read` (little-endian words to the ring, one at a time in C) 13.6% and 14.6% of the floor machine for the two players, against 16.4% for the server's mix loop of both; 16.7% of the 68030/50 for one 44.1 kHz stream. A word-swap loop in assembler, or reading straight into the ring; a native-frame client pays only the `CopyMem` | `phase7.md`, "Profile" |
+| **Paula at 22,050 Hz runs at 22,030 Hz, so a 22,050 Hz stream is resampled** | The period rounding makes the output 22,030 Hz (`AriCtl LIST`), the engine sees a rate mismatch and uses the nearest-frame loop (`ari_mix_s16_stereo_nearest`) instead of the direct one, on the floor machine too. Treating rates within about 0.1% as equal (a pitch error no one hears) would use the direct loop | `phase7.md`, B4 |
+| **The engine's own per-pass code is a tenth of the pass** | `ari_engine_mix`'s own code (the walk over outputs, streams, gains, overload and notifications) 9.7% of the floor machine and 11.4% of the 68030/50; the accumulator `memset` 2.7% and 1.8%; volamos: 10,277 of 109,662 cycles for one direct stream's pass on the 68020. Fewer, longer passes (20 ms halves it against 10 ms) and a leaner walk | `phase7.md`, "Profile" |
+| **The floor target is missed by about a factor of two** | Phase 7, `bench-020` (68EC020/14, chip RAM): one 22,050 Hz stream to Paula 8-bit takes 48.8% of the server's run (53% over the stream) and 98.4% of the machine; two streams saturate it, the second is dropped. Copperline's 68020 is within 1% of a real A1200 on its probe rows; band −9%/+7%. Everything above is on the path to it; the mix loop alone is not enough | `phase7.md`, B4 and G |
+| `CopyMem` for the ring writes and reads | 6.1% of the floor machine, 5.7% of the 68030/50 (exec's `CopyMem`, called for every ring write and read span). A `CopyMemQuick`-shaped or inline copy for aligned spans | `phase7.md`, "Profile" |
 | An AHI program through `ari.audio` costs about twice playing it directly | 68060/50 at 44.1 kHz: Play16 32% / 17%, HippoPlayer 35% / 19%, AmigaAMP 75% / 58%. 68030/50 at 22,050 Hz: 35% / 14%, HiFi 50% | `phase4.md`, corpus and CPU |
 | An AHI program through ARI's own `ahi.device` costs more than through `ari.audio`, not less | 68060/50 at 44.1 kHz: Play16 39% (`ari.audio` 32%, directly 18%), HippoPlayer 46% (35%), DeliTracker 46% (33%), AmigaAMP 78% (75%). The server's mix of the one stream is 31% of its time at 44.1 kHz; the channel mixer's pass comes on top and is dearer than AHI's. AmigaAMP and HippoPlayer together exceed the machine and AmigaAMP's decoder (priority 10) starves everything at 0 for minutes | `phase6.md`, "Application corpus" |
-| 44.1 kHz on a 68030 | One stream to the Toccata 57–60%; 5 ms driver buffers raised it from 57.0% to 59.9%. Not measured since the buffers went to 120 frames (hook called about 368 times a second) | `phase3.md`, `phase4.md` |
+| 44.1 kHz on a 68030 | One stream to the Toccata 57–60%; 5 ms driver buffers raised it from 57.0% to 59.9%. Phase 7 (120-frame buffers): machine 58.7%, of which the server's mix 28.4% of its run (31.3% over the stream); on the 68060/50 machine 27.6%, mix 6.4% (7.2%) | `phase3.md`, `phase4.md`, `phase7.md` B |
 | The Toccata's own cost while held | `toccata.library` feeding the FIFO: about 10% at 22,050 Hz, 20% at 44.1 kHz. ARI frees the card when idle; the hold time could be tuned | `phase3.md` |
 | Thin 68030/50 margin | Four streams 61%, 28 kHz 14-bit 48%, dither 44% | `phase0/verdict.md`, "Risks" |
 | `adjust_pri` walks exec's ready list under `Disable()` on every wake with streams open | Usually stops at the first entry; not measured | `server/main.c` |
-| Paula and null with three 22,050 Hz streams on a 68030/50 | Server 47.6% of the CPU (`mixsrv.txt` in `scripts/mixertest`); with it, AriMixer at priority 0 takes about 2 s to build its window again (hide and show, a stream added) | `scripts/mixertest` |
+| Paula and null with three 22,050 Hz streams on a 68030/50 | Server 47.6% of the CPU (`mixsrv.txt` in `scripts/mixertest`); Phase 7: mix 45.6% of the server's run (49.9% over the streams), machine 67.4%. With it, AriMixer at priority 0 takes about 2 s to build its window again (hide and show, a stream added) | `scripts/mixertest`, `phase7.md` B |
 | `task_exists` walks exec's ready and wait lists under `Disable()` | Once a second per client, and before every notification delivered; the lists are short (a few dozen tasks), not measured. Caching each client's liveness for a pass, or one walk per scan, would cut it | `server/clients.c` |
 | AriMixer rebuilds the whole window for a stream added or removed | Every gadget is made and laid out again; adding or removing one row in place would avoid it | `tools/arimixer.c` |
 
@@ -54,7 +62,7 @@ with `mixbench` or `enginebench`, before and after.
 | Lead | Figures | Found in |
 | --- | --- | --- |
 | Server and `ari.library` over the 64 KB target | 95 KB of code and static data at `-O3`: server 78.9 KB code, 10.5 KB data and bss (main.c's buffers 10 KB), library 5.6 KB. Largest parts: `out_ahi.c` 13.5 KB, `main.c` 11.1 KB, engine 11.0 KB, `out_paula.c` 9.6 KB, prefs 8.7 KB, libnix about 6 KB. Built `-Os` except `engine.c`, `mix.c` and `ring.c` (kept `-O3`): server 60.0 KB, library 2.8 KB, 62.8 KB together; the CPU cost of that was not measured. Simon's choice: record it and decide at tuning, not trade speed for size now | `phase5.md`, "Memory" |
-| Overload starves the clients | Twelve AriPlays on Paula, 68030/50: the server degrades to level 4–5 and raises its priority to 19 when behind, and the clients at priority 0 then cannot fill their rings, so streams underrun though the mix keeps up. The policy times only the mix, not what the clients need | `scripts/failtest` |
+| Overload starves the clients | Twelve AriPlays on Paula, 68030/50: the server degrades to level 4–5 and raises its priority to 19 when behind, and the clients at priority 0 then cannot fill their rings, so streams underrun though the mix keeps up. The policy times only the mix, not what the clients need. Phase 7: mix 54.6% of the server's run, degraded 5, priority 14, 5 streams playing, 4 underrun, 3 dropped | `scripts/failtest`, `phase7.md` B |
 
 ## Test tooling
 

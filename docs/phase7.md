@@ -1,0 +1,449 @@
+# Phase 7: tuning
+
+Status: the baseline is taken but for the parts listed under "Not done"
+(Dec 2026). The first draft of this file was written by the coordinator
+from the files an interrupted measuring run left in `build/perf/`; the
+worker has since checked those figures, taken the server-CPU scenarios,
+the profiles and the timing check, and extended it. Everything here is
+from `scripts/perf` (the figures live in `build/perf/*.json`, not in the
+repository) on the Release build (`-O3`) of commit `afd6b34` plus the
+measuring additions (`scripts/perf`, `machines/bench-020.toml`,
+`bench/segs.c`), none of it yet reviewed or committed.
+
+Decisions behind it (`phase0/verdict.md`): the minimum CPU is the 68020; a
+stock A1200 (68EC020 at 14.19 MHz, 2 MB chip RAM, no fast RAM) is the
+floor machine; and the floor has a target, written before it was
+measured: two 16-bit stereo streams at the output's own rate (22,050 Hz),
+each with a gain other than unity, to Paula's 8-bit mode in 20 ms quanta,
+the server's mix using at most half the CPU. The reference machine for
+tuning stays the 68030/50, the secondary the 68060/50.
+
+Every change made in this phase is gated on the golden vectors staying
+bit-identical (`tests/mix_vectors.h`, `scripts/amiga-test`) and the
+existing tests passing, and is measured against the figures here.
+
+## Baseline
+
+### How the figures are taken
+
+`scripts/perf [STEP ...]` reproduces every table below; a later run is
+compared figure for figure. Its steps: `kernels` (volamos), `bench`
+(Copperline, the server's own "mixing took" line on QUIT and
+`bench/idlecpu`), `sizes`, `profile:CASE` (Copperline instruction
+sampling), and `corpus`, `latency`, `gaps` for the parts not yet taken.
+
+- **The server's mix share** is what the server prints when it quits:
+  the time spent in `ari_engine_mix` and the output stage (`busy_ms`)
+  over its run time. In the scenarios the server runs about a second
+  before the players start, so "over the streams" divides by the run
+  time less one second. It is the figure the floor target names (mix
+  time over audio time).
+- **Machine CPU** is `bench/idlecpu 10` beside the load: a priority −128
+  counter against its idle baseline, so it includes the players, the OS
+  and everything else.
+- **Clocks.** `scripts/machine` runs every machine at 50 MHz except
+  `bench-020`, which `scripts/perf` runs at 14.19 MHz as a 68EC020
+  (`ARI_CPU_MHZ`, `ARI_COPPERLINE_ARGS`; the manifest says how).
+  Copperline 1.2.0, `--no-jit`, cycle-exact. volamos 0.25.0 with
+  `--clock-mhz` and `--cache`.
+- **Test material**: 2 s looping 16-bit stereo WAVs (two tones per
+  file, different in the two files) copied to `RAM:` so that no host
+  file system is in the measurement; gains 50% and 80%.
+
+### B4. The floor target: missed, by about a factor of two
+
+Copperline, `machines/bench-020` (68EC020 at 14.19 MHz, 2 MB chip RAM,
+AGA, OS 3.2.2 with its Workbench screen open), `OUTPUT=paula MODE=8
+QUANTUM=20 HOLD=1`, `AriPlay` streams from `RAM:`, 10 s measured
+(`bench/idlecpu 10` beside the players; the streams run about 12.5 s):
+
+| Scenario | Server: mixing took | Mix share over the streams | Machine CPU | Streams |
+| --- | --- | ---: | ---: | --- |
+| One 22,050 Hz stream, gain 50%, 20 ms quanta | 6,459 ms in 13.2 s (48.8%) | 53% | 98.4% | playing, 0 underruns; the server "behind", priority raised to 12, degraded 1 |
+| Two streams (gains 50% and 80%), 20 ms quanta | 5,910 ms in 12.6 s (46.6%) | 51% | saturated | the second stream dropped by the overload policy (8 underruns), the first underruns 15 times |
+
+(`scripts/perf bench:floor-2` repeats the two-stream line with the same
+result, 48.2% and the second stream dropped; the 10 ms, 14-bit and
+44.1 kHz variants are in "B. Server CPU" below.)
+
+**Verdict: missed.** One stream alone costs about half the machine, and
+with two the machine is saturated: the server's own share cannot rise
+above about 50% because nothing is left, the overload policy drops the
+second stream, and the first underruns. Taking the one-stream figure as
+the cost per stream, two streams need about 95–105% of the machine for
+the server alone, against a target of 50%: missed by about a factor of
+two on the current code. The direction of Copperline's error (below)
+does not change this.
+
+What the one-stream figure is made of is in the profile ("Profile", the
+floor scenario): the output stage (`ari_out_s8`) and the mix loop are
+each a third of the server's time, and the clients' own WAV reading
+(`AriPlay`'s `ari_audio_read`, 14% of the machine per stream) is as
+large as the server's mix loop. Two things the target's wording did not
+foresee:
+
+- **The floor's streams are resampled after all.** Paula's period for
+  22,050 Hz gives 22,030 Hz (`AriCtl LIST`: "paula: active, 22030 Hz"),
+  so a 22,050 Hz stream is not at the output's rate and the engine mixes
+  it through the nearest-frame loop (`ari_mix_s16_stereo_nearest`), not
+  the direct one. A rate match within a tenth of a percent (a pitch
+  error no one hears) would use the direct loop.
+- **The quantum.** The Paula output's default is 10 ms blocks; the
+  target names 20 ms quanta, which `QUANTUM=20` gives. The 10 ms figure
+  is taken as a variant.
+
+### G. Copperline's 68020 and chip-RAM timing: the error band
+
+`phase0/copperline-timing.md` bounded the 68030 and 68060 figures; the
+floor needs the same for the 68020 and an A1200's chip RAM. What
+Copperline 1.2.0 does (its `docs/internals/cpu.md`, "68020 timing" and
+"The chip-access phase", and `timing-test/README.md`, "Real A1200
+column"):
+
+- **Instruction times** are the MC68020 User's Manual section 8.2
+  tables: the Cache Case entry when every fetch of the instruction hits
+  the 256-byte instruction cache, the Worst Case entry otherwise, never
+  the Best Case (no execution overlap is modelled). Operand and
+  instruction accesses are billed as they happen on the chip bus, and
+  only the unconsumed part of the table total is added, so a bus wait
+  cannot be hidden by a table entry.
+- **Calibration against a real A1200** (stock 68EC020 at 14.19 MHz,
+  AGA, 2 MB chip, August 2026, a 32-row timing probe read off the
+  machine's own screen): a cached taken `dbra` is 7 clocks when the
+  opcode is longword-aligned and 6 otherwise (the manual's 6 plus a
+  one-clock pipeline refill); `move`, shift, `mulu`, paired-op and
+  divide-under-display rows agree once that clock is accounted for;
+  the chip-read loop and the copper-versus-CPU beam row are exact; chip
+  writes are posted and drain at the port's two-colour-clock cadence; a
+  chip read waits for a colour-clock boundary, a free slot, one colour
+  clock of data return and two more clocks, so about ten clocks from the
+  boundary it starts on against the manual's three. "Every
+  confidently-read row sits within 1% of real hardware." Still open
+  against silicon: composite write-plus-poll rows read 3–7% low
+  (Copperline fast), and the raw interrupt-phase rows a few colour
+  clocks early.
+- **DMA contention** is real and present: the floor was measured with
+  the OS's Workbench screen open, as a user would have it, so bitplane
+  DMA takes its slots from the CPU on every display line, as on the
+  machine. Copperline's per-frame records for the floor profile put the
+  CPU's chip-bus waits at 4.7% of the time (3.1 points the chip port's
+  own turnaround, 1.0 bitplane DMA, 0.5 refresh, audio and copper), the
+  CPU holding 24.8% of the bus slots and bitplane DMA 4.0%: on this
+  machine the mix is bound by instruction time, not by the bus.
+
+A hand count against the manual for the floor's own loop (the direct
+16-bit stereo mix, `ari_mix_s16_stereo` in `core/src/mix.c`, ten
+instructions per frame: `subq.l`, `move.w`, `addq.l`, `muls.w (d16,An)`,
+`add.l Dn,(An)`, `move.w`, `muls.w (d16,An)`, `add.l Dn,(d16,An)`,
+`addq.l`, taken `dbf`) gives 2+2+2+28+6+2+28+7+2+7 = 86 clocks per frame
+per stream with the manual's ideal three-clock bus. volamos (the same
+tables, flat bus, no DMA) bills about 102 (the loop's entry and the
+accumulator clear included), and Copperline on `bench-020` about 121:
+the difference is the four chip-RAM reads and two posted writes per frame
+and the display's DMA, which is what the calibration above covers.
+
+**Band and direction.** For CPU-bound code like the mix loops the
+unmodelled execution overlap makes Copperline read high, by at most the
+9% Phase 0 allowed the 68030 (the 68020's overlap is no larger); the
+open probe rows make it read low by at most 3–7% on code that writes to
+chip RAM and polls, which the output stage into the Paula ring does.
+Taken together the floor figures are read as **−9% / +7%**: one stream's
+48.8% (53% over the streams) is 44–52% (48–57%), two streams about
+95–105% (86–112%). The floor verdict, missed by about a factor of two,
+stands at the favourable end of the band. The same probe rows were
+already within 1% of the silicon, so the band is loose; it is the
+pre-release check on real hardware that will close it.
+
+### A. The mixing kernels under volamos (cycles)
+
+volamos `--clock-mhz` with `--cache` (the 256-byte instruction cache),
+2 s of audio for `mixbench`, 500-pass differences for the others, so
+setup cancels. "68020/14.19" is a flat bus (every access three clocks);
+"68020/14.19 chip" adds `--mem-wait 7,1`: seven extra clocks per data
+read and one per write, Copperline's own no-contention A1200 model
+translated (a read is about ten clocks from the colour-clock boundary
+against three; writes are posted). It is not calibrated against
+Copperline, whose `bench-020` figure for the first row below is 52.0%,
+between the two volamos columns (volamos charges every read in full; on
+the machine many reads overlap the posted write before them and the
+loop's own clocks).
+
+`bench/mixbench`, share of the CPU for 20 ms quanta (worst quantum in
+µs in `build/perf/kernels.json`):
+
+| Configuration | 68020/14.19 | 68020/14.19 chip | 68030/50 | 68060/50 |
+| --- | ---: | ---: | ---: | ---: |
+| 2x s16 stereo 22,050 → 22,050, s16 out (direct: the floor's loop) | 46.0% | 58.3% | 13.0% | 1.7% |
+| 2x s8 mono 22,050 → 22,050, s8 out (direct) | 47.9% | 58.0% | 13.5% | 2.1% |
+| 1x s16 stereo 44,100 → 22,050, s16 out | 59.3% | 71.4% | 16.8% | 3.0% |
+| 2x s16 stereo 44,100 → 22,050, s16 out (the Phase 0 stop condition) | 102.6% | 124.0% | 29.1% | 5.1% |
+| 2x s16 stereo 44,100 → 22,050, s8 truncate | 104.5% | 125.9% | 29.6% | 5.3% |
+| 2x s16 stereo 44,100 → 22,050, s8 TPDF dither | 115.7% | 137.1% | 32.8% | 6.0% |
+| 2x s16 stereo 44,100 → 28,867, Paula 14-bit | 140.1% | 168.4% | 39.7% | 7.0% |
+| 4x s16 stereo 44,100 → 22,050, s16 out | 189.2% | 229.1% | 53.7% | 9.3% |
+
+The 68030 and 68060 columns are the Phase 0 figures again within a
+tenth of a point (`phase0/mixer-bench.md`: 32.5% and 6.2% for the stop
+condition at `-O2` then, 29.1% and 5.1% at `-O3` now).
+
+`bench/enginebench`: the whole engine for one 16-bit stereo stream and
+one output stage, cycles per 441-frame (20 ms) pass and the share of the
+CPU that is:
+
+| Stage, source rate | 68020/14.19 | 68020/14.19 chip | 68030/50 | 68060/50 |
+| --- | ---: | ---: | ---: | ---: |
+| s16, 22,050 (direct) | 109,662 (38.6%) | 135,607 (47.8%) | 109,651 (11.0%) | 16,775 (1.7%) |
+| s8 (Paula 8-bit), 22,050 | 115,478 (40.7%) | 141,483 (49.9%) | 115,467 (11.5%) | 19,041 (1.9%) |
+| s8 with dither, 22,050 | 147,246 (51.9%) | 173,260 (61.0%) | 147,235 (14.7%) | 26,084 (2.6%) |
+| Paula 14-bit, 22,050 | 123,035 (43.4%) | 149,968 (52.8%) | 123,024 (12.3%) | 19,483 (1.9%) |
+| Paula 14-bit calibrated, 22,050 | 133,235 (46.9%) | 166,366 (58.6%) | 133,224 (13.3%) | 21,682 (2.2%) |
+| s16, 44,100 (linear) | 198,673 (70.0%) | 239,068 (84.2%) | 198,662 (19.9%) | 35,443 (3.5%) |
+
+(The 68020 and 68030 cycle counts are the same because both run the
+same MC68020UM tables with no data-cache model on a flat bus; only the
+clock differs.) The engine costs far more than its mix loop: on the flat
+68020 the direct s16 pass is 109,662 cycles, of which volamos's
+`--profile` gives 21,049 to the mix loop, 20,334 to `ari_out_s16` (the
+clip-and-store of 882 samples: 46 cycles each), 10,277 to
+`ari_engine_mix`'s own code, 2,430 to clearing the accumulator, and the
+rest to the ring reads. The output stage is as dear as the mix.
+
+`bench/chmixbench`: the channel mixer of ARI's `ahi.device`
+(`core/src/chmix.c`), 16-bit stereo voices looping a one-second sound at
+44.1 kHz into a 22,050 Hz output, cycles per 20 ms pass and share, per
+voice (from the 4 and 8 voice runs):
+
+| Quality | 68020/14.19 | 68020/14.19 chip | 68030/50 | 68060/50 |
+| --- | ---: | ---: | ---: | ---: |
+| Interpolating (`hifi`) | 124,134 (43.7%) | 150,646 (53.1%) | 124,110 (12.4%) | 21,069 (2.1%) |
+| Nearest frame | 51,150 (18.0%) | 64,841 (22.8%) | 51,129 (5.1%) | 4,733 (0.5%) |
+
+The 68030 figures are Phase 6's (12.4% and 5.1%).
+
+### E. Sizes
+
+`m68k-amigaos-size` on the Release build (`-O3`), bytes:
+
+| Part | text | data | bss | total |
+| --- | ---: | ---: | ---: | ---: |
+| `C:ARI` | 82,052 | 320 | 10,900 | 93,272 |
+| `ari.library` | 5,592 | 0 | 8 | 5,600 |
+| `ahi.device` | 54,044 | 0 | 92 | 54,136 |
+| `ari.audio` | 7,200 | 0 | 12 | 7,212 |
+
+The server has grown 3.1 KB of code since Phase 5 (78,916 then); server
+and library together are 98.9 KB against the 64 KB target, which stays
+open (`phase5.md`, "Memory").
+
+### B. Server CPU (Copperline)
+
+`scripts/perf bench`, `HOLD=1`, the players looping 2 s WAVs from `RAM:`,
+`bench/idlecpu 10` beside them where it could run (on the saturated floor
+machine `idlecpu`'s idler at priority −128 never runs, so there is no
+machine figure: the machine is simply full):
+
+| Scenario | Machine | Server: mixing took | Over the streams | Machine CPU | Output underruns | Streams |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| B4: two 22,050 Hz streams, Paula 8-bit, 20 ms quanta (the floor target) | bench-020 | 7,276 ms in 15.0 s (48.2%) | 52.0% | full | 0 | second dropped (12 underruns), first 14 underruns; degraded 2, priority 12 |
+| One 22,050 Hz stream, Paula 8-bit, 20 ms quanta | bench-020 | 6,459 ms in 13.2 s (48.8%) | 52.9% | 98.4% | 0 | playing, 0 underruns; degraded 1, priority 12 |
+| Two streams, Paula 8-bit, the default 10 ms quanta | bench-020 | 7,222 ms in 14.9 s (48.3%) | 52.0% | full | 1 | second dropped (33), first 44 underruns; priority up to 15 |
+| Two streams, Paula 14-bit, 20 ms quanta | bench-020 | 7,426 ms in 15.0 s (49.2%) | 53.0% | full | 0 | second dropped (18), first 29 underruns; degraded 2 |
+| Two 44.1 kHz streams resampled, Paula 8-bit, 20 ms quanta | bench-020 | 6,429 ms in 15.2 s (42.0%) | 45.3% | full | 0 | second underruns (30), first 35; degraded 2 |
+| B1: three streams (22,050 Hz s16, 11,025 Hz 8-bit mono, 22,050 Hz s16) to Paula 14-bit and null | bench-030 | 5,639 ms in 12.3 s (45.6%) | 49.9% | 67.4% | 0 | all playing, 0 underruns; priority 12 once |
+| B2: one 44.1 kHz stream to the Toccata | toccata-030 | 3,228 ms in 11.3 s (28.4%) | 31.3% | 58.7% | 0 | playing, 0 underruns |
+| B2: one 44.1 kHz stream to the Toccata | toccata-060 | 751 ms in 11.5 s (6.4%) | 7.2% | 27.6% | 0 | playing, 0 underruns |
+| B3: twelve 22,050 Hz streams to Paula (the `failtest` overload) | bench-030 | 15,387 ms in 28.1 s (54.6%) | 56.8% | full | 0 | 5 playing, 4 underrun, 3 dropped (39–61 underruns each); degraded 5, priority 14 |
+
+Against the record: three streams on the 68030/50 were 47.6% of the
+server's time in Phase 5 (45.6% here); one 44.1 kHz stream to the
+Toccata on the 68030/50 took 57–60% of the machine in Phase 4 (58.7%
+here, of which the server's mix is 28–31% and the rest is the player,
+the card's driver and the OS); on the 68060/50 the same is 27.6% of the
+machine, the server's mix 6–7%. On the floor machine the server's share
+is the same whatever is asked of it, about 48–53%: it is what is left
+once the players and the OS have had theirs, which is why the two-stream
+and 14-bit lines do not read higher than the one-stream line, and why
+the resampled 44.1 kHz line reads lower (its players, converting twice
+the data, leave the server less). The floor machine cannot run two
+streams of any kind on this code.
+
+### C. The corpus CPU table
+
+Not rerun; the Phase 6 table stands (`phase6.md`, "Application
+corpus"): on the 68060/50 at 44.1 kHz through ARI's `ahi.device`, Play16
+39.0%, HippoPlayer 46.0%, DeliTracker 45.9%, AmigaAMP 77.7%, and
+AmigaAMP, HippoPlayer and AriPlay at once 79.0% with AmigaAMP silent
+(through `ari.audio` 32.3 / 34.6 / 32.8 / 74.7 / 96.3%; directly on the
+Toccata 18.1 / 19.0 / 17.2 / 57.9%).
+
+### D. Latency
+
+Not rerun; the figures on record: native streams `lattest` (Toccata at
+44.1 kHz 33–37 ms, Paula 8-bit 30–38 ms, Toccata at 22,050 Hz 50–58 ms,
+`phase4.md`), an AHI program through `ari.audio` 57–62 ms on the
+68030/50 and 64–67 ms on the 68060/50, through ARI's `ahi.device` 63–67 ms
+low-level and 41–70 ms through a unit on the 68060/50 (`phase6.md`).
+
+### F. The Phase 6 gaps
+
+Not run (two real low-level programs together through ARI's device, and
+real programs together through Paula); `scripts/perf gaps` is written
+for them.
+
+Caveat on the "over the streams" figures (the second number beside a
+server mix share, e.g. 53% against 48.8%): `scripts/perf` takes the time the
+streams played as the server's run less one second, which is right when the
+players start within the guest's `Wait 1`, and overstates the idle part on the
+slower machines where the players need seconds to open and read their WAV.
+Those figures are approximate; the server's own "mixing took N ms (X%)" line,
+over its whole run, is the one the targets use.
+
+## Profile
+
+Copperline's instruction sampling (`profile.start` with `samples`:
+every retired instruction's PC and cost in colour clocks, plus its
+chip-bus wait), 50 frames (1 s) from the moment the guest script marks
+the scenario running, with the players a few seconds in. Attribution:
+`bench/segs` prints the hunk addresses of the running programs and of
+ARI's libraries (the OS's `Run` names every command "Background CLI",
+so it matches the command's own name); functions come from the
+toolchain's `nm` (statics placed through each object file's globals);
+OS code from the live LVO table Copperline records at a capture's stop,
+so an OS entry is the nearest exported function below the sampled
+address, which inside the ROM's internals is only a locality. A
+capture cannot be stopped from outside in Copperline 1.2.0 (a second
+client, a breakpoint and `wait_ms` all fail to interrupt `continue`),
+so one capture is one machine run, and the server's quit line of a
+profiled run is not recorded. Shares are of the sum of the samples'
+costs. Two cautions on the costs: a sample's cost is whole colour clocks
+(one is 4 CPU clocks on the 68020/14, 14 on the 68030/50), and the sum
+over a capture exceeds the frames' length by 11% on the floor and 14% on
+the 68030/50, so a share is approximate to about that order and short
+instructions weigh more on the 68030/50 than they should. The samples'
+"bus" column is the instruction's bus-cycle time (memory accesses as
+against internal execution), not arbitration: the per-frame records put
+the chip-bus waits of the whole 68030/50 capture at 516 colour clocks in
+3.55 million.
+
+### The floor scenario (bench-020, two 22,050 Hz streams to Paula 8-bit)
+
+Both players running, the server behind. By area:
+
+| Area | Share |
+| --- | ---: |
+| Server: output stage (`ari_out_s8`) | 18.1% |
+| Server: mix loop (`ari_mix_s16_stereo_nearest`) | 16.4% |
+| Server: engine (`ari_engine_mix` itself 9.7%, the accumulator `memset` 2.7%) | 13.1% |
+| Server: main loop, clients, Paula output, protocol | 6.5% |
+| `AriPlay`, first (`ari_audio_read`: the WAV's little-endian words to the ring) | 13.6% |
+| `AriPlay`, second (the same loop, loaded at another address) | 14.6% |
+| `exec.library` (`CopyMem` 6.1%: the ring writes; the rest scheduling, signals, messages) | 10.6% |
+| `timer.device`, `dos.library`, `ram-handler`, the rest of the OS | 7.1% |
+| Idle | none |
+
+The server is 54.5% of the machine; the two clients 28.2%; the OS 17%.
+The machine retired 1.84 million instructions a second, 7.7 clocks each
+on average.
+
+Top functions:
+
+| Module | Function | Share |
+| --- | --- | ---: |
+| ARI | `ari_out_s8` | 18.1% |
+| ARI | `ari_mix_s16_stereo_nearest` | 16.4% |
+| AriPlay (×2) | `ari_audio_read` | 28.2% (13.6 + 14.6) |
+| ARI | `ari_engine_mix` (own code) | 9.7% |
+| exec | `CopyMem` | 6.1% |
+| ARI | `memset` (the accumulator) | 2.7% |
+| exec | scheduler and task switch (nearest symbols `InitStruct`, `Signal`, `Wait`) | about 2.5% |
+| timer.device | its interrupt and request handling | 1.6% |
+| ARI | `main` (the wake loop) | 1.4% |
+| ARI | `task_exists` (the per-client liveness walk) | 1.1% |
+| ARI | `paula_control`, `paula_get_block`, `driver_state`, `op_now`, `server_now_us`, `poll` | 2.9% |
+
+What dominates: three things of about equal size, the 8-bit output
+stage, the nearest-frame mix loop, and the clients' own conversion of
+the WAV to the ring, then the engine's per-pass code. Note what is not
+there: resampling arithmetic (the nearest loop does none), the Paula
+interrupt, the ring. `ari_out_s8` is a loop of two clips and two byte
+stores per frame; on the 68020 it costs as much as the whole mix. The
+engine's own 9.7% is the per-pass walk over the streams and outputs
+(gains, overload accounting, the notifications) for two streams and 50
+passes a second: about 11,000 cycles a pass, a tenth of the pass.
+
+### One 44.1 kHz stream to the Toccata (toccata-030, 68030/50)
+
+By area:
+
+| Area | Share | of which bus cycles |
+| --- | ---: | ---: |
+| Server: output stage (`ari_out_s16`) | 22.1% | 14.8% |
+| Server: mix loop (`ari_mix_s16_stereo`, direct) | 12.8% | 4.4% |
+| Server: engine (`ari_engine_mix` 11.4%, `memset` 1.8%) | 13.2% | 8.1% |
+| Server: AHI host hook, main loop, clients, timing | 6.2% | 2.4% |
+| `AriPlay` (`ari_audio_read`) | 16.7% | 10.4% |
+| Code in RAM that is not ARI's: a four-instruction loop at `$3193b0` (13.1%) and small others | 15.9% | 3.2% |
+| `exec.library` (`CopyMem` 5.7%) | 8.6% | 2.4% |
+| `timer.device` and the rest of the OS | 4.5% | 1.5% |
+| Idle (exec's loop) | none seen |
+
+The server is 54.3% of the capture, the player 16.7%, the OS 13%, and
+16% is code in RAM that is neither (the four-instruction loop at
+`$3193b0`, below `AriPlay`'s hunks, is most likely the card driver or
+the host-file-system handler polling; `bench/segs` names only ARI's own
+code, and this one is open). That is more than `bench/idlecpu`'s 58.7%
+for the whole machine in the same scenario and more than the server's
+own 28–31%: the capture is one second, three seconds after the player
+started, its costs sum to 14% more than its frames, and whatever loop
+that is at `$3193b0` ran in it. The order of the costs is the point of
+the profile, and it is the floor's order again: the output stage
+first, then the mix loop and the engine's own code, then the player's
+conversion, with `ari_out_s16` costing more than the mix loop it
+follows and two thirds of its time in bus cycles (it reads 32-bit
+accumulators and writes 16-bit samples: four accesses a frame; the mix
+loop's bus share is 4.4 of 12.8).
+
+### What the profiles show, in order of size
+
+1. **The output stage.** 18% of the floor machine for 8-bit, 22% of
+   the 68030/50 for 16-bit: in each case as much as or more than the mix
+   loop it follows. The C is a clip and a store per sample; on the 68020
+   GCC's clip is two compare-and-branch pairs around an `asr.l` and the
+   loop runs about 46 cycles a sample. An assembler stage that clips
+   with the manual's cost, writes longwords, and (for Paula) splits the
+   stereo pair once per frame is the first lever, and it must stay
+   bit-identical (the golden vectors cover the stages).
+2. **The clients' WAV reading.** `AriPlay`'s `ari_audio_read` costs
+   14% of the floor machine per stream, as much as the server mixes it
+   for. It is ARI's own tool and the floor target's "half for the
+   programs" is meant for the program that makes the sound; a tool that
+   converts little-endian words one at a time with a C loop is not that
+   program. A word-swap loop in assembler, or reading straight into the
+   ring, cuts it; a program that writes native frames pays only the
+   `CopyMem`.
+3. **The mix loop**, 16% (floor) and 13% (68030/50 at 44.1 kHz): the
+   known lever (`optimisation.md`, assembler for the loops), smaller
+   than the first two on both machines. On the floor it is the
+   nearest-frame loop because of the 22,030 Hz period rounding; the
+   direct loop would be cheaper still.
+4. **The engine's own per-pass code**, 10–11%: `ari_engine_mix` walks
+   outputs, streams, gains, overload and notifications on every pass.
+   Fewer passes (20 ms quanta already halve it against 10 ms) and a
+   leaner walk.
+5. **`CopyMem`**, 6%, the ring writes and reads through exec; and the
+   OS's scheduling at about 3%.
+
+## Not done
+
+- The heavy corpus case on the 68060/50 (`scripts/perf
+  profile:corpus-device-all` and the `-amp`, `-hip` and `corpus-audio-*`
+  cases, written but not run; on the 68060 a frame may hold more
+  instructions than the sampler's 262,144-record buffer, which the
+  `samples_dropped` count will show), the two Phase 6 gaps
+  (`scripts/perf gaps`, written but not run), latency (`scripts/perf
+  latency` runs `scripts/lattest`), and the corpus CPU table (not to be
+  rerun: Phase 6's stands).
+- Naming the loop at `$3193b0` in the Toccata profile (`bench/segs`
+  could take the card driver's and the handlers' names once their
+  seglists are found).
+- The pre-release check of the floor figures on a real A1200.
