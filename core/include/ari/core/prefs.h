@@ -13,7 +13,7 @@
  *   ENV:ARI/Settings   the server's settings, its own keywords:
  *                        OUTPUT ahi:0x000A0003,44100
  *                        OUTPUT paula
- *                        RATE 22050   QUANTUM 10   HOLD 3   DITHER YES
+ *                        RATE 22050   QUANTUM 10   HOLD 3   DITHER YES   RATESNAP YES
  *                        MODE 14      AHEAD 2      PRECEDENCE -90
  *                      OUTPUT lines in order; the first is the default.
  *   ENV:ARI/Streams    settings kept per stream name:
@@ -65,6 +65,7 @@
 #define ARI_PREF_HOLD       (1u << 4)
 #define ARI_PREF_PRECEDENCE (1u << 5)
 #define ARI_PREF_DITHER     (1u << 6)
+#define ARI_PREF_RATESNAP   (1u << 7)
 
 struct ari_prefs_stream {
     char name[ARI_NAME_LEN];
@@ -83,7 +84,7 @@ struct ari_prefs_unit {
 struct ari_prefs {
     /* Settings */
     uint32_t have;
-    uint32_t rate, quantum_ms, mode, ahead, hold_s, dither;
+    uint32_t rate, quantum_ms, mode, ahead, hold_s, dither, ratesnap;
     int32_t precedence;
     uint32_t n_outputs;
     char output[ARI_PREFS_OUTPUTS][ARI_PREFS_SPEC_LEN];

@@ -73,6 +73,17 @@ static void test_units(void)
     CHECK(units("") == 0 && p.unit[3].have == 0);
 }
 
+static void test_ratesnap_pref(void)
+{
+    ari_prefs_init(&p);
+    CHECK(settings("RATESNAP yes\n") == 0 && p.ratesnap == 1 && p.have == ARI_PREF_RATESNAP);
+    CHECK(settings("RATESNAP=off\n") == 0 && p.ratesnap == 0 && p.have == ARI_PREF_RATESNAP);
+    CHECK(settings("RATESNAP maybe\nHOLD 2\n") == 1);
+    CHECK(strcmp(err, "RATESNAP is YES or NO") == 0);
+    CHECK(p.have == ARI_PREF_HOLD && p.ratesnap == 0);
+    CHECK(settings("") == 0 && p.have == 0);
+}
+
 static void test_settings(void)
 {
     ari_prefs_init(&p);
@@ -268,6 +279,7 @@ static void test_bool(void)
 int main(void)
 {
     test_settings();
+    test_ratesnap_pref();
     test_units();
     test_bool();
     test_gain();

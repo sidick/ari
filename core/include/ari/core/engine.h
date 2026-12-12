@@ -65,6 +65,10 @@
 #define ARI_EV_STATE    (1u << 3)
 #define ARI_EV_QUIT     (1u << 4)
 
+/* A stream whose rate is within this of its output's (16.16 of a frame, about
+ * 0.2%) plays at the output's rate when the output's snap is on. */
+#define ARI_SNAP_TOL    131
+
 #define ARI_GAIN_MAX    32767
 #define ARI_PAN_MAX     4096
 #define ARI_RATE_MIN    4000
@@ -137,6 +141,7 @@ struct ari_output {
     uint32_t latency_frames;    /* latency_us at the output's rate */
     uint16_t gain;
     uint8_t mute, dither;       /* dither: TPDF on 8-bit output */
+    uint8_t snap;               /* ari_output_set_ratesnap() */
     uint16_t peak_l, peak_r;
     uint32_t dither_state;
     /* 14-bit calibration, left and right (ari_paula_cal_table()); set by
@@ -188,6 +193,12 @@ struct ari_output *ari_engine_add_output(struct ari_engine *e, const char *name,
                                          uint32_t state,
                                          const struct ari_output_info *info);
 int ari_engine_remove_output(struct ari_engine *e, struct ari_output *o);
+/* Rate snap (the RATESNAP setting): streams within about 0.2% of the output's
+ * rate play at the output's rate, without resampling, as AHI's
+ * AHIpaulaFakeMixFreq does for Paula. Off by default. Applies to the streams
+ * playing now as well. */
+void ari_output_set_ratesnap(struct ari_engine *e, struct ari_output *o, int on);
+
 /* A running output's hardware state changed (ARI_ST_ACTIVE, _STANDBY,
  * _RELEASED, _TAKEN), with a reason for ARIA_Reason (may be NULL). Posts a
  * state event for the output, and for each of its streams whose reported

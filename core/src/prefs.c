@@ -300,6 +300,15 @@ static int setting(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n, char
         p->have |= ARI_PREF_DITHER;
         return 1;
     }
+    if (same(w[0], "RATESNAP")) {
+        if (!ari_prefs_parse_bool(w[1], &b)) {
+            set_err(err, "RATESNAP is YES or NO");
+            return 0;
+        }
+        p->ratesnap = b;
+        p->have |= ARI_PREF_RATESNAP;
+        return 1;
+    }
     if (same(w[0], "RATE")) {
         if (!parse_int(w[1], ARI_RATE_MIN, ARI_RATE_MAX, &v))
             goto range;

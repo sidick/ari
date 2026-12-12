@@ -64,8 +64,8 @@ MUTE=NO`): a stream opened with that `ARIA_Name`, or without a name by an
 owner of that name, gets them unless it gave its own `ARIA_Gain` or
 `ARIA_Mute`. Names match ignoring case, by their first 31 characters. The format is in
 `core/include/ari/core/prefs.h` and the user guide. The server watches
-both files: stream settings apply to streams opened afterwards, `HOLD`
-and `DITHER` at once, the rest at the next start.
+both files: stream settings apply to streams opened afterwards, `HOLD`,
+`DITHER` and `RATESNAP` at once, the rest at the next start.
 
 **Outputs that fail.** An `OUTPUT` that cannot be opened stays listed as
 an output in `ARIS_FAILED` or `ARIS_REFUSED` with `ARIA_Reason`, and the

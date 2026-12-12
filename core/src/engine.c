@@ -43,9 +43,26 @@ static void copy_name(char *dst, const char *src)
     dst[i] = 0;
 }
 
-static uint32_t step_for(uint32_t src_rate, uint32_t out_rate)
+/* Source frames a frame of the output: 16.16. With the output's snap on, a
+ * step within ARI_SNAP_TOL (about 0.2%) of 1.0 is 1.0: the stream plays at the
+ * output's rate, a hair off pitch, and takes the direct loop. */
+static uint32_t step_for(uint32_t src_rate, const struct ari_output *o)
 {
-    return (uint32_t)(((uint64_t)src_rate << 16) / out_rate);
+    uint32_t step = (uint32_t)(((uint64_t)src_rate << 16) / o->rate);
+
+    if (o->snap && step + ARI_SNAP_TOL >= 0x10000 && step <= 0x10000 + ARI_SNAP_TOL)
+        step = 0x10000;
+    return step;
+}
+
+/* The larger of the stream's step with snap and without, so a ring sized for
+ * one fits the other when RATESNAP is switched while it plays. */
+static uint32_t wide_step(uint32_t src_rate, const struct ari_output *o)
+{
+    uint32_t exact = (uint32_t)(((uint64_t)src_rate << 16) / o->rate);
+
+    return exact > 0x10000 && exact <= 0x10000 + ARI_SNAP_TOL ? exact
+         : exact < 0x10000 && exact + ARI_SNAP_TOL >= 0x10000 ? 0x10000 : exact;
 }
 
 static enum mode stream_mode(const struct ari_stream *s)
@@ -459,7 +476,7 @@ struct ari_stream *ari_engine_open_stream(struct ari_engine *e,
     s->format = p->format;
     s->rate = p->rate;
     s->frame_size = fs;
-    s->step = step_for(p->rate, o->rate);
+    s->step = step_for(p->rate, o);
     s->gain = (uint16_t)p->gain;
     s->pan = (int16_t)p->pan;
     s->mute = (uint8_t)(p->mute != 0);
@@ -472,7 +489,7 @@ struct ari_stream *ari_engine_open_stream(struct ari_engine *e,
     /* The ring holds the requested time, and at least two worst passes so
      * a pass can always be met by a client that keeps it above the
      * watermark. */
-    need = (worst_needed(s->step, o->quantum) + 1) * fs;
+    need = (worst_needed(wide_step(p->rate, o), o->quantum) + 1) * fs;
     bytes = p->buffer_ms ? (uint32_t)((uint64_t)p->rate * p->buffer_ms / 1000) * fs
                          : (uint32_t)((uint64_t)p->rate * o->quantum * 2 / o->rate) * fs;
     if (bytes < 2 * need)
@@ -958,16 +975,16 @@ static int32_t move_stream(struct ari_engine *e, struct ari_stream *s, uint32_t 
         return ARI_E_NOOUTPUT;
     if (o == old)
         return ARI_E_OK;
-    step = step_for(s->rate, o->rate);
+    step = step_for(s->rate, o);
     /* The ring was sized for the old output's quantum; refuse a move that
      * could never be met by it. */
-    if ((worst_needed(step, o->quantum) + 1) * s->frame_size * 2 > s->ring->size)
+    if ((worst_needed(wide_step(s->rate, o), o->quantum) + 1) * s->frame_size * 2 > s->ring->size)
         return ARI_E_FORMAT;
     s->out = o;
     s->step = step;
     if (!ensure_scratch(e, s)) {
         s->out = old;
-        s->step = step_for(s->rate, old->rate);
+        s->step = step_for(s->rate, old);
         return ARI_E_NOMEM;
     }
     s->frac = 0;
@@ -975,6 +992,32 @@ static int32_t move_stream(struct ari_engine *e, struct ari_stream *s, uint32_t 
     apply_drops(e, old);
     apply_drops(e, o);
     return ARI_E_OK;
+}
+
+void ari_output_set_ratesnap(struct ari_engine *e, struct ari_output *o, int on)
+{
+    struct ari_stream *s;
+
+    on = on != 0;
+    if (o->snap == on)
+        return;
+    o->snap = (uint8_t)on;
+    for (s = e->streams; s; s = s->next) {
+        uint32_t step, was = s->step;
+
+        if (s->out != o)
+            continue;
+        step = step_for(s->rate, o);
+        if (step == was)
+            continue;
+        /* The ring was sized for the old step; keep it if the new one
+         * would not fit (the change is under a fifth of a percent). */
+        if ((worst_needed(step, o->quantum) + 1) * s->frame_size * 2 > s->ring->size)
+            continue;
+        s->step = step;
+        if (!ensure_scratch(e, s))
+            s->step = was;
+    }
 }
 
 int32_t ari_engine_set(struct ari_engine *e, uint32_t id, uint32_t tag, uint32_t v)

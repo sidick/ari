@@ -26,3 +26,8 @@ OUTPUT paula
 #AHEAD 2
 #PRECEDENCE -90
 #DITHER NO
+
+# Play a stream within 0.2% of an output's rate at exactly that rate, with
+# no resampling (Paula's 22,030 Hz for a 22,050 Hz stream): cheaper, and
+# 0.09% slow.
+#RATESNAP NO

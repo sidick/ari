@@ -25,8 +25,8 @@ file is reported (`only the first 4096 bytes are read`).
 ## Settings
 
 Each line is one of the server's keywords and a value, the same keywords
-as on its command line, with two differences: `DITHER` is a switch on
-the command line but takes `YES` or `NO` in the file, and `FILE` is a
+as on its command line, with two differences: `DITHER` and `RATESNAP` are
+switches on the command line but take `YES` or `NO` in the file, and `FILE` is a
 command-line keyword only; in the file, name the file output's file
 after a colon, `OUTPUT file:path`. Anything given on the command line
 overrides the file.
@@ -41,6 +41,15 @@ overrides the file.
 | `AHEAD n` | `2` | Paula blocks mixed ahead, 1 to 7 |
 | `PRECEDENCE n` | `-90` | ARI's `audio.device` precedence, -128 to 127 |
 | `DITHER YES` or `NO` | `NO` | Dither Paula's 8-bit output |
+| `RATESNAP YES` or `NO` | `NO` | Play a stream within 0.2% of an output's rate at exactly that rate (see below) |
+
+`RATESNAP` exists because Paula cannot make exactly 22,050 Hz: its period
+rounds to 22,030 Hz, so a stream at 22,050 Hz is resampled, which costs
+about three times as much as playing it as it is. With `RATESNAP YES` a
+stream whose rate is within 0.2% of its output's plays at the output's
+rate, with no resampling: it is 0.09% slow on Paula (under 2 cents, below
+what anyone hears), and much cheaper on a slow machine. It is the same
+choice as AHI's `AHIpaulaFakeMixFreq`. Off, every rate is exact.
 
 `OUTPUT` lines are taken in order and the first is the default output;
 up to eight. The output specs are those described in
@@ -155,7 +164,7 @@ The server watches both files and reads them again when they change:
   a program allocates audio, not by the server.
 - `Streams` applies to streams opened from then on. Streams already
   playing keep their settings.
-- `HOLD` and `DITHER` apply at once, unless they were given on the
+- `HOLD`, `DITHER` and `RATESNAP` apply at once, unless they were given on the
   server's command line, which always wins.
 - `OUTPUT`, `RATE`, `QUANTUM`, `MODE`, `AHEAD` and `PRECEDENCE` shape
   the outputs, which are opened once. They apply at the next start; the

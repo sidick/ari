@@ -682,8 +682,84 @@ static void test_engine_master(void)
     ari_engine_free(&e, 1);
 }
 
+/* Rate snap: a 22,050 Hz stream on Paula's 22,030 Hz output is resampled
+ * by default and plays at the output's rate, through the direct loop, with
+ * the output's snap on. */
+static void test_ratesnap(void)
+{
+    struct ari_engine e;
+    struct ari_output *o, *o2;
+    struct ari_stream *s;
+    struct ari_stream_params p;
+    static int16_t src[500 * 2], out[440 * 2];
+    uint32_t i;
+    int ok = 1;
+    int32_t err;
+
+    for (i = 0; i < 500; i++) {
+        src[2 * i] = (int16_t)i;
+        src[2 * i + 1] = (int16_t)-(int32_t)i;
+    }
+    ari_engine_init(&e, &ops);
+    o = add_out(&e, 22030, 440);
+    o2 = add_out(&e, 22050, 440);
+    p = params(ARI_FMT_S16_STEREO, 22050);
+    s = ari_engine_open_stream(&e, &p, &err);
+    CHECK(o && o2 && s && s->out == o);
+    CHECK(s->step != 0x10000);                      /* resampled by default */
+
+    ari_output_set_ratesnap(&e, o, 1);
+    CHECK(s->step == 0x10000);                      /* within 0.2%: direct */
+    ari_output_set_ratesnap(&e, o, 0);
+    CHECK(s->step != 0x10000);
+    ari_output_set_ratesnap(&e, o, 1);
+
+    /* One pass: the source frames come out as they are. */
+    CHECK(ari_ring_write(s->ring, (const uint8_t *)src, sizeof(src)) == sizeof(src));
+    mix_into(&e, o, out);
+    for (i = 0; i < 440; i++)
+        if (out[2 * i] != (int16_t)i || out[2 * i + 1] != (int16_t)-(int32_t)i)
+            ok = 0;
+    CHECK(ok);
+    CHECK(s->position == 440);
+
+    /* Moving it to an output with snap off resamples again, and one at
+     * exactly its rate is direct either way. */
+    CHECK(ari_engine_set(&e, s->id, ARI_A_OUTPUT, o2->id) == ARI_E_OK);
+    CHECK(s->out == o2 && s->step == 0x10000);
+    ari_output_set_ratesnap(&e, o2, 1);
+    CHECK(s->step == 0x10000);
+    CHECK(ari_engine_set(&e, s->id, ARI_A_OUTPUT, o->id) == ARI_E_OK);
+    CHECK(s->step == 0x10000);                      /* o has snap on */
+    ari_output_set_ratesnap(&e, o, 0);
+    CHECK(s->step != 0x10000);
+
+    /* Opened with snap on, then snap off: the ring fits the exact step too. */
+    ari_output_set_ratesnap(&e, o, 1);
+    p = params(ARI_FMT_S16_STEREO, 22050);
+    {
+        struct ari_stream *t = ari_engine_open_stream(&e, &p, &err);
+
+        CHECK(t && t->step == 0x10000);
+        ari_output_set_ratesnap(&e, o, 0);
+        CHECK(t->step != 0x10000);
+        CHECK(ari_engine_set(&e, t->id, ARI_A_OUTPUT, o2->id) == ARI_E_OK);
+    }
+
+    /* A stream well away from the output's rate (2%) is never snapped. */
+    p = params(ARI_FMT_S16_STEREO, 22500);
+    ari_output_set_ratesnap(&e, o, 1);
+    {
+        struct ari_stream *far = ari_engine_open_stream(&e, &p, &err);
+
+        CHECK(far && far->rate == 22500 && far->step != 0x10000);
+    }
+    ari_engine_free(&e, 1);
+}
+
 int main(void)
 {
+    test_ratesnap();
     test_engine_model();
     test_engine_wrap();
     test_engine_drain();

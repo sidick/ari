@@ -7,14 +7,14 @@ controls everything; and `AriPlay`, a player for sound files.
 
 ```
 ARI OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,
-    PRECEDENCE/N,DITHER/S
+    PRECEDENCE/N,DITHER/S,RATESNAP/S
 ```
 
 The server is one program; a second copy says `ARI: already running`
 and quits. Its keywords are those of the `Settings` file in the
 [Settings Reference](Settings-Reference.md), and a keyword on the command
-line overrides the file. `FILE` names the file output's file; `DITHER` is
-a switch. `OUTPUT` may be given several times, one output each; see
+line overrides the file. `FILE` names the file output's file; `DITHER` and
+`RATESNAP` are switches. `OUTPUT` may be given several times, one output each; see
 [Outputs](Outputs.md).
 
 ### Starting

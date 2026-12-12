@@ -7,6 +7,7 @@
  *
  *   ARI [OUTPUT=paula|null|file|ahi:MODEID ...] [RATE=hz] [QUANTUM=ms]
  *       [FILE=path] [MODE=8|14] [AHEAD=blocks] [HOLD=s] [PRECEDENCE=n] [DITHER]
+ *       [RATESNAP]
  *
  * One output for each OUTPUT given, the first being the default (Paula
  * alone if none is), all at RATE (default 22050 Hz). A hosted AHI driver
@@ -16,7 +17,9 @@
  *
  * Paula: MODE 14 (four channels) or 8 (two), AHEAD blocks mixed ahead
  * (default 2; each block is QUANTUM, default 10 ms), the audio.device
- * PRECEDENCE (default -90), DITHER for 8-bit output.
+ * PRECEDENCE (default -90), DITHER for 8-bit output. RATESNAP: a stream within
+ * 0.2% of its output's rate plays at the output's rate (Paula cannot make
+ * 22,050 Hz, only 22,030), without resampling.
  *
  * Owns the public port "ARI", mixes its clients' streams for its outputs,
  * and runs until Ctrl-C (refused while streams are open) or a QUIT
@@ -45,9 +48,9 @@
 static const char version[] __attribute__((used)) =
     "$VER: ARI " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
-#define TEMPLATE "OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N,DITHER/S"
+#define TEMPLATE "OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N,DITHER/S,RATESNAP/S"
 enum { ARG_OUTPUT, ARG_RATE, ARG_QUANTUM, ARG_FILE, ARG_MODE, ARG_AHEAD, ARG_HOLD,
-       ARG_PRECEDENCE, ARG_DITHER, ARG_COUNT };
+       ARG_PRECEDENCE, ARG_DITHER, ARG_RATESNAP, ARG_COUNT };
 
 
 struct Device *TimerBase;
@@ -64,8 +67,8 @@ ULONG server_hold_s = 3;
 static struct {
     ULONG rate, quantum_ms;
     const char *file;
-    UBYTE dither;
-} cfg = { 22050, 0, NULL, 0 };
+    UBYTE dither, snap;
+} cfg = { 22050, 0, NULL, 0, 0 };
 
 #define PREFS_SETTINGS  "ENV:ARI/Settings"
 #define PREFS_STREAMS   "ENV:ARI/Streams"
@@ -409,6 +412,7 @@ static int apply_settings(LONG *args)
                    : p->have & ARI_PREF_QUANTUM ? p->quantum_ms : 0;
     cfg.file = (const char *)args[ARG_FILE];
     cfg.dither = args[ARG_DITHER] || (p->have & ARI_PREF_DITHER && p->dither);
+    cfg.snap = args[ARG_RATESNAP] || (p->have & ARI_PREF_RATESNAP && p->ratesnap);
     if (args[ARG_MODE])
         server_paula.mode = *(ULONG *)args[ARG_MODE];
     else if (p->have & ARI_PREF_MODE)
@@ -461,7 +465,7 @@ static int outputs_differ(const struct ari_prefs *a, const struct ari_prefs *b, 
 }
 
 /* A prefs file changed: streams' settings apply to streams opened from
- * now on, HOLD and DITHER at once (unless given on the command line), the
+ * now on, HOLD, DITHER and RATESNAP at once (unless given on the command line), the
  * rest at the next start. */
 static void prefs_changed(LONG *args)
 {
@@ -475,6 +479,10 @@ static void prefs_changed(LONG *args)
         for (i = 0; i < srv.n_outputs; i++)
             srv.outputs[i].out->dither = srv.prefs.have & ARI_PREF_DITHER &&
                                          srv.prefs.dither;
+    if (!args[ARG_RATESNAP])
+        for (i = 0; i < srv.n_outputs; i++)
+            ari_output_set_ratesnap(&srv.engine, srv.outputs[i].out,
+                                    srv.prefs.have & ARI_PREF_RATESNAP && srv.prefs.ratesnap);
     if (outputs_differ(&srv.prefs, &prefs_shown, args)) {
         if (outputs_differ(&srv.prefs, &prefs_started, args))
             PutStr((STRPTR)"ARI: " PREFS_SETTINGS ": outputs, RATE, QUANTUM, MODE, AHEAD "
@@ -610,6 +618,7 @@ static int open_output(const char *spec)
     srv.n_outputs++;
     so->started = 1;
     so->out->dither = cfg.dither;
+    so->out->snap = cfg.snap;
     if (info.layout == ARI_OUT_PAULA14)
         load_calibration(so->out);
     driver_state(&srv, so);

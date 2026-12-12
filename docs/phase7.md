@@ -562,3 +562,28 @@ rate only. Everything else in the list (the nearest-frame loop in
 assembler, the engine's per-pass code, the accumulator clear, packed byte
 stores in the 8-bit stage) is bit-identical work and continues either way.
 
+### 4. RATESNAP: the rate tolerance, as a setting (decided)
+
+AHI's Paula driver resamples exactly by default and offers the other choice
+as `AHIpaulaFakeMixFreq` (read from its driver source, not copied). Simon
+chose the same for ARI: **exact by default**, a `RATESNAP YES` setting (or the
+server's `RATESNAP` switch) as the opt-in, revisitable later. With it on, a
+stream within 0.2% of its output's rate (`ARI_SNAP_TOL`) plays at the output's
+rate through the direct loop. It applies to the streams playing now as well
+as new ones, live from `ENV:ARI/Settings` like `DITHER`, per output.
+
+Floor scenario in Copperline (bench-020, 20 ms quanta, assembler loops):
+
+| | exact (default) | RATESNAP |
+| --- | ---: | ---: |
+| one stream, server mix | 61.0% | 40.4% (CPU otherwise idle 74%) |
+| two streams, server mix | 54.9% | 53.6% |
+
+One stream is now inside the floor target's half of the CPU. With two the
+server's own figure barely moves because the machine is saturated by the
+two AriPlay clients (their WAV-to-ring conversion costs as much as the
+server's mix), so the clients, not the mixer, underrun; that is the test
+player, not a server cost. Tests: `test_ratesnap` (engine: default exact,
+live on and off, moves between outputs, a stream 2% away never snaps) and
+`test_ratesnap_pref`; `itest`, `paulatest`, `devtest` unchanged.
+
