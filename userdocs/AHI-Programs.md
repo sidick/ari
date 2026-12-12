@@ -188,4 +188,12 @@ program is a stream of its own: in a test of six programs at once on a
 
 If the server quits while an AHI program plays (`AriCtl QUIT FORCE`),
 the program carries on unheard until it stops by itself; the machine is
-not disturbed.
+not disturbed. ARI's `ahi.device` starts the server again the next time
+a program that has a unit open writes to it, or opens one.
+
+AmigaOS closes nothing for a program that ends without freeing its audio
+or closing its unit. ARI's device notices the program has gone and stops
+its sound; the few kilobytes it held stay until you restart, as they
+would for any program that leaves a device open. A program started
+from a Shell with no `Run` is the Shell's task, so its end is noticed when
+the Shell runs another command.

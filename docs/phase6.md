@@ -271,6 +271,40 @@ keeps AHI: `AHI-Programs.md` is rewritten, with what the device does not
 do; `Installation.md`, `Settings-Reference.md` (Units), the index, the
 FAQ and the Shell and Outputs pages follow.
 
+### M6.7: the device's failure cases
+
+`scripts/devfail` on `bench-030` (no AHI), each case leaving the machine
+running:
+
+- **The server quits** (`AriCtl QUIT FORCE`) under a low-level program
+  and under a device-unit program, both playing: both finish normally,
+  unheard once the server has gone; a program started afterwards starts
+  the server again and plays.
+- **The server quits between a program opening a unit and its first
+  write**: the write starts the server again and plays. Opening a stream
+  now starts the server if it is not running, for a unit open for hours
+  and for a low-level program between allocating and playing.
+- **A program exits without `AHI_FreeAudio()` or `CloseDevice()`**, with
+  its sound looping or a write in flight: nothing on AmigaOS frees
+  either, and the device's task for it would mix for nobody for ever, with
+  its stream in the server. Each puller now looks each second or so at
+  whether the program that allocated or opened is still there (its task
+  in exec's lists, and the Shell command's seglist where it is a Shell
+  command's, as the server's client check does), and when it is gone
+  closes its stream and ends. For a unit the requests in flight are
+  dropped without a reply: their reply ports went with the program. The
+  memory stays, marked, for a close that another task may still make
+  (about 26 KB a program that left). The test runs the leavers from
+  `Run`: a Shell command is the Shell's own task, whose end can only be
+  seen when the next command is loaded somewhere else, so a command that
+  leaves is reaped when that happens, and otherwise stays until the Shell
+  does. A program that changes its name with `SetProgramName()` is not
+  taken for gone, as it would be by the server's client check (that
+  would stop its music).
+- **No server installed** (`C:ARI` missing), and **no `ari.library`**:
+  `AHI_AllocAudio()` returns NULL and a unit does not open, with the
+  programs' usual messages and no crash.
+
 ## Application corpus
 
 `scripts/corpusdev [MACHINE]`, by default on `machines/corpus-060` (the
@@ -679,7 +713,7 @@ items that touch AHI are restated here.
 | The latency and CPU targets fixed in Phase 0 are met on the stated machine | Latency through ARI's device 63 to 67 ms low-level and 41 to 70 ms for a unit on the 68060/50 (target 80 ms through `ari.audio`; `ari.audio` 64 to 67). CPU: ARI's device costs 3 to 13 points more than `ari.audio` (AmigaAMP 78%, HippoPlayer 46%, Play16 39%, DeliTracker 46%) | Latency met. CPU: the Phase 5 memory target is still open, and the three real programs at once do not fit; tuning is deferred (`optimisation.md`) |
 | The differential against stock AHI passes for the corpus at the fixed threshold | `corpusdev`: Play16, HippoPlayer, DeliTracker with AHI-NotePlayer and AmigaAMP through ARI's own device are identical to stock AHI direct to the Toccata (after two fixes the corpus found); `corpustest` for `ari.audio` | Passes for the four programs. The corpus has no AHI game and no SDL port; the search is recorded above |
 | An `audio.device` program can take Paula while the server is idle and the server gets it back; the release control frees Paula on demand | `paulatest` (Phase 2) | Done under emulation |
-| The failure cases listed under Testing leave the machine running and the remaining streams playing | `failtest`, `soaktest` (Phase 5); for the device: on-demand start of the server, the server quitting under a playing program (as `ari.audio`'s) | Done for the server and `ari.audio`. For ARI's device only the on-demand start and an unknown mode ID are tested; a server that quits under a playing program, a unit opened with no server installed and a client that exits holding a unit are not |
+| The failure cases listed under Testing leave the machine running and the remaining streams playing | `failtest`, `soaktest` (Phase 5); `devfail` for ARI's device: the server quitting under playing programs and between open and write, programs that leave holding an allocation or a unit, no server installed, no `ari.library` | Done under emulation |
 | Everything the mixer window can do is done by the test suite through the control library alone | Phase 5 | Done |
 | The core passes its tests unchanged on a little-endian 64-bit host | `ctest --preset host` | Done |
 | (Phase 6) The installer installs ARI's device with no AHI, asks where AHI is, restores AHI on deinstall and never touches AHI installed over ARI's | `installtest` on `install-030`, every path | Done under emulation |
@@ -694,12 +728,9 @@ items that touch AHI are restated here.
   whether to document a limit, is for the tuning phase (`optimisation.md`
   has the figures and leads).
 - An AHI game and an SDL port for the corpus: none found.
-- The device's failure cases listed in the table.
 
 ## Next
 
-1. The device's failure cases (server quitting under a playing program,
-   no server installed, a client that exits holding a unit), and two real
-   low-level programs together, and the real programs through Paula
-   together.
+1. Two real low-level programs together, and the real programs through
+   Paula together.
 2. Tuning (`optimisation.md`), once Simon decides to start it.

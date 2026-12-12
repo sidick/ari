@@ -1,0 +1,176 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The failure cases of ARI's own ahi.device (docs/phase6.md) on a Copperline
+# machine with no AHI (default bench-030), each leaving the machine running:
+# - the server quits (AriCtl QUIT FORCE) under a low-level program and
+#   under a device-unit program that are playing: both carry on unheard and
+#   finish normally; a program started afterwards starts the server again
+#   and plays;
+# - the server quits between a program opening a unit and its first write:
+#   the write starts the server again and plays;
+# - programs that exit holding an allocation, or a unit with a write in
+#   flight, without FreeAudio() or CloseDevice(): the device's tasks notice
+#   the program has gone, and their streams leave the server within a few
+#   seconds; devices still work for the next program;
+# - the server not installed (C:ARI missing), or ari.library missing too:
+#   AHI_AllocAudio() and OpenDevice() of a unit fail cleanly.
+#
+# (The programs that leave run from a Run of their own: a Shell command is
+# the Shell's task, which outlives it, so its end is seen only when the
+# next command is loaded somewhere else, which a test cannot depend on.)
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/devfail [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+mkdir -p "$run"
+
+C=ARI:amiga/ahi/ahiclient
+# Each program runs from a script of its own, which redirects its output
+# (a Run's redirection is the Run command's, not the program's), and says
+# how it ended.
+prog() {    # NAME COMMAND...
+    n=$1; shift
+    echo "$C $* >ARI:run/f-$n.txt" > "$run/f-$n.sh"
+    echo "Echo >>ARI:run/f-$n.txt \"rc=\$RC\"" >> "$run/f-$n.sh"
+}
+prog ll play 00480001 22050 8 1
+prog dev dev 0 22050 8 2
+prog late devlate 0 22050 5
+prog lv1 leave lowlevel 00480001 22050 6
+prog lv2 leave unit 0 22050 7
+prog after1 play 00480001 22050 2 3
+prog after2 dev 0 22050 2 4
+prog after3 play 00480001 22050 2 8
+prog after4 dev 0 22050 2 9
+prog ns1 play 00480001 22050 1 5
+prog ns2 dev 0 22050 1 6
+prog ns3 play 00480001 22050 1 10
+prog ns4 dev 0 22050 1 11
+
+cat > "$run/devfail" <<EOF2
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Copy ARI:amiga/ahi/ahi.device DEVS: QUIET
+Copy ARI:amiga/server/ARI C: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+MakeDir ENV:ARI
+Echo "OUTPUT null" >ENV:ARI/Settings
+Echo "== quit"
+Run >NIL: Execute ARI:run/f-ll.sh
+Run >NIL: Execute ARI:run/f-dev.sh
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+Echo "== quitting"
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 12
+Echo "== after quit"
+Type ARI:run/f-ll.txt
+Type ARI:run/f-dev.txt
+Echo "== restart"
+Execute ARI:run/f-after1.sh
+Execute ARI:run/f-after2.sh
+ARI:amiga/tools/AriCtl LIST
+Echo "== late"
+Run >NIL: Execute ARI:run/f-late.sh
+Wait 1
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 10
+Type ARI:run/f-late.txt
+ARI:amiga/tools/AriCtl LIST
+Echo "== leavers"
+Run >NIL: Execute ARI:run/f-lv1.sh
+Run >NIL: Execute ARI:run/f-lv2.sh
+Wait 1
+ARI:amiga/tools/AriCtl LIST
+Wait 8
+Echo "== gone"
+ARI:amiga/tools/AriCtl LIST
+Execute ARI:run/f-after3.sh
+Execute ARI:run/f-after4.sh
+Echo "== still works"
+Type ARI:run/f-after3.txt
+Type ARI:run/f-after4.txt
+ARI:amiga/tools/AriCtl QUIT FORCE
+Wait 3
+Echo "== no server"
+Rename C:ARI C:ARI.away
+Execute ARI:run/f-ns1.sh
+Execute ARI:run/f-ns2.sh
+Type ARI:run/f-ns1.txt
+Type ARI:run/f-ns2.txt
+Echo "== no library"
+Rename LIBS:ari.library LIBS:ari.library.away
+Avail FLUSH >NIL:
+Execute ARI:run/f-ns3.sh
+Execute ARI:run/f-ns4.sh
+Type ARI:run/f-ns3.txt
+Type ARI:run/f-ns4.txt
+Rename LIBS:ari.library.away LIBS:ari.library
+Rename C:ARI.away C:ARI
+Echo "== done"
+EOF2
+
+{
+    echo "; Written by scripts/devfail"
+    echo "FailAt 21"
+    echo "Execute ARI:run/devfail >ARI:run/out.txt"
+    echo "Echo >ARI:run/done \"rc=\$RC\""
+} > "$run/autorun"
+rm -f "$run/done" "$run/out.txt" "$run"/f-*.txt
+"$root/scripts/machine" run "$machine" -t 400 Execute ARI:run/devfail | tee "$run/devfail.txt"
+
+python3 - "$run" <<'EOF2'
+import re, sys
+run = sys.argv[1]
+t = open(f'{run}/devfail.txt', encoding='latin-1').read()
+def read(n):
+    try:
+        return open(f'{run}/f-{n}.txt', encoding='latin-1').read()
+    except OSError:
+        return ''
+fail = []
+def expect(cond, what):
+    if not cond:
+        fail.append(what)
+def section(name):
+    return t.split(f'== {name}')[1].split('== ')[0] if f'== {name}' in t else ''
+def streams(s):
+    return len(re.findall(r'\(ahi\.device\)', s))
+
+ll, dev = read('ll'), read('dev')
+expect('playing on' in ll and 'rc=0' in ll, 'a low-level program finishes when the server quits under it')
+expect('writing to the device' in dev and 'rc=0' in dev,
+       'a device-unit program finishes when the server quits under it')
+expect(streams(section('quit')) == 2, 'both programs were playing, as two streams, before the server quit')
+r = section('restart')
+expect('rc=0' in read('after1') and 'rc=0' in read('after2'),
+       'programs started after the server quit play (the server is started again)')
+late = read('late')
+expect('devlate error 0 actual 44100' in late and 'rc=0' in late,
+       'a write after the server quit between open and write starts it again and plays')
+lv = section('leavers')
+expect(streams(lv) == 2, 'the two programs that left are playing: two streams, a second after they left')
+expect(streams(section('gone')) == 0, 'the streams of programs that left are gone from the server')
+expect('rc=0' in read('after3') and 'rc=0' in read('after4'),
+       'devices still play for the next programs after the leavers')
+ns = section('no server')
+expect('AHI_AllocAudio failed' in read('ns1') and 'rc=20' in read('ns1'),
+       'with no server installed AHI_AllocAudio() fails cleanly')
+expect('cannot open ahi.device' in read('ns2') and 'rc=20' in read('ns2'),
+       'with no server installed a unit does not open')
+expect('AHI_AllocAudio failed' in read('ns3') and 'rc=20' in read('ns3'),
+       'with no ari.library AHI_AllocAudio() fails cleanly')
+expect('cannot open ahi.device' in read('ns4') and 'rc=20' in read('ns4'),
+       'with no ari.library a unit does not open')
+expect('== done' in t, 'the machine finished the run')
+for f in [f for f in fail if f]:
+    print('devfail: FAIL:', f)
+print('devfail: PASS' if not [f for f in fail if f] else f'devfail: {len([f for f in fail if f])} failures')
+sys.exit(1 if [f for f in fail if f] else 0)
+EOF2

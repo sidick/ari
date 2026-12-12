@@ -242,6 +242,103 @@ ULONG ahi_freq_index(ULONG freq)
     return nearest_freq(freq);
 }
 
+/* ---- programs that go, and servers that go ---------------------------------
+ *
+ * AmigaOS closes nothing for a program that exits: a program that never
+ * freed its audio or closed its unit leaves our puller task running, mixing
+ * for nobody, with a stream in the server. Each puller notices when the
+ * task that allocated or opened has gone, closes its stream and ends. The
+ * memory stays as it is: another task may still hold the unit and close it
+ * later. */
+
+/* A program: its task, and something that tells the program from the next
+ * thing the task runs. A Shell runs each command in its own process, so
+ * the task outlives the command; the command's seglist, which changes
+ * when another is loaded, tells them apart. (Not its name, which a
+ * program may change with SetProgramName(): taken for gone, its music
+ * would stop. A command followed by one loaded at the same address looks
+ * alive, which only means the leak stays.) */
+struct program {
+    struct Task *task;
+    APTR ident;
+    APTR lower, upper;
+};
+
+static APTR task_ident(const struct Task *t)
+{
+    if (t->tc_Node.ln_Type == NT_PROCESS) {
+        const struct Process *pr = (const struct Process *)t;
+
+        if (pr->pr_CLI)
+            return (APTR)((struct CommandLineInterface *)BADDR(pr->pr_CLI))->cli_Module;
+        return (APTR)pr->pr_SegList;
+    }
+    return NULL;
+}
+
+static void program_here(struct program *p)
+{
+    struct Task *t = FindTask(NULL);
+
+    p->task = t;
+    p->ident = task_ident(t);
+    p->lower = t->tc_SPLower;
+    p->upper = t->tc_SPUpper;
+}
+
+/* Is the program still there? Exec's ready and waiting lists, under
+ * Disable(): an interrupt's Signal() moves a task from one list to the
+ * other, and a walk under Forbid() alone can miss a live one
+ * (docs/phase5.md). */
+static int program_alive(const struct program *p)
+{
+    const struct Node *n;
+    int found;
+
+    Forbid();
+    found = (p->task == SysBase->ThisTask);
+    Disable();
+    for (n = SysBase->TaskReady.lh_Head; !found && n->ln_Succ; n = n->ln_Succ)
+        found = (n == (const struct Node *)p->task);
+    for (n = SysBase->TaskWait.lh_Head; !found && n->ln_Succ; n = n->ln_Succ)
+        found = (n == (const struct Node *)p->task);
+    Enable();
+    if (found)
+        found = task_ident(p->task) == p->ident &&
+                (p->ident || (p->task->tc_SPLower == p->lower && p->task->tc_SPUpper == p->upper));
+    Permit();
+    return found;
+}
+
+#define OWNER_CHECK_WAKES 64    /* wake-ups of a puller between looks */
+
+/* AriOpenStream() with the server started first if it is not running: a
+ * program may keep a unit open for hours, and the server may have quit. */
+static struct AriStream *open_stream(ULONG format, ULONG rate, ULONG buffer_ms, const char *name,
+                                     const char *output, LONG *err)
+{
+    struct TagItem tags[9];
+    struct AriStream *s;
+    int tries;
+
+    tags[0].ti_Tag = ARIA_Format;       tags[0].ti_Data = format;
+    tags[1].ti_Tag = ARIA_Rate;         tags[1].ti_Data = rate;
+    tags[2].ti_Tag = ARIA_BufferMs;     tags[2].ti_Data = buffer_ms;
+    tags[3].ti_Tag = ARIA_WatermarkMs;  tags[3].ti_Data = WATERMARK_MS;
+    tags[4].ti_Tag = ARIA_Name;         tags[4].ti_Data = (ULONG)name;
+    tags[5].ti_Tag = ARIA_Output;       tags[5].ti_Data = 0;
+    tags[6].ti_Tag = ARIA_Error;        tags[6].ti_Data = (ULONG)err;
+    tags[7].ti_Tag = TAG_DONE;
+    for (tries = 0; tries < 2; tries++) {
+        *err = 0;
+        tags[5].ti_Data = resolve_output(output);       /* the server may be new */
+        s = AriOpenStreamA(tags);
+        if (s || *err != ARIERR_NOSERVER || AriStartServer() != 0)
+            break;
+    }
+    return s;
+}
+
 /* ---- one allocation ----------------------------------------------------- */
 
 struct alloc {
@@ -256,6 +353,7 @@ struct alloc {
     UWORD nchannels, nsounds;
     char name[NAME_LEN];        /* for the stream: the allocating program */
     char output[NAME_LEN];      /* the output to play on; empty is the default */
+    struct program owner;       /* who allocated: when it is gone so is the program */
     struct Process *puller;
     struct Message start;       /* to the puller; replied once it runs */
     struct Message stop;        /* to the puller; replied as it exits */
@@ -383,9 +481,9 @@ static void puller_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask, tick_left = 0, pend = 0, off = 0;
-    ULONG fsize, wm_frames, produced = 0;
+    ULONG fsize, wm_frames, produced = 0, wakes = 0;
     LONG err;
-    int want = 1, closed = 0;
+    int want = 1, closed = 0, orphan = 0;
     struct MsgPort *tport = CreateMsgPort();
     struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
     int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
@@ -398,14 +496,9 @@ static void puller_main(void)
     ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
     if (ari && timer) {
         AriBase = ari;
-        s = AriOpenStream(ARIA_Format, a->mode->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO,
-                          ARIA_Rate, a->mixfreq,
-                          ARIA_BufferMs, WATERMARK_MS + 2 * (BLOCK * 1000 / a->mixfreq) + 20,
-                          ARIA_WatermarkMs, WATERMARK_MS,
-                          ARIA_Name, (ULONG)a->name,
-                          ARIA_Output, resolve_output(a->output),
-                          ARIA_Error, (ULONG)&err,
-                          TAG_DONE);
+        s = open_stream(a->mode->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO, a->mixfreq,
+                        WATERMARK_MS + 2 * (BLOCK * 1000 / a->mixfreq) + 20, a->name, a->output,
+                        &err);
     }
     a->started = s != NULL;
     if (!s)
@@ -445,6 +538,13 @@ static void puller_main(void)
                 (m = GetMsg(&me->pr_MsgPort)) != NULL)
                 break;
             want = 1;
+            if (++wakes >= OWNER_CHECK_WAKES) {
+                wakes = 0;
+                if (!program_alive(&a->owner)) {
+                    orphan = 1;
+                    break;
+                }
+            }
             continue;
         }
         if (pend) {
@@ -471,6 +571,13 @@ static void puller_main(void)
         }
         if ((sigs & pmask) && (m = GetMsg(&me->pr_MsgPort)) != NULL)
             break;              /* the stop message */
+        if (++wakes >= OWNER_CHECK_WAKES) {
+            wakes = 0;
+            if (!program_alive(&a->owner)) {
+                orphan = 1;
+                break;
+            }
+        }
     }
     AriCloseStream(s);
 
@@ -484,7 +591,16 @@ out:
     if (ari)
         CloseLibrary(ari);
     Forbid();                   /* gone before the code can be unloaded */
-    ReplyMsg(m);
+    if (orphan) {
+        struct Message *late;
+
+        a->puller = NULL;       /* nobody is waiting: FreeAudio() finds it ended */
+        /* A stop message sent as the puller ended is answered, not lost. */
+        while ((late = GetMsg(&me->pr_MsgPort)) != NULL)
+            ReplyMsg(late);
+    } else {
+        ReplyMsg(m);
+    }
 }
 
 /* Sends msg to the puller and waits for the reply, on a port that needs
@@ -607,6 +723,7 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     a = AllocVec(size, MEMF_PUBLIC | MEMF_CLEAR);
     if (!a)
         return NULL;
+    program_here(&a->owner);
     a->mode = mode;
     a->mixfreq = freqs[nearest_freq(freq ? freq : lp.rate)];
     memcpy(a->output, lp.output, sizeof(a->output));    /* both end in a NUL */
@@ -1199,6 +1316,8 @@ struct opener {
     LONG started;
     ULONG rate, pass, fsize;    /* the unit's rate, a block's frames, a frame's bytes */
     UBYTE stereo;
+    UBYTE reaped;               /* its program went: no puller, no stream, off the unit */
+    struct program owner;       /* who opened it */
     char output[NAME_LEN];      /* the output to play on; empty is the default */
     ULONG stops;                /* CMD_STOPs this opener's program has sent and not undone */
     struct Task *ptask;         /* BeginIO signals this with wake */
@@ -1474,6 +1593,8 @@ static int has_requests(struct opener *o)
     return has;
 }
 
+static void opener_reap(struct opener *o);
+
 static void opener_main(void)
 {
     struct Process *me = (struct Process *)FindTask(NULL);
@@ -1482,10 +1603,10 @@ static void opener_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask = 0, wmask, pend = 0, off = 0;
-    ULONG produced = 0, idle = 0, wm_frames = 0;
+    ULONG produced = 0, idle = 0, wm_frames = 0, wakes = 0;
     LONG err;
     BYTE wbit = AllocSignal(-1);
-    int want = 1, closed = 0;
+    int want = 1, closed = 0, orphan = 0;
     struct MsgPort *tport = CreateMsgPort();
     struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
     int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
@@ -1508,14 +1629,9 @@ static void opener_main(void)
         ULONG sigs;
 
         if (!s && !closed && has_requests(o)) {
-            s = AriOpenStream(ARIA_Format, o->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO,
-                              ARIA_Rate, o->rate,
-                              ARIA_BufferMs, WATERMARK_MS + 2 * (o->pass * 1000 / o->rate) + 20,
-                              ARIA_WatermarkMs, WATERMARK_MS,
-                              ARIA_Name, (ULONG)o->name,
-                              ARIA_Output, resolve_output(o->output),
-                              ARIA_Error, (ULONG)&err,
-                              TAG_DONE);
+            s = open_stream(o->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO, o->rate,
+                            WATERMARK_MS + 2 * (o->pass * 1000 / o->rate) + 20, o->name,
+                            o->output, &err);
             if (!s) {
                 fail_all(o, AHIE_UNKNOWN);     /* no server */
             } else {
@@ -1551,6 +1667,13 @@ static void opener_main(void)
                 smask = 0;
                 closed = 0;
             }
+            if (++wakes >= OWNER_CHECK_WAKES) {
+                wakes = 0;
+                if (!program_alive(&o->owner)) {
+                    orphan = 1;
+                    break;
+                }
+            }
             continue;
         }
         if (s && pend) {
@@ -1575,19 +1698,41 @@ static void opener_main(void)
             continue;
         if (s && !pend)
             SetSignal(0, smask);
-        sigs = Wait(pmask | wmask | smask);
+        if (s) {
+            sigs = Wait(pmask | wmask | smask);
+            wakes++;
+        } else {
+            /* No stream: nothing wakes the puller but a request or the
+             * stop message, so look at the program each second. */
+            sigs = timed_wait(tr, 1000000, pmask | wmask);
+            if (!sigs)
+                wakes = OWNER_CHECK_WAKES;
+        }
         if (sigs & smask) {
             want = 1;
             produced = 0;
         }
         if ((sigs & pmask) && (m = GetMsg(&me->pr_MsgPort)) != NULL)
             break;              /* the stop message */
+        if (wakes >= OWNER_CHECK_WAKES) {
+            wakes = 0;
+            if (!program_alive(&o->owner)) {
+                orphan = 1;
+                break;
+            }
+        }
     }
     if (s) {
         /* A request is replied once mixed, and a program may close at
-         * once: what is still in the ring is heard first. */
-        AriDrainStream(s, 0);
+         * once: what is still in the ring is heard first. A program that
+         * has gone has nobody to hear it for. */
+        if (!orphan)
+            AriDrainStream(s, 0);
         AriCloseStream(s);
+    }
+    if (orphan) {
+        opener_reap(o);
+        o->puller = NULL;
     }
 
 out:
@@ -1602,7 +1747,15 @@ out:
     if (ari)
         CloseLibrary(ari);
     Forbid();                   /* gone before the code can be unloaded */
-    ReplyMsg(m);
+    if (orphan) {
+        struct Message *late;
+
+        /* A stop message sent as the puller ended is answered, not lost. */
+        while ((late = GetMsg(&me->pr_MsgPort)) != NULL)
+            ReplyMsg(late);
+    } else {
+        ReplyMsg(m);
+    }
 }
 
 static void write_cmd(struct opener *o, struct IORequest *io)
@@ -1650,6 +1803,12 @@ static void write_cmd(struct opener *o, struct IORequest *io)
     io->io_Message.mn_Node.ln_Type = NT_MESSAGE;
     STD(io)->io_Actual = 0;
     ObtainSemaphore(&o->lock);
+    if (o->reaped) {                        /* the puller has gone: nobody would play it */
+        ReleaseSemaphore(&o->lock);
+        FreeVec(r);
+        io_done(io, IOERR_ABORTED);
+        return;
+    }
     AddTail(&o->reqs, &r->node);
     ReleaseSemaphore(&o->lock);
     Signal(o->ptask, o->wake);
@@ -1677,22 +1836,30 @@ static void DevBeginIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *ba
         io_done(io, IOERR_NOCMD);           /* the low-level interface has no commands */
         return;
     }
+    if (o->reaped) {                        /* its program went; nothing plays it now */
+        io_done(io, IOERR_ABORTED);
+        return;
+    }
     switch (io->io_Command) {
     case CMD_WRITE:
         write_cmd(o, io);
         return;
     case CMD_STOP:
         ObtainSemaphore(&unit_lock);
-        o->unit->stopped++;
-        o->stops++;
+        if (o->unit) {
+            o->unit->stopped++;
+            o->stops++;
+        }
         ReleaseSemaphore(&unit_lock);
         break;
     case CMD_START:
         ObtainSemaphore(&unit_lock);
-        if (o->stops)
-            o->stops--;
-        if (o->unit->stopped > 0 && --o->unit->stopped == 0)
-            unit_wake(o->unit);
+        if (o->unit) {
+            if (o->stops)
+                o->stops--;
+            if (o->unit->stopped > 0 && --o->unit->stopped == 0)
+                unit_wake(o->unit);
+        }
         ReleaseSemaphore(&unit_lock);
         break;
     case CMD_FLUSH:
@@ -1701,12 +1868,13 @@ static void DevBeginIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *ba
         ULONG n = 0;
 
         ObtainSemaphore(&unit_lock);
-        for (p = (struct opener *)o->unit->openers.lh_Head; p->node.ln_Succ;
-             p = (struct opener *)p->node.ln_Succ) {
-            ObtainSemaphore(&p->lock);
-            n += abort_all(p);
-            ReleaseSemaphore(&p->lock);
-        }
+        if (o->unit)
+            for (p = (struct opener *)o->unit->openers.lh_Head; p->node.ln_Succ;
+                 p = (struct opener *)p->node.ln_Succ) {
+                ObtainSemaphore(&p->lock);
+                n += abort_all(p);
+                ReleaseSemaphore(&p->lock);
+            }
         ReleaseSemaphore(&unit_lock);
         STD(io)->io_Actual = n;
         break;
@@ -1774,6 +1942,7 @@ static int unit_open(struct IORequest *io, ULONG unit)
     InitSemaphore(&o->lock);
     new_list(&o->reqs);
     set_name(o->name);
+    program_here(&o->owner);
     {
         struct ari_prefs_unit up;
         const struct mode *mode;
@@ -1829,16 +1998,12 @@ static int unit_open(struct IORequest *io, ULONG unit)
     return 1;
 }
 
-static void unit_close(struct opener *o)
+/* Takes the opener off its unit, and the unit when it is the last. */
+static void unit_detach(struct opener *o)
 {
     struct unit *u = o->unit;
     ULONG idx;
 
-    ObtainSemaphore(&o->lock);
-    abort_all(o);                           /* programs close with nothing outstanding */
-    ReleaseSemaphore(&o->lock);
-    /* The puller reads o->unit: it goes before the unit can. */
-    ask_process(o->puller, &o->stop);
     ObtainSemaphore(&unit_lock);
     Remove(&o->node);
     if (o->stops) {                         /* a STOP its program never undid */
@@ -1852,8 +2017,40 @@ static void unit_close(struct opener *o)
                 units[idx] = NULL;
         FreeVec(u);
     }
+    o->unit = NULL;
     ReleaseSemaphore(&unit_lock);
+}
+
+static void unit_close(struct opener *o)
+{
+    if (o->reaped) {                        /* its puller ended long ago */
+        FreeVec(o);
+        return;
+    }
+    ObtainSemaphore(&o->lock);
+    abort_all(o);                           /* programs close with nothing outstanding */
+    ReleaseSemaphore(&o->lock);
+    /* The puller reads o->unit: it goes before the unit can. */
+    ask_process(o->puller, &o->stop);
+    unit_detach(o);
     FreeVec(o);
+}
+
+/* Its program has gone (the puller calls this). The requests are dropped
+ * without a reply: their reply ports went with the program. The opener
+ * stays as it is, marked, for a close that may still come. */
+static void opener_reap(struct opener *o)
+{
+    struct req *r;
+
+    ObtainSemaphore(&o->lock);
+    o->reaped = 1;                  /* first, so that no write is queued from here on */
+    while ((r = (struct req *)o->reqs.lh_Head)->node.ln_Succ) {
+        Remove(&r->node);
+        FreeVec(r);
+    }
+    ReleaseSemaphore(&o->lock);
+    unit_detach(o);
 }
 
 /* ---- device housekeeping -------------------------------------------------- */

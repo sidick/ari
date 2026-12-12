@@ -1012,6 +1012,96 @@ static int tone_main(int argc, char **argv)
     return rc;
 }
 
+/* ---- programs that fail --------------------------------------------------- */
+
+static int open_dev(struct AHIRequest **iop, ULONG unit)
+{
+    struct MsgPort *port = CreateMsgPort();
+    struct AHIRequest *io = port ? (struct AHIRequest *)CreateIORequest(port, sizeof(*io)) : NULL;
+
+    if (!io)
+        return 0;
+    io->ahir_Version = 4;
+    if (OpenDevice((STRPTR)AHINAME, unit, (struct IORequest *)io, 0)) {
+        printf("ahiclient: cannot open ahi.device\n");
+        return 0;
+    }
+    AHIBase = (struct Library *)io->ahir_Std.io_Device;
+    *iop = io;
+    return 1;
+}
+
+/* ahiclient leave lowlevel MODEID FREQ SEED
+ * ahiclient leave unit UNIT FREQ SEED
+ * Play, and exit at once without AHI_FreeAudio() or CloseDevice(): a program
+ * that crashed or forgot. (The allocations stay: nothing frees them.)
+ *
+ * ahiclient devlate UNIT FREQ SEED
+ * Open a unit, wait three seconds (the server may be stopped meanwhile),
+ * then write one second and say what the device answers. */
+static int failure_cmd(int argc, char **argv)
+{
+    struct AHIRequest *io = NULL;
+    int late = !strcmp(argv[1], "devlate");
+    const char *what = late ? "late" : argc > 2 ? argv[2] : "";
+    ULONG id, freq, seed;
+    WORD *sig;
+
+    if ((late && argc != 5) || (!late && argc != 6) ||
+        (!late && strcmp(what, "lowlevel") && strcmp(what, "unit"))) {
+        printf("usage: ahiclient leave lowlevel MODEID FREQ SEED | leave unit UNIT FREQ SEED |"
+               " devlate UNIT FREQ SEED\n");
+        return RETURN_FAIL;
+    }
+    id = strtoul(argv[late ? 2 : 3], NULL, late || !strcmp(what, "unit") ? 10 : 16);
+    freq = strtoul(argv[late ? 3 : 4], NULL, 10);
+    seed = strtoul(argv[late ? 4 : 5], NULL, 10);
+    sig = make_signal(freq, seed);
+    if (!sig)
+        return RETURN_FAIL;
+    if (!strcmp(what, "lowlevel")) {
+        struct AHIAudioCtrl *ac;
+
+        if (!open_dev(&io, AHI_NO_UNIT) || !(ac = alloc_lowlevel(id, freq, sig, freq)))
+            return RETURN_FAIL;
+        AHI_SetSound(0, 0, 0, 0, ac, AHISF_IMM);
+        printf("ahiclient: leaving\n");
+        fflush(stdout);
+        return RETURN_OK;                   /* the allocation and the device stay open */
+    }
+    if (!strcmp(what, "unit")) {
+        WORD *big = AllocVec(freq * 2 * 3, MEMF_PUBLIC);
+        ULONG i;
+
+        if (!big || !open_dev(&io, id))
+            return RETURN_FAIL;
+        for (i = 0; i < 3; i++)
+            memcpy(big + i * freq, sig, freq * 2);
+        write_req(io, big, freq * 3, freq, NULL);
+        SendIO((struct IORequest *)io);
+        printf("ahiclient: leaving\n");
+        fflush(stdout);
+        return RETURN_OK;                   /* the write, the request and the unit stay */
+    }
+    if (late) {
+        LONG err;
+
+        if (!open_dev(&io, id))
+            return RETURN_FAIL;
+        printf("ahiclient: devlate open\n");
+        fflush(stdout);
+        Delay(150);
+        write_req(io, sig, freq, freq, NULL);
+        err = DoIO((struct IORequest *)io);
+        printf("ahiclient: devlate error %ld actual %lu\n", (long)err,
+               (unsigned long)io->ahir_Std.io_Actual);
+        CloseDevice((struct IORequest *)io);
+        return err ? RETURN_FAIL : RETURN_OK;
+    }
+    printf("usage: ahiclient leave lowlevel|unit ...\n");
+    return RETURN_FAIL;
+}
+
 /* ---- the mode requester ------------------------------------------------ */
 
 /* ahiclient requester [freq] [default] [mono] [init=HEXID]: the requester,
@@ -1094,6 +1184,8 @@ int main(int argc, char **argv)
         return tone_main(argc, argv);
     if (!strcmp(cmd, "requester"))
         return requester_cmd(argc, argv);
+    if (!strcmp(cmd, "leave") || !strcmp(cmd, "devlate"))
+        return failure_cmd(argc, argv);
     if (!(argc == 3 && (!strcmp(cmd, "info") || !strcmp(cmd, "devquery"))) &&
         !(argc == 6 && (play || mix2 || !strcmp(cmd, "dev") || !strcmp(cmd, "devabort"))) &&
         !(argc == 5 && marking)) {
