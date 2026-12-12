@@ -167,4 +167,18 @@ with `mixbench` or `enginebench`, before and after.
     take the best of several; the clients' own CPU is not in the figure.
   - *Related:* `proposal.md` already lists a "performance guide with
     first-run calibration" for a later release; this is the same piece.
+- **Selectable mixer profiles (post-1.0; Simon's idea, Dec 2026):** a `MIXER`
+  setting per output naming a profile, as `ahi.device` already has plain and
+  HiFi modes: `FULL` (default; today's loops, bit-identical to the C),
+  `LITE` for slow machines (rate snap on, nearest-frame instead of
+  interpolation, cheaper meters, perhaps 8-bit-precision interpolation, skip
+  the gain multiply at unity), perhaps `HQ` later for fast ones, and `AUTO`
+  picking by the calibration above. One knob instead of `RATESNAP`, the
+  reduced-precision loops and the meter stride separately; `RATESNAP` stays
+  as an override and `LITE` implies it. A profile is an ops table plus a few
+  output flags, so the engine's table moves from `e->mix` to the output.
+  `FULL` keeps the bit-identical gates; `LITE` gets its own golden vectors
+  (`gen_vectors.py`) because its samples differ by design. Two or three
+  named profiles, not a matrix. Depends on, and best done with, the measured
+  admission control above.
 
