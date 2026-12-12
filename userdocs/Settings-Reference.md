@@ -1,11 +1,12 @@
 # Settings Reference
 
-ARI keeps two text files in `ENV:ARI/`, with their permanent copies in
+ARI keeps three text files in `ENV:ARI/`, with their permanent copies in
 `ENVARC:ARI/`:
 
 - `Settings`, the server's own settings: which outputs to open, at what
   rate, and how Paula is used.
 - `Streams`, settings remembered per stream name: gain and mute.
+- `Units`, for ARI's `ahi.device`: what each AHI unit plays as and where.
 
 Edit them with any text editor. The server reads `ENV:ARI/`, so edit
 there (or copy your `ENVARC:` copy to `ENV:` afterwards); `ENVARC:` is
@@ -108,10 +109,50 @@ first 31 characters. Gains are written as a percentage (`80`, `80%`,
 for you. Written by them, it starts with the comment line shown above
 and keeps nothing else: your own comments are lost.
 
+## Units
+
+ARI's `ahi.device` has the four units AHI programs open (0 to 3), and a
+low-level interface (what programs that mix their own sounds use). Each
+line names one and says how it plays:
+
+```
+# ARI: ahi.device's units
+UNIT 0 MODE=00480003 RATE=44100
+UNIT 1 CHANNELS=2 OUTPUT=paula
+UNIT LOWLEVEL MODE=00480001 RATE=22050
+```
+
+- `MODE`: an audio mode, as AHI's mode requester shows it (a hexadecimal
+  ID). ARI offers `00480001` (16 bit stereo++), `00480002` (16 bit mono),
+  `00480003` (HiFi 16 bit stereo++) and `00480004` (HiFi 16 bit mono). The
+  HiFi modes interpolate when a sound is played at a different rate from
+  the unit's and cost more CPU; the others play the nearest sample. The
+  default is `00480001`.
+- `RATE`: the unit's rate in Hz, 8000 to 48000; the nearest of 8000,
+  11025, 16000, 22050, 32000, 44100 and 48000 is used. The default is
+  22050.
+- `CHANNELS`: 1 to 32. AHI plays a unit's writes at one over its number of
+  channels, so that several of them cannot overload; ARI does the same,
+  and 4 is AHI's own default. Units only.
+- `OUTPUT`: the name of an output as `AriCtl LIST` shows it. The unit's
+  streams play on that output; without it, on the default. A name that
+  matches no output means the default output.
+
+`UNIT LOWLEVEL` gives what a program gets when it asks for AHI's default
+mode (`AHI_DEFAULT_ID`) or default rate (`AHI_DEFAULT_FREQ`), and the
+output for all programs that use the low-level interface. A program that
+asks for a particular mode or rate gets it.
+
+The file is read each time a unit is opened or a program allocates audio,
+so a change applies to the next one. Programs already playing keep what
+they started with.
+
 ## Which changes apply at once
 
 The server watches both files and reads them again when they change:
 
+- `Units` is read by `ahi.device` itself, each time a unit is opened or
+  a program allocates audio, not by the server.
 - `Streams` applies to streams opened from then on. Streams already
   playing keep their settings.
 - `HOLD` and `DITHER` apply at once, unless they were given on the

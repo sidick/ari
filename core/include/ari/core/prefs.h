@@ -18,6 +18,9 @@
  *                      OUTPUT lines in order; the first is the default.
  *   ENV:ARI/Streams    settings kept per stream name:
  *                        "AmigaAMP" GAIN=80 MUTE=NO
+ *   ENV:ARI/Units      ahi.device's units and its low-level interface:
+ *                        UNIT 0 MODE=00480003 RATE=44100 CHANNELS=4 OUTPUT=paula
+ *                        UNIT LOWLEVEL MODE=00480001 RATE=22050
  *
  * Gains are written as a percentage ("80", "80%", "50.5") or in decibels
  * ("-6dB", "+3.5dB"), and held as Q12 (4096 is unity).
@@ -40,6 +43,20 @@
 #define ARI_PREFS_SPEC_LEN  64
 #define ARI_PREFS_STREAMS   32
 
+/* ahi.device's units: 0 to 3, and the low-level interface (AHI_NO_UNIT),
+ * whose entry gives the defaults for AHI_DEFAULT_ID and AHI_DEFAULT_FREQ. */
+#define ARI_PREFS_UNITS     5
+#define ARI_UNIT_LOWLEVEL   4
+#define ARI_UNIT_RATE_MIN   8000
+#define ARI_UNIT_RATE_MAX   48000
+#define ARI_UNIT_CHANNELS_MAX 32
+
+/* Entries present (ari_prefs_unit.have). */
+#define ARI_UNIT_MODE       (1u << 0)
+#define ARI_UNIT_RATE       (1u << 1)
+#define ARI_UNIT_CHANNELS   (1u << 2)
+#define ARI_UNIT_OUTPUT     (1u << 3)
+
 /* Settings present (ari_prefs.have). */
 #define ARI_PREF_RATE       (1u << 0)
 #define ARI_PREF_QUANTUM    (1u << 1)
@@ -55,6 +72,14 @@ struct ari_prefs_stream {
     uint8_t has_gain, mute, has_mute;
 };
 
+struct ari_prefs_unit {
+    uint32_t have;
+    uint32_t mode;              /* an AHI audio mode ID */
+    uint32_t rate;              /* Hz */
+    uint32_t channels;          /* how many a write is scaled by (devices only) */
+    char output[ARI_NAME_LEN];  /* an output's name; empty is the default output */
+};
+
 struct ari_prefs {
     /* Settings */
     uint32_t have;
@@ -65,6 +90,8 @@ struct ari_prefs {
     /* Streams */
     uint32_t n_streams;
     struct ari_prefs_stream stream[ARI_PREFS_STREAMS];
+    /* Units */
+    struct ari_prefs_unit unit[ARI_PREFS_UNITS];
 };
 
 void ari_prefs_init(struct ari_prefs *p);
@@ -76,6 +103,10 @@ uint32_t ari_prefs_parse_settings(struct ari_prefs *p, const char *text, uint32_
                                   char err[64]);
 uint32_t ari_prefs_parse_streams(struct ari_prefs *p, const char *text, uint32_t len,
                                  char err[64]);
+
+/* Parse a Units file, replacing the unit entries. Same results as above. */
+uint32_t ari_prefs_parse_units(struct ari_prefs *p, const char *text, uint32_t len,
+                               char err[64]);
 
 /* A stream's entry by name, ignoring ASCII case and anything past the
  * ARI_NAME_LEN - 1 characters a name is kept to; NULL if none. */

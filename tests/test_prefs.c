@@ -28,6 +28,51 @@ static uint32_t gain(const char *s)
     return ari_prefs_parse_gain(s, &q) ? q : 0xffffffffu;
 }
 
+static uint32_t units(const char *text)
+{
+    return ari_prefs_parse_units(&p, text, (uint32_t)strlen(text), err);
+}
+
+static void test_units(void)
+{
+    ari_prefs_init(&p);
+    CHECK(units("# ahi.device\n"
+                "UNIT 0 MODE 00480003 RATE 44100 CHANNELS 8 OUTPUT paula\n"
+                "unit=1 rate=11025\n"
+                "UNIT LOWLEVEL MODE=0x00480002 OUTPUT=\"ahi:0x000A0003,44100\"\n"
+                "UNIT 0 CHANNELS 2\n") == 0);
+    CHECK(p.unit[0].have == (ARI_UNIT_MODE | ARI_UNIT_RATE | ARI_UNIT_CHANNELS | ARI_UNIT_OUTPUT));
+    CHECK(p.unit[0].mode == 0x00480003 && p.unit[0].rate == 44100);
+    CHECK(p.unit[0].channels == 2);     /* a later line changes only what it names */
+    CHECK(strcmp(p.unit[0].output, "paula") == 0);
+    CHECK(p.unit[1].have == ARI_UNIT_RATE && p.unit[1].rate == 11025);
+    CHECK(p.unit[2].have == 0 && p.unit[3].have == 0);
+    CHECK(p.unit[ARI_UNIT_LOWLEVEL].have == (ARI_UNIT_MODE | ARI_UNIT_OUTPUT));
+    CHECK(p.unit[ARI_UNIT_LOWLEVEL].mode == 0x00480002);
+    CHECK(strcmp(p.unit[ARI_UNIT_LOWLEVEL].output, "ahi:0x000A0003,44100") == 0);
+
+    /* Parsing again starts empty; bad lines are skipped and the first is
+     * reported, with its reason. */
+    CHECK(units("UNIT 7\nUNIT 2 RATE 1000\nUNIT 2 CHANNELS 99\nUNIT 2 MODE xyz\n"
+                "UNIT 2 RATE\nUNIT 2 BOGUS 1\nSTREAM 2\nUNIT 3 RATE 22050\n") == 1);
+    CHECK(strcmp(err, "the unit is 0 to 3 or LOWLEVEL") == 0);
+    CHECK(p.unit[0].have == 0 && p.unit[2].have == 0);
+    CHECK(p.unit[3].have == ARI_UNIT_RATE && p.unit[3].rate == 22050);
+    CHECK(units("UNIT 1 RATE 99999\n") == 1 && strcmp(err, "value out of range") == 0);
+    CHECK(units("UNIT 1 MODE 123456789\n") == 1 && strcmp(err, "the mode is a hex ID") == 0);
+    CHECK(units("UNIT 1 RATE\n") == 1 && strcmp(err, "a value is missing") == 0);
+    CHECK(units("UNIT 1 NOISE 3\n") == 1);
+    CHECK(strcmp(err, "expected MODE, RATE, CHANNELS or OUTPUT") == 0);
+    CHECK(units("UNIT\n") == 1);
+    CHECK(units("UNIT LOWLEVEL CHANNELS 2\n") == 1);
+    CHECK(strcmp(err, "CHANNELS is for units 0 to 3") == 0);
+    CHECK(p.unit[ARI_UNIT_LOWLEVEL].have == 0);
+    /* Nothing of an earlier parse is left in a unit that is not given. */
+    CHECK(units("UNIT 0 MODE 1 OUTPUT old\n") == 0 && units("UNIT 1 RATE 11025\n") == 0);
+    CHECK(p.unit[0].have == 0 && p.unit[0].mode == 0 && p.unit[0].output[0] == 0);
+    CHECK(units("") == 0 && p.unit[3].have == 0);
+}
+
 static void test_settings(void)
 {
     ari_prefs_init(&p);
@@ -223,6 +268,7 @@ static void test_bool(void)
 int main(void)
 {
     test_settings();
+    test_units();
     test_bool();
     test_gain();
     test_streams();

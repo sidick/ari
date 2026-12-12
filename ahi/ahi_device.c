@@ -46,6 +46,7 @@
 
 #include <ari/core/chmix.h>
 #include <ari/core/clip.h>
+#include <ari/core/prefs.h>
 #include <ari/core/version.h>
 
 #define REG(r, arg) arg __asm(#r)
@@ -108,12 +109,10 @@ static const struct mode modes[] = {
 static const ULONG freqs[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
 #define NFREQS (sizeof(freqs) / sizeof(freqs[0]))
 
-static const struct mode *find_mode(ULONG id)
+static const struct mode *mode_by_id(ULONG id)
 {
     ULONG i;
 
-    if (id == AHI_DEFAULT_ID)
-        return &modes[0];
     for (i = 0; i < NMODES; i++)
         if (modes[i].id == id)
             return &modes[i];
@@ -131,6 +130,89 @@ static ULONG nearest_freq(ULONG f)
     return best;
 }
 
+/* ---- the unit settings ---------------------------------------------------
+ *
+ * ENV:ARI/Units (core/prefs.h): per unit, and for the low-level interface
+ * (the defaults for AHI_DEFAULT_ID and AHI_DEFAULT_FREQ), the mode, the
+ * rate, the channels a write is scaled by, and the output. Read each time
+ * a unit is opened or an allocation made; what a file does not give is
+ * AHI's own default. */
+
+#define UNITS_FILE    "ENV:ARI/Units"
+#define UNITS_MAX     2048      /* bytes of the file read */
+#define DEF_CHANNELS  4
+
+static void read_unit_prefs(ULONG unit, struct ari_prefs_unit *out)
+{
+    struct ari_prefs *p;
+    BPTR fh;
+
+    memset(out, 0, sizeof(*out));
+    out->mode = modes[0].id;
+    out->rate = DEFAULT_FREQ;
+    out->channels = DEF_CHANNELS;
+    if (unit >= ARI_PREFS_UNITS)
+        return;
+    p = AllocVec(sizeof(*p) + UNITS_MAX, MEMF_PUBLIC);
+    if (!p)
+        return;
+    ari_prefs_init(p);
+    fh = Open((STRPTR)UNITS_FILE, MODE_OLDFILE);
+    if (fh) {
+        char err[64];
+        LONG n = Read(fh, p + 1, UNITS_MAX);
+
+        Close(fh);
+        if (n == UNITS_MAX) {           /* cut short: drop the line it cut */
+            while (n > 0 && ((const char *)(p + 1))[n - 1] != '\n')
+                n--;
+        }
+        if (n > 0)
+            ari_prefs_parse_units(p, (const char *)(p + 1), (ULONG)n, err);
+    }
+    if ((p->unit[unit].have & ARI_UNIT_MODE) && mode_by_id(p->unit[unit].mode))
+        out->mode = p->unit[unit].mode;
+    if (p->unit[unit].have & ARI_UNIT_RATE)
+        out->rate = freqs[nearest_freq(p->unit[unit].rate)];
+    if (p->unit[unit].have & ARI_UNIT_CHANNELS)
+        out->channels = p->unit[unit].channels;
+    if (p->unit[unit].have & ARI_UNIT_OUTPUT)
+        memcpy(out->output, p->unit[unit].output, sizeof(out->output));
+    out->output[sizeof(out->output) - 1] = 0;
+    FreeVec(p);
+}
+
+/* AHI_DEFAULT_ID is the low-level entry's mode. */
+static const struct mode *find_mode(ULONG id)
+{
+    if (id == AHI_DEFAULT_ID) {
+        struct ari_prefs_unit u;
+
+        read_unit_prefs(ARI_UNIT_LOWLEVEL, &u);
+        return mode_by_id(u.mode);
+    }
+    return mode_by_id(id);
+}
+
+/* The ID of the output of that name, 0 (the default output) if there is
+ * none or no name. Needs AriBase. */
+static ULONG resolve_output(const char *want)
+{
+    char name[ARI_NAME_LEN];
+    ULONG id = 0;
+    LONG err = 0;
+
+    if (!want[0])
+        return 0;
+    while ((id = AriNextObject(ARIOT_OUTPUT, id, &err))) {
+        name[0] = 0;
+        AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name, TAG_DONE);
+        if (ari_prefs_same_name(name, want))
+            return id;
+    }
+    return 0;
+}
+
 /* ---- one allocation ----------------------------------------------------- */
 
 struct alloc {
@@ -144,6 +226,7 @@ struct alloc {
     ULONG mixfreq;
     UWORD nchannels, nsounds;
     char name[NAME_LEN];        /* for the stream: the allocating program */
+    char output[NAME_LEN];      /* the output to play on; empty is the default */
     struct Process *puller;
     struct Message start;       /* to the puller; replied once it runs */
     struct Message stop;        /* to the puller; replied as it exits */
@@ -293,6 +376,7 @@ static void puller_main(void)
                           ARIA_BufferMs, WATERMARK_MS + 2 * (BLOCK * 1000 / a->mixfreq) + 20,
                           ARIA_WatermarkMs, WATERMARK_MS,
                           ARIA_Name, (ULONG)a->name,
+                          ARIA_Output, resolve_output(a->output),
                           ARIA_Error, (ULONG)&err,
                           TAG_DONE);
     }
@@ -455,6 +539,7 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     struct alloc *a;
     const struct mode *mode;
     ULONG id = AHI_DEFAULT_ID, freq = AHI_DEFAULT_FREQ, channels = 0, sounds = 0, size;
+    struct ari_prefs_unit lp;
     BOOL have_ch = FALSE, have_snd = FALSE;
     struct Hook *sound_func = NULL, *player_func = NULL;
     Fixed pfreq = 0;
@@ -476,7 +561,8 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
         default: break;         /* the min and max player rates, the record hook... */
         }
     }
-    mode = find_mode(id);
+    read_unit_prefs(ARI_UNIT_LOWLEVEL, &lp);
+    mode = id == AHI_DEFAULT_ID ? mode_by_id(lp.mode) : mode_by_id(id);
     if (!mode || !have_ch || !have_snd || !channels || channels > MAX_CHANNELS ||
         sounds > MAX_SOUNDS)
         return NULL;
@@ -489,7 +575,8 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     if (!a)
         return NULL;
     a->mode = mode;
-    a->mixfreq = freq ? freqs[nearest_freq(freq)] : DEFAULT_FREQ;
+    a->mixfreq = freqs[nearest_freq(freq ? freq : lp.rate)];
+    memcpy(a->output, lp.output, sizeof(a->output));    /* both end in a NUL */
     a->nchannels = (UWORD)channels;
     a->nsounds = (UWORD)sounds;
     a->sound_func = sound_func;
@@ -1043,9 +1130,6 @@ static ULONG DevPrivate(void)
 
 #define UNITS       4
 #define VOICES      16          /* requests playing at once, per opener */
-#define UNIT_RATE   22050
-#define UNIT_CHANNELS 4         /* stock AHI scales each write by 1/channels of the unit */
-#define UNIT_PASS   (UNIT_RATE / 50)    /* frames per block */
 #define IDLE_MS     3000        /* the stream is closed after this much silence */
 #define OPEN_GRACE_US 5000      /* for the requests sent with the one that opened the stream */
 #define PULLER_STACK_IO 8192
@@ -1071,6 +1155,9 @@ struct opener {
     struct Process *puller;
     struct Message start, stop;
     LONG started;
+    ULONG rate, pass, fsize;    /* the unit's rate, a block's frames, a frame's bytes */
+    UBYTE stereo;
+    char output[NAME_LEN];      /* the output to play on; empty is the default */
     ULONG stops;                /* CMD_STOPs this opener's program has sent and not undone */
     struct Task *ptask;         /* BeginIO signals this with wake */
     ULONG wake;
@@ -1304,10 +1391,10 @@ static ULONG opener_block(struct opener *o, ULONG n, int *busy)
     ObtainSemaphore(&o->lock);
     unit_assign(o);
     if (o->unit->stopped) {
-        bytes = n * 4;
+        bytes = n * o->fsize;
         memset(o->out, 0, bytes);
     } else {
-        bytes = mix_into(&o->cm, o->acc, o->out, 1, n);
+        bytes = mix_into(&o->cm, o->acc, o->out, o->stereo, n);
     }
     unit_reap(o);
     *busy = o->unit->stopped || o->reqs.lh_Head->ln_Succ != NULL;
@@ -1353,7 +1440,7 @@ static void opener_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask = 0, wmask, pend = 0, off = 0;
-    ULONG produced = 0, idle = 0, wm_frames = WATERMARK_MS * UNIT_RATE / 1000;
+    ULONG produced = 0, idle = 0, wm_frames = 0;
     LONG err;
     BYTE wbit = AllocSignal(-1);
     int want = 1, closed = 0;
@@ -1364,6 +1451,7 @@ static void opener_main(void)
     WaitPort(&me->pr_MsgPort);
     m = GetMsg(&me->pr_MsgPort);
     o = (struct opener *)((UBYTE *)m - offsetof(struct opener, start));
+    wm_frames = WATERMARK_MS * o->rate / 1000;
     ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
     o->started = ari && timer && wbit >= 0;
     if (!o->started)
@@ -1378,10 +1466,12 @@ static void opener_main(void)
         ULONG sigs;
 
         if (!s && !closed && has_requests(o)) {
-            s = AriOpenStream(ARIA_Format, ARIFMT_S16_STEREO, ARIA_Rate, UNIT_RATE,
-                              ARIA_BufferMs, WATERMARK_MS + 2 * (UNIT_PASS * 1000 / UNIT_RATE) + 20,
+            s = AriOpenStream(ARIA_Format, o->stereo ? ARIFMT_S16_STEREO : ARIFMT_S16_MONO,
+                              ARIA_Rate, o->rate,
+                              ARIA_BufferMs, WATERMARK_MS + 2 * (o->pass * 1000 / o->rate) + 20,
                               ARIA_WatermarkMs, WATERMARK_MS,
                               ARIA_Name, (ULONG)o->name,
+                              ARIA_Output, resolve_output(o->output),
                               ARIA_Error, (ULONG)&err,
                               TAG_DONE);
             if (!s) {
@@ -1400,20 +1490,20 @@ static void opener_main(void)
         if (s && !pend && (want || produced < wm_frames)) {
             int busy;
 
-            pend = opener_block(o, UNIT_PASS, &busy);
-            produced += UNIT_PASS;
+            pend = opener_block(o, o->pass, &busy);
+            produced += o->pass;
             off = 0;
-            idle = busy ? 0 : idle + UNIT_PASS;
+            idle = busy ? 0 : idle + o->pass;
         }
         if (s && closed) {
             /* The server has gone: requests are played out in time, unheard. */
             pend = 0;
-            if (timed_wait(tr, UNIT_PASS * 1000000 / UNIT_RATE, pmask | wmask) & pmask) {
+            if (timed_wait(tr, o->pass * 1000000 / o->rate, pmask | wmask) & pmask) {
                 if ((m = GetMsg(&me->pr_MsgPort)) != NULL)
                     break;
             }
             want = 1;
-            if (idle > IDLE_MS * UNIT_RATE / 1000) {
+            if (idle > IDLE_MS * o->rate / 1000) {
                 AriCloseStream(s);
                 s = NULL;
                 smask = 0;
@@ -1422,16 +1512,16 @@ static void opener_main(void)
             continue;
         }
         if (s && pend) {
-            LONG n = AriWriteStream(s, (UBYTE *)o->out + off, pend / 4, 0);
+            LONG n = AriWriteStream(s, (UBYTE *)o->out + off, pend / o->fsize, 0);
 
             if (n < 0) {
                 closed = 1;
                 continue;
             }
-            off += n * 4;
-            pend -= n * 4;
+            off += n * o->fsize;
+            pend -= n * o->fsize;
         }
-        if (s && !pend && idle > IDLE_MS * UNIT_RATE / 1000 && !has_requests(o)) {
+        if (s && !pend && idle > IDLE_MS * o->rate / 1000 && !has_requests(o)) {
             AriCloseStream(s);              /* nothing to play for a while */
             s = NULL;
             smask = 0;
@@ -1642,13 +1732,25 @@ static int unit_open(struct IORequest *io, ULONG unit)
     InitSemaphore(&o->lock);
     new_list(&o->reqs);
     set_name(o->name);
-    if (ari_chmix_init(&o->cm, &ari_mix_ops_c, UNIT_RATE, 4096 / UNIT_CHANNELS, o->ch, VOICES,
-                       o->snd,
-                       2 * VOICES)) {
-        FreeVec(o);
-        return 0;
+    {
+        struct ari_prefs_unit up;
+        const struct mode *mode;
+
+        read_unit_prefs(unit, &up);
+        mode = mode_by_id(up.mode);
+        o->rate = up.rate;
+        o->pass = up.rate / 50;
+        o->stereo = mode->stereo;
+        o->fsize = mode->stereo ? 4 : 2;
+        memcpy(o->output, up.output, sizeof(o->output));
+        /* Each write is scaled by 1/channels of the unit, as stock AHI does. */
+        if (ari_chmix_init(&o->cm, &ari_mix_ops_c, o->rate, 4096 / up.channels, o->ch, VOICES,
+                           o->snd, 2 * VOICES)) {
+            FreeVec(o);
+            return 0;
+        }
+        o->cm.hifi = mode->hifi;
     }
-    o->cm.hifi = modes[0].hifi;
     o->cm.started = opener_started;
     o->cm.ctx = o;
     o->puller = CreateNewProcTags(NP_Entry, (ULONG)opener_main, NP_Name, (ULONG)"ahi.device",

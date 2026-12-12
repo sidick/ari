@@ -4,7 +4,7 @@
 
 #include <ari/core/prefs.h>
 
-#define MAX_WORDS 8
+#define MAX_WORDS 12
 #define WORD_LEN  ARI_PREFS_SPEC_LEN
 
 /* 10^(±0.1/20) in Q30: a 0.1 dB step up or down. */
@@ -119,6 +119,29 @@ static int parse_int(const char *s, int32_t lo, int32_t hi, int32_t *out)
     if (neg)
         v = -v;
     if (v < lo || v > hi)
+        return 0;
+    *out = v;
+    return 1;
+}
+
+/* Hexadecimal, with or without 0x. */
+static int parse_hex(const char *s, uint32_t *out)
+{
+    uint32_t v = 0;
+    int digits = 0;
+
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+        s += 2;
+    for (; *s; s++, digits++) {
+        int d = *s >= '0' && *s <= '9' ? *s - '0'
+              : *s >= 'a' && *s <= 'f' ? *s - 'a' + 10
+              : *s >= 'A' && *s <= 'F' ? *s - 'A' + 10 : -1;
+
+        if (d < 0 || digits == 8)
+            return 0;
+        v = v << 4 | (uint32_t)d;
+    }
+    if (!digits)
         return 0;
     *out = v;
     return 1;
@@ -361,6 +384,82 @@ uint32_t ari_prefs_parse_streams(struct ari_prefs *p, const char *text, uint32_t
 {
     p->n_streams = 0;
     return parse(p, text, len, err, stream_line);
+}
+
+static int unit_line(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n,
+                     char err[64])
+{
+    struct ari_prefs_unit u;
+    int32_t v;
+    uint32_t index, i;
+
+    if (!same(w[0], "UNIT") || n < 2) {
+        set_err(err, "expected UNIT 0 to 3 or LOWLEVEL");
+        return 0;
+    }
+    if (same(w[1], "LOWLEVEL"))
+        index = ARI_UNIT_LOWLEVEL;
+    else if (parse_int(w[1], 0, 3, &v))
+        index = (uint32_t)v;
+    else {
+        set_err(err, "the unit is 0 to 3 or LOWLEVEL");
+        return 0;
+    }
+    u = p->unit[index];
+    for (i = 2; i < (uint32_t)n; i += 2) {
+        if (i + 1 >= (uint32_t)n) {
+            set_err(err, "a value is missing");
+            return 0;
+        }
+        if (same(w[i], "MODE")) {
+            if (!parse_hex(w[i + 1], &u.mode)) {
+                set_err(err, "the mode is a hex ID");
+                return 0;
+            }
+            u.have |= ARI_UNIT_MODE;
+        } else if (same(w[i], "RATE")) {
+            if (!parse_int(w[i + 1], ARI_UNIT_RATE_MIN, ARI_UNIT_RATE_MAX, &v)) {
+                set_err(err, "value out of range");
+                return 0;
+            }
+            u.rate = (uint32_t)v;
+            u.have |= ARI_UNIT_RATE;
+        } else if (same(w[i], "CHANNELS")) {
+            if (index == ARI_UNIT_LOWLEVEL) {
+                set_err(err, "CHANNELS is for units 0 to 3");
+                return 0;
+            }
+            if (!parse_int(w[i + 1], 1, ARI_UNIT_CHANNELS_MAX, &v)) {
+                set_err(err, "value out of range");
+                return 0;
+            }
+            u.channels = (uint32_t)v;
+            u.have |= ARI_UNIT_CHANNELS;
+        } else if (same(w[i], "OUTPUT")) {
+            copy(u.output, w[i + 1], sizeof(u.output));
+            u.have |= ARI_UNIT_OUTPUT;
+        } else {
+            set_err(err, "expected MODE, RATE, CHANNELS or OUTPUT");
+            return 0;
+        }
+    }
+    p->unit[index] = u;
+    return 1;
+}
+
+uint32_t ari_prefs_parse_units(struct ari_prefs *p, const char *text, uint32_t len,
+                               char err[64])
+{
+    uint32_t i;
+
+    for (i = 0; i < ARI_PREFS_UNITS; i++) {
+        uint8_t *b = (uint8_t *)&p->unit[i];
+        uint32_t j;
+
+        for (j = 0; j < sizeof(p->unit[i]); j++)
+            b[j] = 0;
+    }
+    return parse(p, text, len, err, unit_line);
 }
 
 const struct ari_prefs_stream *ari_prefs_find_stream(const struct ari_prefs *p,

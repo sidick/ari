@@ -14,6 +14,10 @@
 #   sound gets at the centre pan (mono: the sum of the sides);
 # - two programs at once are two streams of the server and are heard
 #   together;
+# - the unit settings (ENV:ARI/Units): a unit in a mono mode with its own
+#   channel count scales and sums as asked; a unit on another output is
+#   absent from the first output's file; the low-level interface's default
+#   mode is the one the file gives;
 # - the device interface (each write at a quarter gain, stock AHI's 1/channels
 #   of its four-channel unit, so an eighth at each side at the centre):
 #   CMD_WRITE of a one-second sound in chained,
@@ -48,6 +52,7 @@ $C info 00480009
 Echo "== on demand"
 MakeDir ENV:ARI
 Echo "OUTPUT file:ARI:run/devout.wav" >ENV:ARI/Settings
+Echo "OUTPUT null" >>ENV:ARI/Settings
 $C play 00480001 22050 1 9
 Echo "rc=\$RC"
 ARI:amiga/tools/AriCtl LIST
@@ -81,6 +86,21 @@ Run >NIL: $C dev 1 22050 3 13
 Wait 2
 ARI:amiga/tools/AriCtl LIST
 Wait 4
+Echo "== settings"
+Echo "# devtest" >ENV:ARI/Units
+Echo "UNIT 2 MODE 00480002 RATE 22050 CHANNELS 2" >>ENV:ARI/Units
+Echo "UNIT 3 OUTPUT null" >>ENV:ARI/Units
+Echo "UNIT LOWLEVEL MODE 00480002" >>ENV:ARI/Units
+Echo "UNIT 1 NOISE 9" >>ENV:ARI/Units
+$C dev 2 22050 1 14
+Echo "rc=\$RC"
+Run >NIL: $C dev 3 22050 3 15
+Wait 1
+ARI:amiga/tools/AriCtl LIST
+Wait 3
+$C play 0 22050 2 16
+Echo "rc=\$RC"
+Delete ENV:ARI/Units
 Echo "== unit"
 $C dev 5 22050 1 1
 Echo "rc=\$RC"
@@ -95,7 +115,11 @@ rm -f "$run/devout.wav"
 python3 - "$run" <<'EOF'
 import re, struct, sys
 run = sys.argv[1]
-t = open(f'{run}/devtest.txt').read()
+raw = open(f'{run}/devtest.txt').read()
+# ahiclient's lines and the script's own are not in step (the script's output
+# is buffered) and one can cut the other's in two: take ahiclient's out for
+# the sections, and look in the raw text for them.
+t = re.sub(r'ahiclient: [^\n]*\n', '', raw)
 fail = []
 def expect(cond, what):
     if not cond:
@@ -123,23 +147,23 @@ expect('ahi.device 4.' in t, 'ARI\'s ahi.device, version 4, is the one in use')
 for mid, name in (('00480001', '16 bit stereo++'), ('00480002', '16 bit mono'),
                   ('00480003', 'HiFi 16 bit stereo++'), ('00480004', 'HiFi 16 bit mono')):
     expect(re.search(rf'ahiclient: {mid} "ARI:{re.escape(name)}" driver ari realtime 1 record 0 '
-                     r'bits 16 rates 7', t), f'mode {mid} listed with its attributes')
-expect('ahiclient: no mode 00480009' in t, 'an unknown mode is refused')
+                     r'bits 16 rates 7', raw), f'mode {mid} listed with its attributes')
+expect('ahiclient: no mode 00480009' in raw, 'an unknown mode is refused')
 od = t.split('== on demand')[1].split('== play')[0]
 expect('rc=0' in od and re.search(r'output 1 file \(default\): active', od), 'an AHI program starts the server')
 pl = t.split('== play')[1].split('== two')[0]
 expect(pl.count('rc=0') == 3, 'three modes played')
 two = t.split('== two')[1].split('== query')[0]
 expect(two.count('(ahi.device)') == 2, 'two programs, two streams')
-expect('cannot open ahi.device' in t and t.split('== unit')[1].count('rc=20') == 1,
+expect('cannot open ahi.device' in raw and t.split('== unit')[1].count('rc=20') == 1,
        'a unit that does not exist is refused')
 # (ahiclient's own lines are not in step with the script's Echo lines: the
 # script's output is buffered. So these look at the whole transcript.)
-expect(re.search(r'query error 0 size 16 type 0 commands: 3 .* 4000', t),
+expect(re.search(r'query error 0 size 16 type 0 commands: 3 .* 4000', raw),
        'NSCMD_DEVICEQUERY lists the commands')
 expect('rc=0' in t.split('== chain')[1].split('== mix')[0], 'chained writes complete')
-expect(t.count('both done, errors 0 0') == 2, 'two writes at once, and the held two, complete')
-ab = re.search(r'aborted error (-?\d+) actual (\d+) of (\d+)', t)
+expect(raw.count('both done, errors 0 0') == 2, 'two writes at once, and the held two, complete')
+ab = re.search(r'aborted error (-?\d+) actual (\d+) of (\d+)', raw)
 expect(ab and ab.group(1) == '-2' and 20000 < int(ab.group(2)) < int(ab.group(3)) - 20000,
        'AbortIO replies the write aborted with part played')
 op = t.split('== openers')[1].split('== unit')[0]
@@ -175,6 +199,21 @@ else:
                                          R[k + j] == want[j % len(want)] for j in range(n_want))
             expect(ok, f'{label}: the file holds it exactly')
 
+    # The unit settings: unit 2 is mono with 2 channels (each side at a
+    # half of a half, summed: a half); unit 3 plays on the null output, so
+    # it is not in this file; the low-level default mode is mono (summed:
+    # the whole sound).
+    check_run([v >> 1 for v in sig(22050, 14)], 'a unit in a mono mode with 2 channels')
+    check_run(sig(22050, 16), 'the low-level default mode from the file')
+    # The null output carried unit 3's sound: it was playing then (the LIST
+    # in the settings section), and the first output's file does not have it.
+    st = t.split('== settings')[1].split('== unit')[0]
+    nul = re.search(r'output 2 null: active.*?peak (\d+)%', st)
+    expect(nul and int(nul.group(1)) > 0, 'a unit on the null output plays on it')
+    s15 = [v >> 3 for v in sig(22050, 15)]
+    expect(not any(L[k] == s15[0] and list(L[k:k + 64]) == s15[:64]
+                   for k in range(len(L) - 64) if L[k]),
+           'a unit on the null output is not in the first output\'s file')
     s6 = [v >> 3 for v in sig(22050, 6)]
     check_run(s6, 'chained writes, three seconds without a gap', 3)
     a7, b8 = sig(22050, 7), sig(22050, 8)

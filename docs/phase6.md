@@ -198,6 +198,24 @@ together at the `CMD_START`; `AbortIO()` replies -2 with part played; the
 query lists the commands; two openers of two units are two streams; a
 missing unit is refused.
 
+### M6.4: the unit settings (`ENV:ARI/Units`)
+
+A third prefs file, parsed by the portable core (`core/src/prefs.c`,
+host tests in `tests/test_prefs.c`) and read by `ahi.device` each time a
+unit is opened or a program allocates audio: per unit (0 to 3) and for the
+low-level interface, the mode, rate, channels and output. The low-level
+entry gives the defaults for `AHI_DEFAULT_ID` and `AHI_DEFAULT_FREQ`. What
+a unit's openers do follows from it: the stream's format and rate, the
+HiFi or nearest-frame quality, the scale of a write (1/channels, where
+stock's default is 4), and the output the stream plays on (resolved by
+name when the stream opens). `scripts/devtest` checks a mono unit with its
+own channel count, a unit sent to a second output (absent from the first
+output's file), and the low-level default mode from the file.
+
+Not done: merging a unit's openers into one stream (the lead from the
+comparison's case 9f stays in `optimisation.md`), and AriMixer or AriCtl
+showing or editing the units.
+
 ## AHI comparison
 
 The behaviours the documents do not give, measured against stock AHI 4.18
@@ -416,8 +434,7 @@ Left as ARI has them, with the reason:
 
 ## Next
 
-1. Unit settings (mode, rate, channels and which output per unit), the
-   requester.
+1. The requester.
 2. The installer's replace-or-keep choice, the user documentation, the
    corpus on a machine with no AHI, the differential, the Phase 6
    success criteria.
