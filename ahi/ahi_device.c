@@ -755,7 +755,11 @@ static void DevSetSound(REG(d0, ULONG channel), REG(d1, ULONG sound), REG(d2, UL
 
     (void)base;
     ObtainSemaphore(&a->lock);
-    ari_chmix_set_sound(&a->cm, (UWORD)channel, (UWORD)sound, offset, length, flags);
+    if (sound < a->cm.nsounds && a->cm.snd[sound].dynamic)
+        ari_chmix_set_sound_at(&a->cm, (UWORD)channel, (UWORD)sound, (const void *)offset,
+                               length < 0 ? 0 : (ULONG)length, flags);
+    else
+        ari_chmix_set_sound(&a->cm, (UWORD)channel, (UWORD)sound, offset, length, flags);
     ReleaseSemaphore(&a->lock);
 }
 
@@ -815,13 +819,18 @@ static ULONG DevLoadSound(REG(d0, ULONG sound), REG(d1, ULONG type), REG(a0, APT
     st = sample_type(si->ahisi_Type);
     if (st == ~0UL)
         return AHIE_BADSAMPLETYPE;
-    /* A dynamic sample at address 0 with length ~0 plays from whatever
-     * address SetSound() is given: not supported. */
-    if (!si->ahisi_Address || si->ahisi_Length == 0xffffffffUL)
-        return AHIE_BADSOUNDTYPE;
     ObtainSemaphore(&a->lock);
-    if (ari_chmix_load(&a->cm, (UWORD)sound, (UBYTE)st, si->ahisi_Address, si->ahisi_Length))
+    if (type == AHIST_DYNAMICSAMPLE && !si->ahisi_Address && si->ahisi_Length == 0xffffffffUL) {
+        /* A dynamic sample with no address: each SetSound() gives the
+         * address as the offset and the length in frames (DeliTracker's
+         * AHI-NotePlayer loads its one sound so). */
+        if (ari_chmix_load_dynamic(&a->cm, (UWORD)sound, (UBYTE)st))
+            err = AHIE_BADSOUNDTYPE;
+    } else if (!si->ahisi_Address || si->ahisi_Length == 0xffffffffUL ||
+               ari_chmix_load(&a->cm, (UWORD)sound, (UBYTE)st, si->ahisi_Address,
+                              si->ahisi_Length)) {
         err = AHIE_BADSOUNDTYPE;
+    }
     ReleaseSemaphore(&a->lock);
     return err;
 }

@@ -1,0 +1,229 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The application corpus's programs and test material, shared by
+# scripts/corpustest (ari.audio) and scripts/corpusdev (ARI's own
+# ahi.device). The programs are fetched from Aminet into build/corpus
+# with pinned hashes; nothing third-party is in the tree. The test
+# material is generated here (a WAV and a ProTracker module, the prefs
+# files of the programs and AHI's prefs for the direct runs), except the
+# MP3, which is fetched.
+#
+#   scripts/corpusmedia          (run by the two scripts above)
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+run="$root/build/run"
+corpus="$root/build/corpus"
+mkdir -p "$run" "$corpus"
+
+# fetch NAME AMINET-PATH SHA256 FILE...: download an archive from Aminet
+# (once), check its hash, and extract the named files into
+# build/corpus/NAME, keeping their paths. Files are extracted one by one,
+# as whole-archive extraction fails on some non-ASCII names.
+fetch() {
+    name=$1 path=$2 sum=$3
+    shift 3
+    dir="$corpus/$name"
+    [ -f "$dir/.done" ] && return 0
+    rm -rf "$dir" && mkdir -p "$dir"
+    file="$dir/$(basename "$path")"
+    curl -sSfL -o "$file" "https://aminet.net/$path"
+    if ! echo "$sum  $file" | shasum -a 256 -c - >/dev/null; then
+        echo "corpusmedia: $path does not match its pinned hash" >&2
+        exit 1
+    fi
+    case "$file" in
+    *.lha) (cd "$dir" && lha -xqf "$(basename "$file")" "$@") ;;
+    esac
+    chmod -R u+rwx "$dir"
+    touch "$dir/.done"
+}
+
+# Play16 1.10: a sample player, low-level AHI with a given mode.
+fetch play16 mus/play/Play16.lha \
+    56c034462d011924c6a7a9bc670beff24c0491912d8f0c0fa8761aed89e4346f \
+    Play16/Play16
+# HippoPlayer 2.67 (MIT): module player; MODs go through its PS3M mixer
+# to AHI when AHI is on in its prefs.
+fetch hip mus/play/hippoplayerupdate.lha \
+    6868376ad7eefa40461d822f70e7d9efce882ecc276b59ee1f3ad2ecc6b4ba48 \
+    HiP HippoPlayer.group
+# AmigaAMP 2.25: MPEG player, through an AHI device unit; with
+# mpega.library 2.4 and asyncio.library 39.2.
+fetch amp mus/play/AmigaAMP.lha \
+    d40308b65e39dbadd1d2040c6309e24758a6ac0612179c7a33c18900733217d8 \
+    AmigaAMP/AmigaAMP AmigaAMP/Skins/base/anim.iff \
+    AmigaAMP/Skins/base/cbuttons.iff AmigaAMP/Skins/base/eqmain.iff \
+    AmigaAMP/Skins/base/main.iff AmigaAMP/Skins/base/monoster.iff \
+    AmigaAMP/Skins/base/nums_ex.iff AmigaAMP/Skins/base/playpaus.iff \
+    AmigaAMP/Skins/base/pledit.iff AmigaAMP/Skins/base/pledit.txt \
+    AmigaAMP/Skins/base/posbar.iff AmigaAMP/Skins/base/shufrep.iff \
+    AmigaAMP/Skins/base/text.iff AmigaAMP/Skins/base/titlebar.iff \
+    AmigaAMP/Skins/base/viscolor.txt AmigaAMP/Skins/base/volbar.iff
+fetch mpega util/libs/mpega_library.lha \
+    4bf8cc22fe88ce20f85fe400ec670e08e1ef5fc85ae136a04384c0eb72abcc03 \
+    mpega_library/libs/mpega060.library
+fetch asyncio dev/c/AsyncIO.lha \
+    91eaa0b51b8efc1d0cb35b10aeecd2ba22d773948c89ceb9fbce17b802421d07 \
+    AsyncIO/libs/asyncio.library
+# DeliTracker 2.32 (freeware) and the AHI-NotePlayer 1.8 genie (public
+# domain) from the archive's Bonus drawer, in an archive of its own.
+fetch dt mus/play/DeliTracker232.lha \
+    b5410eba54afde345ab6cd2b15b5e45bf5cb37c4dc10612bee285288f7e8838c \
+    DeliTracker_II/DeliTracker2 DeliTracker_II/Bonus/AHI-NotePlayer.lha
+if [ ! -f "$corpus/dt/AHI-NotePlayer/AHI-NotePlayer" ]; then
+    (cd "$corpus/dt" && lha -xqf DeliTracker_II/Bonus/AHI-NotePlayer.lha \
+        AHI-NotePlayer/AHI-NotePlayer)
+fi
+# An MP3 from Aminet (Boray, "I Am Created", 44.1 kHz stereo).
+fetch mp3 mods/boray/01-IAmCreated.mp3 \
+    f544d323b3d246b9aacb73f0dfda90106cd96a564d0c9142ea93ab5303ee6b55
+
+# AHI's prefs as in scripts/ahiaudiotest: the music unit and unit 0 on
+# ari.audio, unit 1 on the Toccata directly, all at 44.1 kHz. The test
+# material: a WAV (a sine on each side plus noise, so it lines up at one
+# place only) and a four-channel ProTracker module built from synthetic
+# samples. HippoPlayer's prefs: AHI on at 44.1 kHz, MODs through PS3M,
+# one file with ARI's mode and one with the Toccata's.
+mkdir -p "$corpus/media"
+python3 - "$run" "$corpus/media" <<'EOF'
+import math, struct, sys
+run, media = sys.argv[1], sys.argv[2]
+
+def chunk(cid, body):
+    return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
+def unit(n, mode):
+    return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 44100,
+                                      0, 0x10000, 0x10000, 0, 0))
+body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
+        chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
+        unit(255, 0x00480001) + unit(0, 0x00480001) + unit(1, 0x000A0001))
+open(f'{run}/ahi.prefs', 'wb').write(chunk(b'FORM', body))
+
+class Noise:
+    def __init__(self, seed):
+        self.s = seed
+    def __call__(self):
+        self.s = (self.s * 1103515245 + 12345) & 0x7fffffff
+        return (self.s >> 15) / 32768.0 - 0.5
+
+# The WAV: 8 seconds, 44.1 kHz, 16-bit stereo, with a fade in and out.
+n, rate, rnd = 8 * 44100, 44100, Noise(1)
+frames = bytearray()
+for i in range(n):
+    env = min(1.0, i / 4410, (n - i) / 4410)
+    l = 0.4 * math.sin(2 * math.pi * 440 * i / rate) + 0.2 * rnd()
+    r = 0.4 * math.sin(2 * math.pi * 660 * i / rate) + 0.2 * rnd()
+    frames += struct.pack('<hh', int(l * env * 32767), int(r * env * 32767))
+fmt = struct.pack('<HHIIHH', 1, 2, rate, rate * 4, 4, 16)
+wav = b'WAVE' + b'fmt ' + struct.pack('<I', len(fmt)) + fmt + b'data' + struct.pack('<I', len(frames)) + frames
+open(f'{media}/test.wav', 'wb').write(b'RIFF' + struct.pack('<I', len(wav)) + wav)
+
+# The module: four synthetic samples, two patterns, speed 6.
+rnd = Noise(7)
+def s8(v):
+    return max(-128, min(127, int(round(v * 127)))) & 0xff
+lead = bytes(s8(0.6 * (2 * (i / 64) - 1) + 0.3 * math.sin(6 * math.pi * i / 64)) for i in range(64))
+snare = bytes(s8(rnd() * 1.8 * math.exp(-i / 1200)) for i in range(4096))
+bass = bytes(s8(0.7 * math.sin(2 * math.pi * i / 128) + (0.2 if i < 64 else -0.2)) for i in range(128))
+acc, pad = 0.0, bytearray()
+for i in range(2048):
+    acc = 0.9 * acc + 0.1 * rnd() * 4
+    pad.append(s8(acc))
+pad = bytes(pad)
+samples = [  # name, data, volume, loop start and length in bytes (None: no loop)
+    (b'lead', b'\0\0' + lead, 48, 2, 64),
+    (b'snare', b'\0\0' + snare, 64, None, None),
+    (b'bass', b'\0\0' + bass, 56, 2, 128),
+    (b'pad', b'\0\0' + pad, 40, 2, 2048),
+]
+hdr = b'ari corpus'.ljust(20, b'\0')
+for k in range(31):
+    if k < len(samples):
+        name, data, vol, ls, ll = samples[k]
+        hdr += name.ljust(22, b'\0') + struct.pack('>HBBHH', len(data) // 2, 0, vol,
+                                                   (ls or 0) // 2, (ll or 2) // 2)
+    else:
+        hdr += bytes(22) + struct.pack('>HBBHH', 0, 0, 0, 0, 1)
+periods = [856, 762, 678, 640, 570, 508, 453, 428, 381, 339, 320, 285, 254, 226, 214]
+def note(smp, per, fx=0, arg=0):
+    return bytes([(smp & 0xf0) | (per >> 8), per & 0xff, ((smp & 15) << 4) | fx, arg])
+pats = b''
+for p in range(2):
+    for row in range(64):
+        cells = []
+        lead_p = periods[(row * 5 + p * 3) % len(periods)]
+        cells.append(note(1, lead_p, 0xC, 40 + (row % 4) * 6) if row % 2 == 0 else bytes(4))
+        cells.append(note(2, 428 + 20 * ((row // 4 + p) % 3)) if row % 4 == 2 else bytes(4))
+        cells.append(note(3, periods[(row // 4 + p * 2) % 5]) if row % 4 == 0 else bytes(4))
+        if row == 0:
+            cells.append(note(4, 856 - 100 * p, 0xF, 6))
+        elif row % 16 == 0:
+            cells.append(note(4, periods[(row // 16 + p) % 4]))
+        else:
+            cells.append(bytes(4))
+        pats += b''.join(cells)
+song = bytes([2, 127]) + bytes([0, 1] + [0] * 126) + b'M.K.'
+mod = hdr + song + pats + b''.join(s[1] for s in samples)
+open(f'{media}/test.mod', 'wb').write(mod)
+
+# HippoPlayer 2.67's S:HippoPlayer.prefs: prefs version 21, 2762 bytes.
+# The offsets are from the prefs structure in puu016.s at its v2.67 tag
+# (MIT); the binary reads and writes 2762 bytes. Values are the defaults
+# its aseta_vakiot sets, then AHI on with the given mode at 44.1 kHz,
+# master volume 0 (AHI's unity) and MODs through PS3M.
+def hip(mode, name):
+    p = bytearray(2762)
+    def put(off, fmt, *v):
+        struct.pack_into(fmt, p, off, *v)
+    put(0, 'B', 21)                  # prefs_versio
+    put(1, 'B', 1)                   # prefs_play: pm_repeat
+    put(4, 'B', 12)                  # prefs_tfmxrate
+    put(5, 'BBB', 2, 1, 0)           # prefs_s3mmode1..3: surround, no boost
+    put(8, 'B', 2)                   # prefs_ps3mb
+    put(12, 'B', 2)                  # prefs_ptmix: MODs through PS3M
+    put(16, 'B', 8)                  # prefs_boxsize
+    put(28, '>I', 44100)             # prefs_s3mrate
+    put(32, '>HHHHHH', 360, 23, 360, 23, 42, 18)  # window positions
+    put(52, '5s', b'SYS:')           # prefs_moddir
+    put(202, '5s', b'SYS:')          # prefs_prgdir
+    put(351, 'B', 32)                # prefs_stereofactor
+    put(652, '10s', b'Workbench')    # prefs_pubscreen
+    put(2112, '>H', 8)               # prefs_textattr: ta_YSize
+    put(2116, '11s', b'topaz.font')  # prefs_fontname
+    put(2137, '20s', b'S:HippoPlayer.Group')  # prefs_groupname
+    put(2242, '>H', 264)             # prefs_windowWidth
+    put(2248, '5s', b'RAM:')         # prefs_arcdir
+    put(2398, '53s', b'~(#?.info|smpl.#?|#?.ins|#?.nt|#?.as|#?.instr|#?.ss)')
+    put(2468, '>H', 16)              # prefs_infosize
+    put(2576, '>BBIHHI', 0xff, 0, 44100, 0, 50, mode)  # prefs_ahi_*
+    put(2590, '44s', name)           # prefs_ahi_name
+    put(2676, '>H', 8)               # prefs_listtextattr: ta_YSize
+    put(2680, '11s', b'topaz.font')  # prefs_listfontname
+    put(2715, '5s', b'SYS:')         # prefs_mhiLib
+    return p
+for tag, mode, name in (('ari', 0x00480001, b'ARI:16 bit stereo++'),
+                        ('toccata', 0x000A0001, b'Toccata:16 bit stereo++')):
+    open(f'{media}/hip-{tag}.prefs', 'wb').write(hip(mode, name))
+
+# AHI-NotePlayer 1.8's AHI-NotePlay.prefs, 24 bytes read from the
+# directory in ENV:DeliConfig (from its disassembly): flags, window
+# position, the audio mode, "use best mode" (off, so the mode given is
+# used), the mixing rate and the volume.
+for tag, mode in (('ari', 0x00480001), ('toccata', 0x000A0001)):
+    open(f'{media}/np-{tag}.prefs', 'wb').write(
+        struct.pack('>4B2iI2BIH', 1, 0, 0, 100, 0, 0, mode, 0, 0, 44100, 100))
+
+# AmigaAMP's ENV:AmigaAMP.prefs, in the format its prefs editor writes;
+# keys left out keep their defaults. Volume 21 is 0 dB. The decoder runs
+# at its default of 10, the ARI server's own: the server has to rise
+# above it to keep its output fed (docs/phase4.md).
+open(f'{media}/amigaamp.prefs', 'w').write('\n'.join([
+    '[AmigaAMP Config File]', 'Volume = 21', 'VisMode = 0', 'ShowEQ = FALSE',
+    'ShowPL = FALSE', 'FileAutoPlay = TRUE', 'MainPriority = 0',
+    'PlayPriority = 10', 'VisPriority = -1', '']))
+EOF
+

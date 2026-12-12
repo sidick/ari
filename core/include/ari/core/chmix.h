@@ -22,9 +22,14 @@
  * Not thread-safe: set calls, mixing and the started callback all run in
  * the one task that owns the allocation.
  *
+ * A dynamic sound (AHI's AHIST_DYNAMICSAMPLE with no address and length
+ * ~0, as DeliTracker's AHI-NotePlayer loads its one sound) has no data of
+ * its own: each ari_chmix_set_sound_at() gives the channel the address and
+ * length to play, so every channel can play a different sample through the
+ * same sound number.
+ *
  * Not supported, and documented as such by the device: backwards play
- * (a negative length stops the channel), 32-bit and 7.1 samples, sounds
- * of type dynamic with no address.
+ * (a negative length stops the channel), 32-bit and 7.1 samples.
  */
 
 #include <stdint.h>
@@ -55,9 +60,10 @@
 #define ARI_CH_MAX_RATE  1000000
 
 struct ari_ch_sound {
-    const void *data;           /* NULL: not loaded */
+    const void *data;           /* NULL: not loaded, or dynamic */
     uint32_t length;            /* frames */
     uint8_t type;               /* ARI_CHS_ */
+    uint8_t dynamic;            /* addressed by ari_chmix_set_sound_at() */
 };
 
 /* Per-channel state. Private; the caller only supplies the array. */
@@ -68,6 +74,7 @@ struct ari_channel {
     uint8_t fresh;              /* the segment has begun: callback due */
     uint32_t offset, length;    /* the playing segment, frames */
     uint32_t pend_offset, pend_length;
+    const void *base, *pend_base;   /* a dynamic sound's data for this channel; else NULL */
     uint32_t pos, frac;         /* frames into the segment; 16-bit fraction */
     uint32_t step, pend_step;   /* source frames per output frame, 16.16; 0 stops */
     int32_t vol, pan, pend_vol, pend_pan;   /* AHI Fixed, 16.16 */
@@ -111,6 +118,11 @@ int ari_chmix_init(struct ari_chmix *cm, const struct ari_mix_ops *ops,
 int ari_chmix_load(struct ari_chmix *cm, uint16_t sound, uint8_t type,
                    const void *data, uint32_t frames);
 
+/* Define sound `sound` as dynamic: of the given type, with its data given
+ * to each channel by ari_chmix_set_sound_at(). ari_chmix_set_sound() on it
+ * is silence. */
+int ari_chmix_load_dynamic(struct ari_chmix *cm, uint16_t sound, uint8_t type);
+
 /* Forget a sound; channels playing or queued with it go silent. */
 void ari_chmix_unload(struct ari_chmix *cm, uint16_t sound);
 
@@ -124,6 +136,12 @@ void ari_chmix_unload(struct ari_chmix *cm, uint16_t sound);
  * now. */
 void ari_chmix_set_sound(struct ari_chmix *cm, uint16_t channel, uint16_t sound,
                          uint32_t offset, int32_t length, uint32_t flags);
+
+/* AHI_SetSound() on a dynamic sound: play `length` frames at `data`, of
+ * the sound's type, then repeat them unless something else is queued. No
+ * data or no frames is silence. Flags as ari_chmix_set_sound(). */
+void ari_chmix_set_sound_at(struct ari_chmix *cm, uint16_t channel, uint16_t sound,
+                            const void *data, uint32_t length, uint32_t flags);
 
 /* AHI_SetFreq(): freq in Hz, 0 to pause (the sound carries on from the
  * same place when it is set again). */

@@ -33,6 +33,7 @@ with `mixbench` or `enginebench`, before and after.
 | --- | --- | --- |
 | Resampling loop in 68k assembly | AHI's hand-written mixer costs about 40% of ARI's C loop per voice; the first lever named in Phase 0 | `phase0/verdict.md`, "Risks" |
 | An AHI program through `ari.audio` costs about twice playing it directly | 68060/50 at 44.1 kHz: Play16 32% / 17%, HippoPlayer 35% / 19%, AmigaAMP 75% / 58%. 68030/50 at 22,050 Hz: 35% / 14%, HiFi 50% | `phase4.md`, corpus and CPU |
+| An AHI program through ARI's own `ahi.device` costs more than through `ari.audio`, not less | 68060/50 at 44.1 kHz: Play16 39% (`ari.audio` 32%, directly 18%), HippoPlayer 46% (35%), DeliTracker 46% (33%), AmigaAMP 78% (75%). The server's mix of the one stream is 31% of its time at 44.1 kHz; the channel mixer's pass comes on top and is dearer than AHI's. AmigaAMP and HippoPlayer together exceed the machine and AmigaAMP's decoder (priority 10) starves everything at 0 for minutes | `phase6.md`, "Application corpus" |
 | 44.1 kHz on a 68030 | One stream to the Toccata 57–60%; 5 ms driver buffers raised it from 57.0% to 59.9%. Not measured since the buffers went to 120 frames (hook called about 368 times a second) | `phase3.md`, `phase4.md` |
 | The Toccata's own cost while held | `toccata.library` feeding the FIFO: about 10% at 22,050 Hz, 20% at 44.1 kHz. ARI frees the card when idle; the hold time could be tuned | `phase3.md` |
 | Thin 68030/50 margin | Four streams 61%, 28 kHz 14-bit 48%, dither 44% | `phase0/verdict.md`, "Risks" |

@@ -49,6 +49,17 @@
  *   ahiclient tone MODEID MIXFREQ CHANS ACTIVE VOL PAN TYPE SFREQ TONE AMP SECS
  *       Low-level: CHANS channels allocated, the first ACTIVE of them
  *       playing the tone (started in one instant) at SetFreq SFREQ.
+ *   ahiclient seq MODEID MIXFREQ CASE SFREQ
+ *       Low-level, one channel, a one-second 997 Hz tone at SFREQ: a
+ *       sequence of set calls as a module player makes them, for
+ *       comparing the exact frames with stock AHI. CASE: queue (half the
+ *       sound, then a quarter queued as its loop), vol (the whole sound
+ *       looping, volume halved without AHISF_IMM half a second in), freq
+ *       (the same with the frequency raised by half), freqimm (with
+ *       AHISF_IMM), retrig (the sound started again, AHISF_IMM, half a
+ *       second in), shortloop (a 64-frame loop), loopN (a loop of N
+ *       frames), qloopN (half the sound, then a loop of N queued). 2.5
+ *       seconds.
  *   ahiclient player MODEID MIXFREQ PLAYERHZ SECS
  *       Low-level, a 997 Hz tone playing: the PlayerFunc at PLAYERHZ
  *       (Fixed) for SECS seconds; how many calls, and their spacing by the
@@ -167,6 +178,72 @@ static void free_lowlevel(struct AHIAudioCtrl *ac)
 {
     AHI_ControlAudio(ac, AHIC_Play, FALSE, TAG_DONE);
     AHI_FreeAudio(ac);
+}
+
+static APTR make_tone(ULONG type, ULONG rate, ULONG l, ULONG r, LONG amp);
+static void sin_init(void);
+
+static int seq_lowlevel(ULONG id, ULONG mix, const char *name, ULONG sfreq)
+{
+    struct AHIAudioCtrl *ac;
+    struct AHISampleInfo si;
+    WORD *snd = make_tone(AHIST_M16S, sfreq, 997, 997, 16000);
+    ULONG err;
+
+    if (!snd)
+        return RETURN_FAIL;
+    ac = AHI_AllocAudio(AHIA_AudioID, id ? id : AHI_DEFAULT_ID, AHIA_MixFreq, mix,
+                        AHIA_Channels, 1, AHIA_Sounds, 1, TAG_DONE);
+    if (!ac) {
+        printf("ahiclient: AHI_AllocAudio failed\n");
+        FreeVec(snd);
+        return RETURN_FAIL;
+    }
+    si.ahisi_Type = AHIST_M16S;
+    si.ahisi_Address = snd;
+    si.ahisi_Length = sfreq;
+    err = AHI_LoadSound(0, AHIST_SAMPLE, &si, ac);
+    if (err == AHIE_OK)
+        err = AHI_ControlAudio(ac, AHIC_Play, TRUE, TAG_DONE);
+    if (err != AHIE_OK) {
+        printf("ahiclient: cannot play (%lu)\n", (unsigned long)err);
+        AHI_FreeAudio(ac);
+        FreeVec(snd);
+        return RETURN_FAIL;
+    }
+    printf("ahiclient: seq %s at %lu into %lu\n", name, (unsigned long)sfreq, (unsigned long)mix);
+    Delay(25);
+    Forbid();
+    AHI_SetVol(0, 0x10000, 0x8000, ac, AHISF_IMM);
+    AHI_SetFreq(0, sfreq, ac, AHISF_IMM);
+    if (!strcmp(name, "queue")) {
+        AHI_SetSound(0, 0, 0, sfreq / 2, ac, AHISF_IMM);
+        AHI_SetSound(0, 0, sfreq / 2, sfreq / 4, ac, 0);
+    } else if (!strcmp(name, "shortloop")) {
+        AHI_SetSound(0, 0, 0, 64, ac, AHISF_IMM);
+    } else if (!strncmp(name, "loop", 4)) {
+        AHI_SetSound(0, 0, 0, strtoul(name + 4, NULL, 10), ac, AHISF_IMM);
+    } else if (!strncmp(name, "qloop", 5)) {
+        /* half the sound once, then a loop of the given length queued */
+        AHI_SetSound(0, 0, 0, sfreq / 2, ac, AHISF_IMM);
+        AHI_SetSound(0, 0, sfreq / 2, strtoul(name + 5, NULL, 10), ac, 0);
+    } else {
+        AHI_SetSound(0, 0, 0, sfreq, ac, AHISF_IMM);
+    }
+    Permit();
+    Delay(25);
+    if (!strcmp(name, "vol"))
+        AHI_SetVol(0, 0x8000, 0x8000, ac, 0);
+    else if (!strcmp(name, "freq"))
+        AHI_SetFreq(0, sfreq * 3 / 2, ac, 0);
+    else if (!strcmp(name, "freqimm"))
+        AHI_SetFreq(0, sfreq * 3 / 2, ac, AHISF_IMM);
+    else if (!strcmp(name, "retrig"))
+        AHI_SetSound(0, 0, 0, sfreq, ac, AHISF_IMM);
+    Delay(100);
+    free_lowlevel(ac);
+    FreeVec(snd);
+    return RETURN_OK;
 }
 
 static int play_lowlevel(ULONG id, ULONG freq, ULONG secs, WORD *sig)
@@ -886,10 +963,12 @@ static int tone_main(int argc, char **argv)
     int rc = RETURN_FAIL;
 
     if (!((!strcmp(cmd, "tone") && argc == 13) || (!strcmp(cmd, "player") && argc == 6) ||
-          (!strcmp(cmd, "sfunc") && argc == 6) || (!strcmp(cmd, "wtone") && argc == 11) ||
+          (!strcmp(cmd, "sfunc") && argc == 6) || (!strcmp(cmd, "seq") && argc == 6) ||
+          (!strcmp(cmd, "wtone") && argc == 11) ||
           (!strcmp(cmd, "wtwo") && argc == 8))) {
         printf("usage: ahiclient tone MODEID MIXFREQ CHANS ACTIVE VOL PAN TYPE SFREQ TONE AMP SECS |"
                " player MODEID MIXFREQ PLAYERHZ SECS | sfunc MODEID MIXFREQ CASE SECS |"
+               " seq MODEID MIXFREQ CASE SFREQ |"
                " wtone UNIT TYPE SFREQ TONE AMP VOL PAN SECS LINK | wtwo UNIT SFREQ TONEA TONEB AMP SECS\n");
         return RETURN_FAIL;
     }
@@ -912,6 +991,8 @@ static int tone_main(int argc, char **argv)
                                      strtoul(argv[5], NULL, 10));
             else if (!strcmp(cmd, "sfunc"))
                 rc = sfunc_lowlevel(id, strtoul(argv[3], NULL, 10), argv[4], strtoul(argv[5], NULL, 10));
+            else if (!strcmp(cmd, "seq"))
+                rc = seq_lowlevel(id, strtoul(argv[3], NULL, 10), argv[4], strtoul(argv[5], NULL, 10));
             else if (!strcmp(cmd, "wtone"))
                 rc = wtone_device(io, strtoul(argv[3], NULL, 10), strtoul(argv[4], NULL, 10), argv[5],
                                   strtol(argv[6], NULL, 10), strtol(argv[7], NULL, 16),
@@ -1008,7 +1089,7 @@ int main(int argc, char **argv)
     WORD *sig = NULL, *sig2 = NULL;
     int rc = RETURN_FAIL;
 
-    if (!strcmp(cmd, "tone") || !strcmp(cmd, "player") || !strcmp(cmd, "sfunc") ||
+    if (!strcmp(cmd, "tone") || !strcmp(cmd, "player") || !strcmp(cmd, "sfunc") || !strcmp(cmd, "seq") ||
         !strcmp(cmd, "wtone") || !strcmp(cmd, "wtwo"))
         return tone_main(argc, argv);
     if (!strcmp(cmd, "requester"))

@@ -423,12 +423,15 @@ static void test_queue_on_idle(void)
     CHECK(acc[0] == d[0] * (UNITY / 2));
 }
 
-/* A queued segment starts at its own first frame, not part way in, even
- * when the first one ends between two output frames. */
-static void test_queued_starts_clean(void)
+/* A queued segment carries the phase of the one before it, as stock AHI
+ * does: the overshoot (here half a frame) and the one-LSB move at every
+ * segment end. At 1.75 frames a step a ends at 3.5: b starts at 0.5, then
+ * 2.25, 4.0, and wraps at 5.75 to 0.75 (the frame read is the one
+ * reached, truncating). */
+static void test_queued_carries_phase(void)
 {
     int16_t a[3] = { 1, 2, 3 }, b[5] = { 50, 60, 70, 80, 90 };
-    static const int16_t want[] = { 1, 2, 50, 60, 80 };
+    static const int16_t want[] = { 1, 2, 50, 70, 90, 50 };
     unsigned i;
     int ok = 1;
 
@@ -438,11 +441,37 @@ static void test_queued_starts_clean(void)
     ari_chmix_load(&cm, 1, ARI_CHS_M16, b, 5);
     play(0, 0, RATE * 7 / 4);           /* 1.75 source frames per output frame */
     ari_chmix_set_sound(&cm, 0, 1, 0, 5, 0);
-    mix(5);
-    for (i = 0; i < 5; i++)
+    mix(6);
+    for (i = 0; i < 6; i++)
         if (acc[2 * i] != want[i] * UNITY)
             ok = 0;
     CHECK(ok);
+    CHECK(chs[0].pos == 2 && chs[0].frac == 0x8000 + 2);  /* 0.75 + 1.75, and one LSB per segment end */
+}
+
+/* Stock AHI moves the position on by one 16.16 LSB at every segment end
+ * (measured, docs/phase6.md): a short loop drifts a whole frame ahead of
+ * a plain accumulator after 65536 wraps. Checked here on the position. */
+static void test_segment_end_lsb(void)
+{
+    int16_t d[64];
+    unsigned i, wraps;
+
+    for (i = 0; i < 64; i++)
+        d[i] = (int16_t)i;
+    setup(4096);
+    cm.hifi = 0;
+    ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 64);
+    ari_chmix_set_vol(&cm, 0, FULL, LEFT, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, 0, 379, ARI_CH_IMM);          /* step 24838/65536 */
+    CHECK(chs[0].step == 24838);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 64, ARI_CH_IMM);
+    for (i = 0; i < 2000; i += 100)
+        mix(100);
+    wraps = starts[0] - 1;
+    CHECK(wraps == 11);         /* 2000 frames are 758.0 source frames */
+    CHECK(((uint64_t)chs[0].pos << 16 | chs[0].frac) ==
+          ((uint64_t)2000 * 24838 + wraps) % ((uint64_t)64 << 16));
 }
 
 static void test_init_checks(void)
@@ -609,6 +638,84 @@ static void test_idle_position(void)
     CHECK(ari_chmix_idle(&cm, 0) && ari_chmix_position(&cm, 0) == 0);
 }
 
+/* A dynamic sound has no data of its own: every channel plays the address
+ * and length its set call gives, through the one sound number, as
+ * DeliTracker's AHI-NotePlayer plays every note. */
+static void test_dynamic(void)
+{
+    static const int16_t a[4] = { 100, 200, 300, 400 };
+    static const int16_t b[2] = { -500, -600 };
+    static const int16_t d[4] = { 1, 2, 3, 4 };
+
+    setup(4096);
+    CHECK(ari_chmix_load_dynamic(&cm, NSND, ARI_CHS_M16) == ARI_CH_E_RANGE);
+    CHECK(ari_chmix_load_dynamic(&cm, 0, 9) == ARI_CH_E_TYPE);
+    CHECK(ari_chmix_load_dynamic(&cm, 0, ARI_CHS_M16) == ARI_CH_OK);
+    CHECK(snds[0].dynamic && snds[0].data == NULL);
+    /* The plain set call on it is silence; the addressed one plays. */
+    ari_chmix_set_vol(&cm, 0, FULL, LEFT, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, 0, RATE, ARI_CH_IMM);
+    ari_chmix_set_sound(&cm, 0, 0, 0, 4, ARI_CH_IMM);
+    CHECK(ari_chmix_idle(&cm, 0));
+    ari_chmix_set_sound_at(&cm, 0, 0, a, 4, ARI_CH_IMM);
+    ari_chmix_set_vol(&cm, 1, FULL, LEFT, ARI_CH_IMM);
+    ari_chmix_set_freq(&cm, 1, RATE, ARI_CH_IMM);
+    ari_chmix_set_sound_at(&cm, 1, 0, b, 2, ARI_CH_IMM);
+    mix(4);
+    /* Channel 0 plays a, channel 1 loops b, both at unity, left. */
+    CHECK(acc[0] == (100 - 500) * UNITY && acc[2] == (200 - 600) * UNITY &&
+          acc[4] == (300 - 500) * UNITY && acc[6] == (400 - 600) * UNITY);
+    CHECK(starts[0] == 1 && starts[1] == 2);
+    CHECK(ari_chmix_position(&cm, 0) == 0);  /* a repeated: back at its start */
+    /* Queued behind the current segment: b takes over when a ends. */
+    ari_chmix_set_sound_at(&cm, 0, 0, b, 2, 0);
+    mix(6);
+    CHECK(acc[0] == (100 - 500) * UNITY && acc[6] == (400 - 600) * UNITY &&
+          acc[8] == 2 * -500 * UNITY && acc[10] == 2 * -600 * UNITY);
+    /* No data or no frames is silence, as is a sound that is not dynamic. */
+    ari_chmix_set_sound_at(&cm, 1, 0, NULL, 2, ARI_CH_IMM);
+    CHECK(ari_chmix_idle(&cm, 1));
+    ari_chmix_set_sound_at(&cm, 1, 0, b, 0, ARI_CH_IMM);
+    CHECK(ari_chmix_idle(&cm, 1));
+    CHECK(ari_chmix_load(&cm, 1, ARI_CHS_M16, d, 4) == ARI_CH_OK);
+    ari_chmix_set_sound_at(&cm, 1, 1, b, 2, ARI_CH_IMM);
+    CHECK(ari_chmix_idle(&cm, 1));
+    ari_chmix_set_sound_at(&cm, 1, NSND, b, 2, ARI_CH_IMM);
+    CHECK(ari_chmix_idle(&cm, 1));
+    /* Reloading the sound as a plain one silences a channel still on it. */
+    CHECK(ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 4) == ARI_CH_OK);
+    mix(2);
+    CHECK(acc[0] == 0 && ari_chmix_idle(&cm, 0));
+    /* Unloading a dynamic sound silences its channels too. */
+    CHECK(ari_chmix_load_dynamic(&cm, 2, ARI_CHS_M16) == ARI_CH_OK);
+    ari_chmix_set_sound_at(&cm, 0, 2, a, 4, ARI_CH_IMM);
+    mix(1);
+    CHECK(acc[0] == 100 * UNITY);
+    ari_chmix_unload(&cm, 2);
+    CHECK(ari_chmix_idle(&cm, 0) && !snds[2].dynamic);
+}
+
+/* Unloading a dynamic sound forgets the data a channel had queued for it:
+ * loading the number again does not play from the old address. */
+static void test_unload_dynamic(void)
+{
+    int16_t a[4] = { 1, 2, 3, 4 }, b[4] = { 50, 60, 70, 80 };
+    uint16_t i;
+
+    setup(4096);
+    ari_chmix_load_dynamic(&cm, 0, ARI_CHS_M16);
+    ari_chmix_load(&cm, 1, ARI_CHS_M16, a, 4);
+    play(0, 1, RATE);                           /* a plays */
+    ari_chmix_set_sound_at(&cm, 0, 0, b, 4, 0); /* b queued behind it */
+    ari_chmix_unload(&cm, 0);
+    ari_chmix_load_dynamic(&cm, 0, ARI_CHS_M16);
+    mix(10);
+    for (i = 0; i < 4; i++)
+        CHECK(acc[2 * i] == a[i] * UNITY);
+    for (i = 4; i < 10; i++)                    /* b is gone: silence follows a */
+        CHECK(acc[2 * i] == 0);
+}
+
 int main(void)
 {
     test_step();
@@ -624,12 +731,15 @@ int main(void)
     test_bad_calls();
     test_runaway_callback();
     test_queue_on_idle();
-    test_queued_starts_clean();
+    test_queued_carries_phase();
+    test_segment_end_lsb();
     test_init_checks();
     test_formats();
     test_two_channels();
     test_queued_vol_freq();
     test_reload_shorter();
     test_idle_position();
+    test_unload_dynamic();
+    test_dynamic();
     return TEST_RESULT();
 }

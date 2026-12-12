@@ -1,0 +1,458 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The application corpus for ARI's own ahi.device (docs/phase6.md,
+# "Application corpus"): the programs of scripts/corpustest, unmodified,
+# played through ARI's DEVS:ahi.device with no AHI on the machine, against
+# the same program through stock AHI 4.18 on the Toccata directly. One
+# run of machines/corpus-060 (68060/50, OS 3.2.2, AHI 4.18, Toccata):
+# - the reference first: each program on the Toccata directly through
+#   stock AHI, as the Phase 4 corpus's direct runs;
+# - then the machine is made a "no AHI" one the way dist/Install-ARI does
+#   it: AHI's device set aside as DEVS:ahi.device.stock, ARI's copied to
+#   DEVS:, Avail FLUSH to drop the one loaded at boot; AHI's drivers stay
+#   in DEVS:AHI (toccata.audio is how the server drives the card) and
+#   ari.audio is not installed. ENV:ARI/Units gives unit 0 the reference's
+#   rate and channels; programs that take a mode are given ARI's;
+# - each program through ARI's device to the server's Toccata output;
+#   AmigaAMP, HippoPlayer and a native AriPlay at once; the latency of an
+#   AHI program (ahiclient's marks on Paula channel 3);
+# - the server on Paula instead (OUTPUT paula, no card): Play16,
+#   HippoPlayer and AmigaAMP must be heard on Paula's channels.
+# The card's output is compared as corpustest does: half a second from the
+# middle of each ARI run aligned in the direct run by cross-correlation,
+# error energy at least 60 dB below the signal; the level of the aligned
+# window on each side gives the level difference (ARI's device has a
+# mixer of its own). Each program must show in AriCtl LIST under its own
+# name with a non-zero peak and no underruns; ARI's output must not
+# underrun or miss a buffer; no run may hold 64 or more frames of
+# digital silence; at once, the mix is louder than any one alone.
+# CPU per program from bench/idlecpu. AHI's device is put back at the
+# end, so the machine is as built for scripts/corpustest.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/machine build corpus-060
+#   scripts/corpusdev [MACHINE]
+#
+# After a run that timed out, scripts/machine build MACHINE first
+# (CLAUDE.md): the disk is dirty and may still hold ARI's device.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-corpus-060}"
+run="$root/build/run"
+mkdir -p "$run"
+
+"$root/scripts/corpusmedia"
+
+# AHI's prefs for the reference: units 0 and 1 on the Toccata at 44.1 kHz
+# with AHI's default four channels (AmigaAMP plays unit 1, as the Phase 4
+# corpus did).
+python3 - "$run" <<'EOF2'
+import struct, sys
+def chunk(cid, body):
+    return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
+def unit(n, mode):
+    return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 44100,
+                                      0, 0x10000, 0x10000, 0, 0))
+body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
+        chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
+        unit(255, 0x000A0001) + unit(0, 0x000A0001) + unit(1, 0x000A0001))
+open(f'{sys.argv[1]}/ahidev.prefs', 'wb').write(chunk(b'FORM', body))
+EOF2
+
+# The Amiga side (see scripts/corpustest for how each program is driven:
+# arguments, prefs files, "HiP QUIT", ARexx). ARI's mode 0x00480001
+# (4718593) is the plain 16-bit stereo one, the nearest-frame quality
+# that stock's "Toccata:16 bit stereo++" (655361) has.
+HIP=ARI:corpus/hip/HiP
+AMP=ARI:corpus/amp/AmigaAMP/AmigaAMP
+P16=ARI:corpus/play16/Play16/Play16
+MP3=ARI:corpus/mp3/01-IAmCreated.mp3
+DT="ARI:corpus/dt/DeliTracker_II/DeliTracker2 geniepath RAM:dg playerpath RAM:dp cx_popup no"
+DTPLAY="options results; address DELITRACKER; 'deletegenie Paula-NotePlayer'; 'playmod RAM:test.mod'; 'status m gna'; say 'delitracker: noteplayer' result"
+M=ARI:corpus/media
+C=ARI:amiga/ahi/ahiclient
+cat > "$run/corpusdev" <<EOF
+Delete DEVS:AHI/ari.audio DEVS:AudioModes/ARI QUIET >NIL:
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+MakeDir ENV:Sys >NIL:
+Copy ARI:run/ahidev.prefs ENV:Sys/ahi.prefs QUIET
+Copy ARI:corpus/asyncio/AsyncIO/libs/asyncio.library LIBS: QUIET
+Copy ARI:corpus/mpega/mpega_library/libs/mpega060.library LIBS:mpega.library QUIET
+Copy ARI:corpus/hip/HippoPlayer.group S:HippoPlayer.Group QUIET
+Copy $M/amigaamp.prefs ENV:AmigaAMP.prefs QUIET
+Copy $M/test.wav RAM:corpus.wav QUIET
+Copy $M/test.mod RAM:test.mod QUIET
+MakeDir RAM:dg RAM:dp RAM:dc >NIL:
+Copy ARI:corpus/dt/AHI-NotePlayer/AHI-NotePlayer RAM:dg/ QUIET
+SetEnv DeliConfig RAM:dc
+AddDataTypes DEVS:DataTypes/ILBM
+If EXISTS DEVS:ahi.device.stock
+  ; a run that timed out left ARI's device in place: AHI's first
+  Delete DEVS:ahi.device QUIET
+  Rename DEVS:ahi.device.stock DEVS:ahi.device
+EndIf
+Avail FLUSH >NIL:
+Echo "== stock"
+Version ahi.device
+Echo "== idle"
+ARI:amiga/bench/idlecpu 2
+Echo "== direct: play16"
+Run >NIL: $P16 RAM:corpus.wav OUT=AHI MODE=655361 Q
+Wait 3
+ARI:amiga/bench/idlecpu 2
+Wait 6
+Echo "== direct: hippoplayer"
+Copy $M/hip-toccata.prefs S:HippoPlayer.prefs QUIET
+Run >NIL: $HIP $M/test.mod
+Wait 5
+ARI:amiga/bench/idlecpu 2
+Wait 3
+$HIP QUIT
+Wait 3
+Echo "== direct: delitracker"
+Copy $M/np-toccata.prefs RAM:dc/AHI-NotePlay.prefs QUIET
+Run >NIL: $DT
+Wait 6
+rx >ARI:run/dt-toccata.txt "$DTPLAY"
+Wait 3
+ARI:amiga/bench/idlecpu 2
+Type ARI:run/dt-toccata.txt
+Wait 3
+rx "address DELITRACKER quit"
+Wait 3
+Echo "== direct: amigaamp"
+Run >NIL: $AMP $MP3 UNIT=1
+Wait 5
+ARI:amiga/bench/idlecpu 2
+Wait 4
+rx "address AMIGAAMP QUIT"
+Wait 3
+Echo "== switch"
+Rename DEVS:ahi.device DEVS:ahi.device.stock
+Copy ARI:amiga/ahi/ahi.device DEVS: QUIET
+Avail FLUSH >NIL:
+Version ahi.device
+MakeDir ENV:ARI >NIL:
+Echo "UNIT 0 RATE 44100 CHANNELS 4" >ENV:ARI/Units
+Echo "UNIT LOWLEVEL RATE 44100" >>ENV:ARI/Units
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=ahi:0x000A0003,44100 HOLD=1
+Wait 1
+Echo "== ari: play16"
+Run >NIL: $P16 RAM:corpus.wav OUT=AHI MODE=4718593 Q
+Wait 3
+ARI:amiga/bench/idlecpu 2
+ARI:amiga/tools/AriCtl LIST
+Wait 6
+Echo "== ari: hippoplayer"
+Copy $M/hip-ari.prefs S:HippoPlayer.prefs QUIET
+Run >NIL: $HIP $M/test.mod
+Wait 5
+ARI:amiga/bench/idlecpu 2
+ARI:amiga/tools/AriCtl LIST
+Wait 3
+$HIP QUIT
+Wait 3
+Echo "== ari: delitracker"
+Copy $M/np-ari.prefs RAM:dc/AHI-NotePlay.prefs QUIET
+Run >NIL: $DT
+Wait 6
+rx >ARI:run/dt-ari.txt "$DTPLAY"
+Wait 3
+ARI:amiga/bench/idlecpu 2
+ARI:amiga/tools/AriCtl LIST
+Type ARI:run/dt-ari.txt
+Wait 3
+rx "address DELITRACKER quit"
+Wait 3
+Echo "== ari: amigaamp"
+Run >NIL: $AMP $MP3 UNIT=0
+Wait 5
+ARI:amiga/bench/idlecpu 2
+ARI:amiga/tools/AriCtl LIST
+Wait 4
+rx "address AMIGAAMP QUIT"
+Wait 3
+Echo "== ari: all at once"
+Date
+Run >NIL: $AMP $MP3 UNIT=0
+Wait 5
+Date
+Run >NIL: $HIP $M/test.mod
+Wait 2
+Date
+Run >NIL: Execute ARI:run/corpus-ariplay
+Wait 1
+; idlecpu ends when its idler at priority 0 next runs: in the background,
+; so a decoder spinning at 10 cannot hold the script (see docs/phase6.md)
+Run >NIL: ARI:amiga/bench/idlecpu 2 >ARI:run/cpu-once.txt
+Wait 3
+ARI:amiga/tools/AriCtl LIST
+Date
+rx "address AMIGAAMP QUIT"
+Date
+Wait 2
+$HIP QUIT
+Date
+Wait 6
+Echo "== latency"
+$C mark 00480001 44100 5
+$C devmark 0 44100 5
+Wait 1
+ARI:amiga/tools/AriCtl QUIT
+Wait 3
+Echo "== server"
+Type ARI:run/srv.txt
+Echo "== at once cpu"
+Type ARI:run/cpu-once.txt
+Echo "== paula"
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srvp.txt OUTPUT=paula HOLD=1
+Wait 1
+Echo "== paula: play16"
+Run >NIL: $P16 RAM:corpus.wav OUT=AHI MODE=4718593 Q
+Wait 3
+ARI:amiga/tools/AriCtl LIST
+Wait 6
+Echo "== paula: hippoplayer"
+Run >NIL: $HIP $M/test.mod
+Wait 4
+ARI:amiga/tools/AriCtl LIST
+$HIP QUIT
+Wait 3
+Echo "== paula: amigaamp"
+Run >NIL: $AMP $MP3 UNIT=0
+Wait 8
+ARI:amiga/tools/AriCtl LIST
+rx "address AMIGAAMP QUIT"
+Wait 3
+ARI:amiga/tools/AriCtl QUIT
+Wait 2
+Echo "== paula server"
+Type ARI:run/srvp.txt
+Echo "== restore"
+Delete DEVS:ahi.device QUIET
+Rename DEVS:ahi.device.stock DEVS:ahi.device
+Delete ENV:ARI ALL QUIET >NIL:
+Avail FLUSH >NIL:
+Version ahi.device
+EOF
+
+cat > "$run/corpus-ariplay" <<EOF
+ChangeTaskPri 10
+ARI:amiga/tools/AriPlay RAM:corpus.wav NAME=AriPlay
+EOF
+
+rm -rf "$run/stems"
+mkdir -p "$run/stems"
+ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel" \
+    "$root/scripts/machine" run "$machine" -t 600 Execute ARI:run/corpusdev \
+    | tee "$run/corpusdev.txt"
+
+python3 - "$run" <<'EOF'
+import array, math, re, sys
+run = sys.argv[1]
+fail = []
+t = open(f'{run}/corpusdev.txt').read()
+def expect(cond, what):
+    if not cond:
+        fail.append(what)
+
+def section(name):
+    return t.split(f'== {name}')[1].split('== ')[0] if f'== {name}' in t else ''
+def streams(text):
+    return re.findall(r'stream \d+ "([^"]*)" \(([^)]*)\)[^\n]*peak (\d+)%/(\d+)%[^\n]*underruns (\d+)', text)
+
+# Stock AHI for the reference, ARI's device after the switch and AHI's
+# back at the end.
+expect('ahi.device 4.18' in section('stock'), 'stock ahi.device 4.18 for the reference')
+expect('ahi.device 4.1 ' in section('switch') or 'ahi.device 4.1\n' in section('switch'),
+       "ARI's ahi.device 4.1 after the switch")
+expect('ahi.device 4.18' in section('restore'), 'AHI put back at the end')
+
+# Each program is its own ARI stream, named after itself; AmigaAMP's unit
+# opener after the program ("AmigaAMP" is what the device names it).
+want = {'play16': ['Play16'], 'hippoplayer': ['HippoPlayer'], 'delitracker': ['AHI-NotePlayer'],
+        'amigaamp': ['AmigaAMP PlayTask'],
+        'all at once': ['AmigaAMP PlayTask', 'AriPlay', 'HippoPlayer']}
+for prog, names in want.items():
+    s = streams(section(f'ari: {prog}'))
+    print(f'corpusdev: {prog}: ' + ', '.join(f'stream "{x[0]}" ({x[1]}) peak {x[2]}/{x[3]}, '
+                                            f'{x[4]} underruns' for x in s))
+    expect(sorted(x[0] for x in s) == names, f'{prog}: expected ARI streams {names}')
+    expect(all(int(x[2]) > 0 and int(x[3]) > 0 and x[4] == '0' for x in s),
+           f'{prog}: a stream silent on a side or underran')
+for prog, names in (('play16', ['Play16']), ('hippoplayer', ['HippoPlayer']), ('amigaamp', ['AmigaAMP PlayTask'])):
+    s = streams(section(f'paula: {prog}'))
+    print(f'corpusdev: paula: {prog}: ' + ', '.join(f'stream "{x[0]}" ({x[1]}) peak {x[2]}/{x[3]}, '
+                                                   f'{x[4]} underruns' for x in s))
+    expect(sorted(x[0] for x in s) == names, f'paula: {prog}: expected ARI streams {names}')
+    expect(all(int(x[2]) > 0 and int(x[3]) > 0 and x[4] == '0' for x in s),
+           f'paula: {prog}: a stream silent on a side or underran')
+outs = re.findall(r'ARI: output \d+, (\d+) underruns(?:, (\d+) buffers missed)?', t)
+expect(len(outs) >= 1 and all(u == '0' for u, _ in outs), 'an ARI output underran')
+expect(all(m in (None, '', '0') for _, m in outs), 'the card played a stale buffer')
+expect(t.count('delitracker: noteplayer AHI-NotePlayer') == 2,
+       'delitracker: did not play through AHI-NotePlayer twice')
+
+# CPU from bench/idlecpu: idle passes against those while each plays.
+idle = re.search(r'== idle\s+idlecpu: (\d+)', t)
+cpu = {}
+for name in ('direct: play16', 'direct: hippoplayer', 'direct: delitracker', 'direct: amigaamp',
+             'ari: play16', 'ari: hippoplayer', 'ari: delitracker', 'ari: amigaamp',
+             'at once cpu'):
+    m = re.search(r'idlecpu: (\d+)', section(name))
+    if idle and m:
+        cpu[name] = 100 * (1 - int(m.group(1)) / int(idle.group(1)))
+        print(f'corpusdev: CPU, {name}: {cpu[name]:.1f}%')
+
+# Stems: float32 stereo at 44.1 kHz after a 68-byte header.
+def load(name):
+    b = open(f'{run}/stems/{name}.wav', 'rb').read()[0x44:]
+    x = array.array('f', b[:len(b) // 8 * 8])
+    return x[0::2], x[1::2]
+L, R = load('toccata')
+
+def find_runs(X, Y, thresh, minlen):
+    """Stretches of sound separated by at least half a second of silence,
+    at least minlen frames long."""
+    loud = [i for i in range(0, len(X), 64) if abs(X[i]) > thresh or abs(Y[i]) > thresh]
+    runs, start = [], loud[0] if loud else 0
+    for a, b in zip(loud, loud[1:] + [None]):
+        if b is None or b - a > 22050:
+            if a - start > minlen:
+                runs.append((start, a))
+            if b is not None:
+                start = b
+    return runs
+
+# In order: each program directly (the reference), each through ARI's
+# device, all at once. The latency bursts (0.1 s) are shorter than two
+# seconds and are not runs.
+runs = find_runs(L, R, 0.003, 2 * 44100)
+progs = ('Play16', 'HippoPlayer', 'DeliTracker', 'AmigaAMP')
+np_ = len(progs)
+expect(len(runs) >= 2 * np_ + 1, f'expected at least {2 * np_ + 1} runs in the Toccata capture, found {len(runs)}')
+# All at once is everything after the single runs: it may fall into
+# several runs when a program is starved (docs/phase6.md).
+if len(runs) > 2 * np_ + 1:
+    runs = runs[:2 * np_] + [(runs[2 * np_][0], runs[-1][1])]
+
+def rms(a, b):
+    return math.sqrt(sum(L[i] * L[i] + R[i] * R[i] for i in range(a, b, 7)) / len(range(a, b, 7)) / 2)
+def dropouts(a, b):
+    """Stretches of 64 or more frames of digital silence inside a run."""
+    n = z = 0
+    for i in range(a, b):
+        if L[i] == 0.0 and R[i] == 0.0:
+            z += 1
+        else:
+            n += z >= 64
+            z = 0
+    return n
+def onset(a, b):
+    """Where a run's sound starts for good: after the last stretch of 64
+    or more frames of digital silence in its first second (as corpustest)."""
+    start = a
+    z = 0
+    for i in range(a, min(b, a + 44100)):
+        if L[i] == 0.0 and R[i] == 0.0:
+            z += 1
+        else:
+            if z >= 64:
+                start = i
+            z = 0
+    return start
+def compare(a, b):
+    """Error energy of run a (ARI) against run b (the reference), in dB
+    below b, after aligning half a second from a's middle within b by
+    cross-correlation (as scripts/corpustest), and the level of a's
+    window against b's aligned window in dB. The error is measured with
+    a's window scaled to b's level too, so a mixer that is only louder or
+    quieter shows as a level difference and not as noise."""
+    w0 = (a[0] + a[1]) // 2
+    wl, wr = L[w0:w0 + 22050], R[w0:w0 + 22050]
+    guess = onset(*b) + w0 - onset(*a)
+    lo, hi = max(0, guess - 4000), min(len(L) - 22050 - 3, guess + 4000)
+    if hi < lo:
+        return 0.0, 0.0, 0.0
+    coarse = sorted((sum(wl[i] * L[s + i] for i in range(0, 22050, 23)), s)
+                    for s in range(lo, hi + 1))
+    result = None
+    for _, lag in coarse[-5:]:
+        for s in range(max(0, lag - 3), lag + 4):
+            err = sig = wsig = dot = 0.0
+            for i in range(0, 22050):
+                for w, y in ((wl, L), (wr, R)):
+                    e = w[i] - y[s + i]
+                    err += e * e
+                    sig += y[s + i] * y[s + i]
+                    wsig += w[i] * w[i]
+                    dot += w[i] * y[s + i]
+            db = 10 * math.log10(err / sig) if err else -200.0
+            if result is None or db < result[0]:
+                g = dot / wsig if wsig else 1.0         # the gain that fits a onto b
+                serr = sum((g * w[i] - y[s + i]) ** 2 for w, y in ((wl, L), (wr, R)) for i in range(0, 22050))
+                sdb = 10 * math.log10(serr / sig) if serr else -200.0
+                lvl = 10 * math.log10(wsig / sig) if sig and wsig else 0.0
+                result = (db, lvl, sdb)
+    return result
+
+table = []
+if len(runs) >= 2 * np_ + 1:
+    names = progs + progs + ('all at once',)
+    for k, (a, b) in enumerate(runs):
+        o = onset(a, b) if k < np_ else a
+        d = dropouts(o, b)
+        what = f'{names[k]} {"directly" if k < np_ else "through ARI\'s device"}'
+        print(f'corpusdev: {what}: {(b - a) / 44100:.1f} s at '
+              f'{20 * math.log10(rms(a, b)):.1f} dBFS, {d} dropouts'
+              + (f' after starting at {(o - a) / 44.1:.0f} ms' if o != a else ''))
+        expect(d == 0, f'{what}: {d} dropouts')
+    for k, name in enumerate(progs):
+        db, lvl, sdb = compare(runs[k + np_], runs[k])
+        print(f'corpusdev: {name}: difference {db:.1f} dB, level {lvl:+.2f} dB '
+              f'(difference at matched level {sdb:.1f} dB)')
+        expect(db <= -60, f'{name}: difference {db:.1f} dB, above -60 dB')
+        table.append((name, db, lvl, sdb))
+    expect(rms(*runs[2 * np_]) > max(rms(*runs[k]) for k in (np_, np_ + 1, np_ + 3)),  # AmigaAMP, HippoPlayer alone
+           'all at once: not louder than any one program alone')
+
+# Latency: ahiclient's marks on Paula channel 3, before the server plays
+# on Paula itself, against the Toccata's output. Five low-level, five
+# through unit 0.
+def edges(x, until):
+    return [i for i in range(1, min(len(x), until)) if abs(x[i]) > 0.05 and abs(x[i - 1]) <= 0.05]
+P = [load(f'paula-{k}')[0] for k in range(4)]
+pl = [i for i in range(0, len(P[0]), 64) if abs(P[0][i]) > 0.01]
+paula_from = pl[0] - 44100 if pl else len(P[3])
+marks, heard = edges(P[3], paula_from), edges(L, len(L))
+expect(len(marks) == 10, f'expected 10 latency marks on Paula channel 3, found {len(marks)}')
+if len(marks) == 10:
+    for g, name in enumerate(("low-level program", "device unit")):
+        lat = []
+        for m in marks[g * 5:g * 5 + 5]:
+            nxt = [e for e in heard if e >= m]
+            if nxt and nxt[0] - m < 22050:
+                lat.append((nxt[0] - m) / 44.1)
+        if len(lat) != 5:
+            fail.append(f'latency {name}: {5 - len(lat)} bursts not heard')
+            continue
+        print(f'corpusdev: latency, {name} through ARI\'s device: {min(lat):.1f} to {max(lat):.1f} ms')
+
+# The Paula case: three runs of sound on Paula's channels (ARI's 14-bit
+# mode uses all four), each at least two seconds long.
+pruns = find_runs(P[0], P[3], 0.01, 2 * 44100)
+pruns = [r for r in pruns if r[0] >= paula_from]
+for k, (a, b) in enumerate(pruns):
+    lv = math.sqrt(sum(P[0][i] ** 2 for i in range(a, b, 7)) / len(range(a, b, 7)))
+    print(f'corpusdev: paula run {k}: {(b - a) / 44100:.1f} s, channel 0 at {20 * math.log10(lv):.1f} dBFS')
+expect(len(pruns) == 3, f'expected 3 runs on Paula, found {len(pruns)}')
+
+for f in fail:
+    print('corpusdev: FAIL:', f)
+print('corpusdev: PASS' if not fail else f'corpusdev: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

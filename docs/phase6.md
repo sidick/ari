@@ -67,8 +67,10 @@ other functions is what lets the channel mixer be single-threaded.
   frame plays. At unity frequency neither does anything.
 - **Not supported in 1.0, and reported so:** backwards play (a negative
   length silences the channel; the modes report no ping-pong), 32-bit
-  and 7.1 samples, dynamic samples with no address, the zero-crossing
-  anti-click delay of V6, recording.
+  and 7.1 samples, the zero-crossing anti-click delay of V6, recording.
+  Dynamic samples with no address were on this list until the
+  application corpus: DeliTracker's AHI-NotePlayer plays every note
+  through one (below).
 
 ## Built
 
@@ -268,6 +270,184 @@ the way AHI programs play, and `ari.audio` as the way for a machine that
 keeps AHI: `AHI-Programs.md` is rewritten, with what the device does not
 do; `Installation.md`, `Settings-Reference.md` (Units), the index, the
 FAQ and the Shell and Outputs pages follow.
+
+## Application corpus
+
+`scripts/corpusdev [MACHINE]`, by default on `machines/corpus-060` (the
+Phase 4 corpus machine: 68060/50, OS 3.2.2, AHI 4.18, Toccata). The
+programs of `scripts/corpustest`, unmodified, play through ARI's own
+`ahi.device` with no AHI on the machine, against the same program through
+stock AHI on the Toccata directly. One machine run does both: the
+reference first, with the machine as built; then the machine is made a
+"no AHI" one as `Install-ARI` does it (AHI's `DEVS:ahi.device` set aside
+as `ahi.device.stock`, ARI's copied in, `Avail FLUSH` to drop the one
+loaded at boot; AHI's drivers stay in `DEVS:AHI`, since `toccata.audio` is
+how the server drives the card, and `ari.audio` is not installed), the
+server started on the Toccata at 44.1 kHz, and each program played again.
+`ENV:ARI/Units` gives unit 0 the reference's rate and channels (`UNIT 0
+RATE 44100 CHANNELS 4`; AHI's prefs gave the direct unit 44.1 kHz and
+its default four channels). Programs that take a mode are given ARI's
+plain 16-bit stereo one (`0x00480001`, nearest frame, as stock's
+"Toccata:16 bit stereo++" is). The card's output is captured by
+Copperline's stems and compared as the Phase 4 corpus does: half a second
+from the middle of each ARI run aligned in the direct run by
+cross-correlation, error energy at least 60 dB below the signal; and,
+since ARI's device has a mixer of its own, the level of the aligned
+window on each side. The programs and the test material come from
+`scripts/corpusmedia`, shared with `corpustest` (fetched from Aminet by
+pinned hash; nothing third-party in the tree). AHI's device is put back
+at the end, so the machine is as built for `corpustest`.
+
+| Program | AHI path | Through ARI's device against stock AHI directly | Level | Dropouts, underruns |
+| --- | --- | --- | --- | --- |
+| Play16 1.10 | Low-level, mode as an argument | Identical (every frame) | 0.00 dB | none |
+| HippoPlayer 2.67 | Low-level, its PS3M mixer: the module is one AHI sound, notes are set calls from the hooks | Identical, after the segment-end fix below (−18.2 dB before it) | 0.00 dB | none |
+| DeliTracker 2.32 with AHI-NotePlayer 1.8 | Low-level through the noteplayer, one dynamic sound for every note | Identical, after both fixes below (silent before the first, −28.3 dB before the second) | 0.00 dB | none |
+| AmigaAMP 2.25 | Device unit 0 (1 directly), `CMD_WRITE` | Identical (every frame) | 0.00 dB | none |
+| AmigaAMP, HippoPlayer and `AriPlay` at once | Two device streams and a native one | **Not achieved on this machine**: AmigaAMP falls silent when HippoPlayer starts (below) | | 16 to 24 output underruns in that period, in three runs |
+| Play16, HippoPlayer, AmigaAMP on Paula (`OUTPUT paula`, no card) | | Heard on Paula's channels (8.0 s at −26 dBFS, 3.8 s at −27, 4.0 s at −38 on channel 0), each its own stream, no underruns | | |
+
+"Identical" is an error energy below −200 dB after alignment: the same
+16-bit frames. Every program is its own stream in `AriCtl LIST`, named
+after the program's task (`Play16`, `HippoPlayer`, `AHI-NotePlayer`,
+`AmigaAMP PlayTask`: AmigaAMP opens the unit from a task of that name),
+with a non-zero peak on both sides and no underruns; DeliTracker reports
+`AHI-NotePlayer` as the noteplayer in use on both sides. The latency of
+an AHI program (`ahiclient mark` and `devmark`, a mark on Paula channel 3
+against the card's output, as `ahiaudiotest` measures it): 63–67 ms for
+a low-level program and 41–70 ms through a unit, on the 68060/50 at
+44.1 kHz; through `ari.audio` on the same machine Phase 4 measured 64–67
+and 52–71 ms.
+
+CPU on the 68060/50 at 44.1 kHz (`bench/idlecpu`, idle baseline
+12,376,096 passes/s), with Phase 4's figures through `ari.audio` for
+comparison:
+
+| Program | Through ARI's device | Through `ari.audio` (Phase 4) | Toccata directly |
+| --- | ---: | ---: | ---: |
+| Play16 | 39.0% | 32.3% | 18.1% |
+| HippoPlayer | 46.0% | 34.6% | 19.0% |
+| DeliTracker | 45.9% | 32.8% | 17.2% |
+| AmigaAMP | 77.7% | 74.7% | 57.9% |
+| AmigaAMP, HippoPlayer and `AriPlay` at once | 79.0% (AmigaAMP silent) | 96.3% | |
+
+ARI's own device was expected to be cheaper than `ari.audio`, with no
+AHI mixer in front of it; it is dearer by 3 to 13 points. The server's
+mix of the one 44.1 kHz stream is 31% of its time on this machine, so
+most of the cost is the server's, not the device's; the channel mixer's
+pass (the C loops of `core/src/chmix.c`) costs more than AHI's assembly
+mixer did for the same voices. A lead in `optimisation.md`.
+
+What the corpus found, in the order it was found:
+
+- **DeliTracker's AHI-NotePlayer did not play.** With ARI's device the
+  genie loaded, but DeliTracker reported no noteplayer and nothing was
+  heard. The genie's disassembly (`AHI-NotePlayer` is 12 KB) shows why:
+  it allocates `AHIA_Sounds` 1 and loads that one sound as
+  `AHIST_DYNAMICSAMPLE` with address 0 and length `0xffffffff`, then plays
+  every note as `AHI_SetSound(channel, 0, address, length, AHISF_IMM)`
+  with the sample's address as the offset, and queues the loop or
+  `AHI_NOSOUND` behind it with the flags clear. That is AHI's idiom for a
+  sound whose data is given per call, which ARI's device had refused as
+  not supported (`AHI_LoadSound()` returned `AHIE_BADSOUNDTYPE`, and the
+  genie gave up). The channel mixer now has dynamic sounds: 
+  `ari_chmix_load_dynamic()` defines a sound of a type and no data, and
+  `ari_chmix_set_sound_at()` gives a channel the address and length to
+  play through it, so every channel can play a different sample through
+  the one sound number. `AHI_LoadSound()` of a dynamic sample with no
+  address and length `~0` makes one; `AHI_SetSound()` on it passes the
+  offset as the address. Host tests in `tests/test_chmix.c`
+  (`test_dynamic`). With it DeliTracker plays, through the noteplayer.
+- **The module players differed from stock by 18 and 28 dB** (HippoPlayer
+  and DeliTracker), at the same level, while Play16 and AmigaAMP were
+  identical to the frame. Their difference was in the frames, in stretches:
+  one voice a source frame out of step for a while, then back. To find
+  the law, `ahiclient` gained a `seq` command (a one-second 997 Hz tone
+  at a source rate of 8363 Hz, a tracker's C-2, into 22,050 Hz, with the
+  set calls a module player makes), run on `ahi-030` through `ari.audio`
+  and on `bench-030` through ARI's device into the server's file output
+  as `scripts/ahicompare` does, and the two WAVs compared frame by frame
+  (the position in the source reconstructed from each output frame). A
+  looping one-second sound was identical through its wrap, so the 16.16
+  step and the carry of the overshoot at a repeat are stock's. Two things
+  were not:
+  - **A queued segment carries the phase.** When a segment queued with
+    the flags clear takes over at the end of the current one (a loop
+    behind a one-shot: both players do this from the sound hook), stock
+    AHI runs the position on, whole frames and fraction, as if the two
+    were one sample; ARI started the new segment at its first frame with
+    the fraction cleared. From that point ARI was a fraction of a source
+    frame behind, which the nearest-frame mode turns into a different
+    frame on about a tenth of the output frames, for the rest of the
+    note.
+  - **One 16.16 LSB at every segment end.** A short loop (64, 65, 100 or
+    1000 frames) drifted ahead on stock by one 16.16 LSB of a source
+    frame per wrap: a 64-frame loop at that step showed a single frame
+    out of step every 907 output frames after 32 wraps, two after 200,
+    with ARI the frame behind every time; for steps that are exact
+    binary fractions (1/2, 1, 3/2, 2) nothing drifted. Stock's segment is
+    an LSB short of its length, as if its end were the last frame's
+    `.ffff`. Inaudible (a frame in 65,536 wraps), but it is what makes a
+    module's frames stock's.
+  Both are now in `segment_end()` in `chmix.c`: the overshoot and the
+  fraction carry into a queued segment as into a repeat, and the position
+  moves on one LSB at every segment end. A host harness of the channel
+  mixer driven by the same `seq` cases then matched stock's capture frame
+  for frame in all seven cases (queue at 8363 Hz, queue at 33,075 Hz with
+  a whole-frame overshoot, loops of 64, 65, 100 and 1000 frames at
+  8363 Hz, a loop of 64 at 33,075 Hz), and in the corpus run HippoPlayer
+  and DeliTracker became identical. Tests: `test_queued_carries_phase`
+  and `test_segment_end_lsb` in `tests/test_chmix.c` (the former replaces
+  the test that asserted a clean start). At unity frequency the direct
+  loop now runs whatever the fraction, since the fraction cannot change
+  the frame read; before, the LSB moved a unity-step program (Play16,
+  AmigaAMP) into the nearest-frame loop after its first buffer switch,
+  whose gain rounding differs by an LSB.
+- **Not a difference:** `AHI_SetVol()` and `AHI_SetFreq()` with the flags
+  clear, half a second into a looping sound, change the sound at the same
+  place on both sides (`seq vol`, `seq freq`: identical captures but one
+  frame at the frequency change). A restart with `AHISF_IMM` from the
+  main task lands in a different mixing block on each side (`seq retrig`),
+  as timing from a task must; module players make their calls from the
+  hooks, in step with the mix.
+- **All at once does not fit the 68060/50 through ARI's device.** With
+  AmigaAMP playing (77.7% of the machine), HippoPlayer's start
+  (46% alone) takes the machine over 100%. AmigaAMP's decoder, at
+  priority 10, then never blocks and runs flat out, and nothing at
+  priority 0 runs: the test's Shell, which had just started HippoPlayer,
+  ran its next line 3 min 21 s later (`Date` stamps in the output), and
+  AmigaAMP's stream, which had been playing at −28 dBFS, is silent in the
+  capture from the moment HippoPlayer joins until the Shell wakes
+  (`AriCtl LIST` then shows it "playing" with a peak of 1%). The server
+  rose to priority 19 and its output underran 16 to 24 times in that
+  period, in three runs (never anywhere else). `AriPlay` played when the Shell got to it. Through
+  `ari.audio` on the same machine (Phase 4) the three fitted at 96.3%.
+  This is the cost table above, not a mixing law; the script runs the
+  case and records it as a failure. Two practical notes: `bench/idlecpu`
+  ends by waiting for its idler at priority 0, so the script runs it in
+  the background in this case or the measurement itself would hold the
+  Shell; and a Copperline run's text from different processes is not in
+  step, so the stamps and the capture, not the order of lines, give the
+  timeline.
+- **An AHI game or an SDL port** was looked for on Aminet once more, in
+  a bounded search, for the slot Phase 4 left open: freely
+  redistributable, complete, AGA with 8 MB, sound without input. MikMod
+  3.2.1 (`mus/play/mikmod_68k.lha`, the libmikmod player built for m68k,
+  which writes 16-bit stereo to AHI's `AUDIO:` handler, mounted on the
+  machine) was the one candidate that needed nothing else, and was
+  fetched by pinned hash and run on both sides: it never played and
+  printed nothing, and `mikmod -V` alone did not return in 150 s on
+  `bench-030` (a crunched executable; a library it cannot open would
+  leave it in a requester). It is not in the corpus. The SDL demo with
+  music (`demo/intro/flares-0.4-m68k`) and the SDL games with 68k builds
+  (SuperTux, LTris) need CGX/P96, which the corpus machine does not have;
+  xrick needs PowerSDL; Abuse's data is shareware and its music a
+  separate pack. The slot stays open.
+- **Paula.** With the server on `OUTPUT paula` (22,050 Hz, 14-bit) and no
+  card, Play16, HippoPlayer and AmigaAMP play through ARI's device on
+  Paula's four channels, each its own stream with no underruns; AmigaAMP
+  takes about four seconds to start on this path, so the script waits
+  eight before stopping it.
 
 ## AHI comparison
 
@@ -487,6 +667,8 @@ Left as ARI has them, with the reason:
 
 ## Next
 
-1. The application corpus on a machine with no AHI (AmigaAMP,
-   DeliTracker, HippoPlayer, an AHI game, an SDL port), the differential
-   against stock AHI for it, and the Phase 6 success criteria.
+1. The Phase 6 success criteria. The application corpus is done above:
+   every program that plays is identical to stock AHI; the three
+   programs at once do not fit the 68060/50 (a cost, in
+   `optimisation.md`); an AHI game or SDL port for the corpus is still
+   to be found.

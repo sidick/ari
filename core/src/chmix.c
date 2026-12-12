@@ -127,6 +127,23 @@ int ari_chmix_load(struct ari_chmix *cm, uint16_t sound, uint8_t type,
     s->data = data;
     s->length = frames;
     s->type = type;
+    s->dynamic = 0;
+    return ARI_CH_OK;
+}
+
+int ari_chmix_load_dynamic(struct ari_chmix *cm, uint16_t sound, uint8_t type)
+{
+    struct ari_ch_sound *s;
+
+    if (sound >= cm->nsounds)
+        return ARI_CH_E_RANGE;
+    if (type > ARI_CHS_S16)
+        return ARI_CH_E_TYPE;
+    s = &cm->snd[sound];
+    s->data = NULL;
+    s->length = 0;
+    s->type = type;
+    s->dynamic = 1;
     return ARI_CH_OK;
 }
 
@@ -142,13 +159,38 @@ void ari_chmix_unload(struct ari_chmix *cm, uint16_t sound)
 
         if (c->sound == sound) {
             c->sound = ARI_CH_NOSOUND;
+            c->base = NULL;         /* a dynamic sound's data is the program's */
             c->length = 0;
             c->fresh = 0;
         }
         if ((c->pend & CHP_SOUND) && c->pend_sound == sound) {
             c->pend_sound = ARI_CH_NOSOUND;
+            c->pend_base = NULL;
             c->pend_length = 0;
         }
+    }
+}
+
+/* Start a segment now, or queue it for the end of the current one. */
+static void begin(struct ari_channel *c, uint16_t sound, const void *base,
+                  uint32_t offset, uint32_t len, uint32_t flags)
+{
+    /* Nothing is playing, so nothing is going to end: start it now. */
+    if ((flags & ARI_CH_IMM) || c->sound == ARI_CH_NOSOUND) {
+        c->sound = sound;
+        c->base = base;
+        c->offset = offset;
+        c->length = len;
+        c->pos = 0;
+        c->frac = 0;
+        c->fresh = sound != ARI_CH_NOSOUND;
+        c->pend &= ~CHP_SOUND;
+    } else {
+        c->pend_sound = sound;
+        c->pend_base = base;
+        c->pend_offset = offset;
+        c->pend_length = len;
+        c->pend |= CHP_SOUND;
     }
 }
 
@@ -174,21 +216,25 @@ void ari_chmix_set_sound(struct ari_chmix *cm, uint16_t channel, uint16_t sound,
         if (len > s->length - offset)
             len = s->length - offset;
     }
-    /* Nothing is playing, so nothing is going to end: start it now. */
-    if ((flags & ARI_CH_IMM) || c->sound == ARI_CH_NOSOUND) {
-        c->sound = sound;
-        c->offset = offset;
-        c->length = len;
-        c->pos = 0;
-        c->frac = 0;
-        c->fresh = sound != ARI_CH_NOSOUND;
-        c->pend &= ~CHP_SOUND;
-    } else {
-        c->pend_sound = sound;
-        c->pend_offset = offset;
-        c->pend_length = len;
-        c->pend |= CHP_SOUND;
+    begin(c, sound, NULL, offset, len, flags);
+}
+
+void ari_chmix_set_sound_at(struct ari_chmix *cm, uint16_t channel, uint16_t sound,
+                            const void *data, uint32_t length, uint32_t flags)
+{
+    struct ari_channel *c;
+    const struct ari_ch_sound *s;
+
+    if (channel >= cm->nchannels)
+        return;
+    c = &cm->ch[channel];
+    s = sound < cm->nsounds ? &cm->snd[sound] : NULL;
+    if (!s || !s->dynamic || !data || !length) {
+        sound = ARI_CH_NOSOUND;
+        data = NULL;
+        length = 0;
     }
+    begin(c, sound, data, 0, length, flags);
 }
 
 void ari_chmix_set_freq(struct ari_chmix *cm, uint16_t channel, uint32_t freq,
@@ -230,17 +276,22 @@ void ari_chmix_set_vol(struct ari_chmix *cm, uint16_t channel, int32_t vol,
 }
 
 /* The segment has been played to its end: start what was queued, or play
- * the same one again. A repeat carries the overshoot into the next pass so
- * a loop keeps its pitch; a queued segment starts at its first frame. */
+ * the same one again. Either way the overshoot (whole frames and the
+ * fraction) carries into the next segment, as stock AHI does: the
+ * position runs on as if the segments were one sample, so a loop keeps
+ * its pitch and a loop queued behind a one-shot starts in phase with it.
+ * Stock also moves on by one 16.16 LSB at every segment end, as if a
+ * segment were that much shorter than its length; so does this, and the
+ * frames are then stock's exactly, loop after loop (measured against AHI
+ * 4.18 in docs/phase6.md, "Application corpus"). */
 static void segment_end(struct ari_chmix *cm, uint16_t index)
 {
     struct ari_channel *c = &cm->ch[index];
     uint32_t over = c->pos - c->length;
 
     if (c->pend & CHP_SOUND) {
-        over = 0;               /* a new segment starts at its first frame */
-        c->frac = 0;
         c->sound = c->pend_sound;
+        c->base = c->pend_base;
         c->offset = c->pend_offset;
         c->length = c->pend_length;
     }
@@ -260,6 +311,11 @@ static void segment_end(struct ari_chmix *cm, uint16_t index)
         return;
     }
     c->pos = over % c->length;
+    if (++c->frac >= 0x10000) {
+        c->frac -= 0x10000;
+        if (++c->pos >= c->length)
+            c->pos -= c->length;
+    }
     c->fresh = 1;
 }
 
@@ -272,12 +328,20 @@ static int playable(const struct ari_chmix *cm, struct ari_channel *c)
     if (c->sound >= cm->nsounds)
         return 0;
     s = &cm->snd[c->sound];
-    if (!s->data || c->offset >= s->length) {
-        c->sound = ARI_CH_NOSOUND;
-        return 0;
+    if (c->base) {
+        /* A dynamic sound: the channel's own data, the sound's type. */
+        if (!s->dynamic) {
+            c->sound = ARI_CH_NOSOUND;
+            return 0;
+        }
+    } else {
+        if (!s->data || c->offset >= s->length) {
+            c->sound = ARI_CH_NOSOUND;
+            return 0;
+        }
+        if (c->length > s->length - c->offset)
+            c->length = s->length - c->offset;
     }
-    if (c->length > s->length - c->offset)
-        c->length = s->length - c->offset;
     return c->step != 0 && c->length != 0;
 }
 
@@ -347,12 +411,16 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         if (n > outs)
             n = outs;
 
-        src.data = (const uint8_t *)s->data + (size_t)(c->offset + c->pos) * fsize;
+        src.data = (const uint8_t *)(c->base ? c->base : s->data) +
+                   (size_t)(c->offset + c->pos) * fsize;
         src.pos = c->frac;
         src.step = c->step;
         ari_ch_gains(c->vol, c->pan, cm->master, &src.gain_l, &src.gain_r);
 
-        if (c->step == 0x10000 && c->frac == 0) {
+        if (c->step == 0x10000) {
+            /* At unity the fraction never changes the frame read (the
+             * direct loop keeps it), so this holds after a segment end
+             * has moved the position on by a fraction. */
             mode = MODE_DIRECT;
         } else if (cm->hifi && rem >= 2) {
             /* Interpolation also reads the frame after the one it is on.
