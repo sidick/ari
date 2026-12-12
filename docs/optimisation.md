@@ -138,4 +138,33 @@ with `mixbench` or `enginebench`, before and after.
   linear sources (only 16-bit stereo direct and linear are in assembler). The
   mono and 8-bit loops in assembler, and a store variant for them, are the
   first thing to try; bit-identical and compared against the C like the others.
+- **Admission control from a measured budget (post-1.0; Simon's idea, Dec
+  2026).** Refuse, or at least warn about, a stream the machine cannot carry,
+  instead of letting it open and then be dropped silently by the overload
+  ladder (which already protects the output and drops the newest first). Not
+  keyed to the CPU model (`AttnFlags` gives the family, not the clock, and
+  half the cost is the clients'): keyed to what this machine is observed to
+  do.
+  - *Calibrate:* a micro-benchmark that mixes real quanta through each loop
+    (the `enginebench` passes: direct, interpolating, nearest, each source
+    format, the output stage) into memory of the kind the output uses (chip
+    for Paula, so the chip waits are in it), timed with `timer.device`'s
+    EClock. Run at install (`Install-ARI` calls a small `AriBench`) or on the
+    first start, result kept in `ENVARC:ARI/` with the CPU family it was taken
+    on, and redone when that changes or on request (`AriCtl CALIBRATE`).
+  - *Use:* the projected load of a stream is its calibrated microseconds a
+    frame times the output's frames a second, summed over the streams on the
+    output; at open, if it would pass a threshold (a `MAXLOAD` setting, say
+    80%, off by default), warn through the module report and a reason on the
+    stream (`ARIA_Reason`), or refuse with a distinct error for native clients.
+    AHI programs cannot take a refusal, so for them it is a warning only.
+  - *Also observed:* the server already times every pass (`overload.c`); the
+    running figure can feed the same budget and show headroom in
+    `AriCtl LIST` and AriMixer.
+  - *Cautions:* calibrate when the machine is quiet (other tasks and the
+    display's chip-RAM DMA both change it; measure under the current screen
+    mode, or say so); timer resolution and caches make short runs noisy, so
+    take the best of several; the clients' own CPU is not in the figure.
+  - *Related:* `proposal.md` already lists a "performance guide with
+    first-run calibration" for a later release; this is the same piece.
 
