@@ -237,6 +237,7 @@ static void puller_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask, kmask, pend = 0, off = 0;
+    ULONG produced = 0, wm_frames = 0, empty = 0;
     LONG err;
     BYTE kbit = AllocSignal(-1);
     int want = 1, closed = 0, ahead = 0;
@@ -263,6 +264,7 @@ static void puller_main(void)
     if (!s)
         goto out;               /* m is the start message */
     smask = s->as_SignalMask;
+    wm_frames = WATERMARK_MS * a->ac->ahiac_MixFreq / 1000;
     kmask = 1UL << kbit;
     a->kick_task = &me->pr_Task;
     a->kick_mask = kmask;
@@ -281,8 +283,17 @@ static void puller_main(void)
                 break;
             continue;
         }
-        if (!pend && want) {
+        /* A pass each time the server asks, and more of them while they
+         * are shorter than its watermark: a player above 50 Hz mixes less
+         * than a quantum per pass and would starve the stream. */
+        if (!pend && (want || produced < wm_frames)) {
             pend = mix_pass(a);
+            produced += pend / a->out_frame;
+            /* AHI's HiFi mode sometimes makes a pass of no frames; many in
+             * a row must not keep the loop from waiting. */
+            empty = pend ? 0 : empty + 1;
+            if (empty >= 16)
+                produced = wm_frames;
             off = 0;
         }
         if (pend) {
@@ -304,6 +315,8 @@ static void puller_main(void)
          * starved does not, and the puller mixes anyway. The wait is on a
          * timer, so the server's signal is heard at once. */
         want = 0;
+        if (!pend && produced < wm_frames)
+            continue;
         if (!pend)
             SetSignal(0, smask);    /* a signal from before this write is stale */
         sigs = Wait(smask | pmask | kmask);
@@ -313,6 +326,7 @@ static void puller_main(void)
         if (sigs & smask) {
             want = 1;
             ahead = 0;
+            produced = 0;
         } else if (sigs & kmask) {
             want = 1;
             ahead = 1;

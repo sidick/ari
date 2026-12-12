@@ -87,29 +87,23 @@ static void test_gains(void)
 {
     int16_t l, r;
 
-    ari_ch_gains(FULL, 0, 4096, 0, &l, &r);
+    ari_ch_gains(FULL, 0, 4096, &l, &r);
     CHECK(l == 4096 && r == 0);
-    ari_ch_gains(FULL, 0x8000, 4096, 0, &l, &r);
+    ari_ch_gains(FULL, 0x8000, 4096, &l, &r);
     CHECK(l == 2048 && r == 2048);
-    ari_ch_gains(FULL, FULL, 4096, 0, &l, &r);
+    ari_ch_gains(FULL, FULL, 4096, &l, &r);
     CHECK(l == 0 && r == 4096);
-    ari_ch_gains(FULL, 0x8000, 4096, 1, &l, &r);    /* stereo: a balance */
-    CHECK(l == 4096 && r == 4096);
-    ari_ch_gains(FULL, 0, 4096, 1, &l, &r);
-    CHECK(l == 4096 && r == 0);
-    ari_ch_gains(FULL, FULL, 4096, 1, &l, &r);
-    CHECK(l == 0 && r == 4096);
-    ari_ch_gains(-FULL, 0, 4096, 0, &l, &r);        /* inverted */
+    ari_ch_gains(-FULL, 0, 4096, &l, &r);        /* inverted */
     CHECK(l == -4096 && r == 0);
-    ari_ch_gains(FULL, 0, 2048, 0, &l, &r);         /* master */
+    ari_ch_gains(FULL, 0, 2048, &l, &r);         /* master */
     CHECK(l == 2048);
-    ari_ch_gains(2 * FULL, 0, 4096, 0, &l, &r);
+    ari_ch_gains(2 * FULL, 0, 4096, &l, &r);
     CHECK(l == 8192);
-    ari_ch_gains(0x7fffffff, 0, 32767, 0, &l, &r);  /* clamps, no overflow */
+    ari_ch_gains(0x7fffffff, 0, 32767, &l, &r);  /* clamps, no overflow */
     CHECK(l > 0);
-    ari_ch_gains(FULL, -0x8000, 4096, 0, &l, &r);   /* surround plays as its mirror */
+    ari_ch_gains(FULL, -0x8000, 4096, &l, &r);   /* surround plays as its mirror */
     CHECK(l == 2048 && r == 2048);
-    ari_ch_gains(FULL, INT32_MIN, 4096, 0, &l, &r);
+    ari_ch_gains(FULL, INT32_MIN, 4096, &l, &r);
     CHECK(r == 4096);
 }
 
@@ -168,7 +162,7 @@ static void test_loop_and_oneshot(void)
     CHECK(ok);
     mix(16);
     CHECK(acc[0] == 0 && acc[2 * 15] == 0);
-    CHECK(starts[0] == 1);
+    CHECK(starts[0] == 2);              /* the start, and silence taking over */
     free(p);
 }
 
@@ -503,14 +497,14 @@ static void test_formats(void)
             ok = 0;
     CHECK(ok);
 
-    /* Stereo keeps its sides; at the centre both sides are at full gain. */
+    /* Stereo keeps its sides, each at the pan's gain for its side. */
     ari_chmix_set_sound(&cm, 0, ARI_CH_NOSOUND, 0, 0, ARI_CH_IMM);
     ari_chmix_set_vol(&cm, 1, FULL, 0x8000, ARI_CH_IMM);
     ari_chmix_set_freq(&cm, 1, RATE, ARI_CH_IMM);
     ari_chmix_set_sound(&cm, 1, 1, 0, 4, ARI_CH_IMM);
     mix(4);
     for (i = 0; i < 4; i++)
-        if (acc[2 * i] != s16[2 * i] * UNITY || acc[2 * i + 1] != s16[2 * i + 1] * UNITY)
+        if (acc[2 * i] != s16[2 * i] * (UNITY / 2) || acc[2 * i + 1] != s16[2 * i + 1] * (UNITY / 2))
             ok = 0;
     CHECK(ok);
 
@@ -520,8 +514,8 @@ static void test_formats(void)
     ari_chmix_set_sound(&cm, 2, 2, 0, 4, ARI_CH_IMM);
     mix(4);
     for (i = 0; i < 4; i++)
-        if (acc[2 * i] != s8[2 * i] * 256 * UNITY ||
-            acc[2 * i + 1] != s8[2 * i + 1] * 256 * UNITY)
+        if (acc[2 * i] != s8[2 * i] * 256 * (UNITY / 2) ||
+            acc[2 * i + 1] != s8[2 * i + 1] * 256 * (UNITY / 2))
             ok = 0;
     CHECK(ok);
 }

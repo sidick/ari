@@ -198,32 +198,226 @@ together at the `CMD_START`; `AbortIO()` replies -2 with part played; the
 query lists the commands; two openers of two units are two streams; a
 missing unit is refused.
 
-## Open points, to settle by measuring stock AHI on `ahi-030`
+## AHI comparison
 
-These are behaviours the documents do not give. Each is measured against
-stock AHI 4.18 and then fixed in the mixer, the differential test being
-the check.
+The behaviours the documents do not give, measured against stock AHI 4.18
+with `scripts/ahicompare`. Both sides are captured by the server's file
+output as 16-bit stereo WAV at 22050 Hz, so the captures are exact and
+comparable: on `ahi-030` (AHI 4.18) with `ari.audio` installed and
+`ahi.prefs` putting the low-level unit and units 0 to 3 on ARI's 16-bit
+stereo mode at 22050 Hz with 4 channels each, so the WAV is stock AHI's own
+mixing result; on `bench-030` (no AHI) with ARI's `ahi.device`. The same
+`ahiclient` commands run on both (`tone`, `player`, `sfunc`, `wtone`,
+`wtwo`: pure sines from an integer sine table, one second long at an
+integer frequency so the loop is seamless, peak 16000 = -6.23 dBFS), and
+the same analysis measures each tone on each side with a Goertzel filter
+over a steady second (exact for integer-hertz tones), finds the strongest
+other component with a 4096-point FFT, and reads the hook figures from
+the program's own output (E-clock stamps). A 4999 Hz marker before each
+step keeps the two captures aligned even where one side is silent. The
+figures are in `build/run/ahicompare/results.json`; the tables below are
+gains in dB relative to the sample's own level, left and right.
 
-- **The pan law.** Mono sources go to the sides in linear proportion
-  (centre: half each) and stereo sources keep their sides with the pan
-  as a balance. `ari_ch_gains()`; provisional.
-- **Channel scaling.** AHI divides by the number of channels so that
-  sums cannot clip (`AHI_SCALE_FIXED_SAFE` and the others in `ahi.h`).
-  The device sets the mixer's `master` gain; which scaling stock AHI
-  applies by default on 4.18, and how it relates to channels and
-  volume, is to be measured.
-- **Negative pan** (surround) plays as its mirror.
-- **Volumes above 1.0** are accepted to 8.0 and then cut.
-- **Which task calls the hooks, and how late.** Programs written for
-  interrupts may assume the hook runs at a fixed point relative to the
-  mixing. The corpus will show.
+### The laws: identical
+
+Everything in the single-source group matches stock to 0.01 dB, except
+stereo samples and volumes over 2.0.
+
+| Scenario (mono 16-bit, volume 1.0 unless stated) | Stock L | R | ARI L | R |
+| --- | ---: | ---: | ---: | ---: |
+| pan 0 | 0.00 | silent | 0.00 | silent |
+| pan 0.25 | -2.50 | -12.04 | -2.50 | -12.04 |
+| pan 0.5 | -6.02 | -6.02 | -6.02 | -6.02 |
+| pan 0.75 | -12.04 | -2.50 | -12.04 | -2.50 |
+| pan 1.0 | silent | 0.00 | silent | 0.00 |
+| volume 0.5, 0.25, 0.125 (pan 0.5) | -12.04, -18.06, -24.08 | same | same | same |
+| volume 2.0 (pan 0.5) | 0.00 | 0.00 | 0.00 | 0.00 |
+| volume 4.0 (pan 0.5) | silent | silent | +6.02 | +6.02 |
+| volume -1.0 (R) against 1.0 (L) | -6.02, 180 degrees | | -6.02, 180 degrees | |
+| N channels allocated, all playing in phase, N = 1..16 | -6.02 | -6.02 | -6.02 | -6.02 |
+| N allocated, one playing, N = 1, 2, 4, 8, 16, 32 | -6.02, -12.04, -18.06, -24.08, -30.10, -36.12 | same | same | same |
+| M8S (8-bit mono) | -6.02 | -6.02 | -6.02 | -6.02 |
+| S16S, L 997 Hz, R 1399 Hz, pan 0 | 0.00 / silent | silent | 0.00 / silent | silent |
+| S16S pan 0.5 | **-6.02** | **-6.02** | **0.00** | **0.00** |
+| S16S pan 1.0 | silent | 0.00 | silent | 0.00 |
+| S8S pan 0.5 | **-6.02** | **-6.02** | **0.00** | **0.00** |
+| sample at 11025 Hz into 22050, normal | -6.11 | -6.11 | -6.11 | -6.11 |
+| sample at 44100 Hz into 22050, normal | -6.02 | -6.02 | -6.02 | -6.02 |
+| sample at 11025 Hz, HiFi | -6.20 | -6.20 | -6.20 | -6.20 |
+
+- **The pan law** is linear: a mono source goes to the left at `vol *
+  (1 - pan)` and to the right at `vol * pan`, so the centre is half (-6.02
+  dB) each side and the sum of the sides is constant. ARI's is the same.
+- **The volume law** is linear, a negative volume inverts the signal
+  (the right channel at -1.0 against the left at 1.0 measures 180
+  degrees apart, on both), and volumes above 1.0 are honoured: 2.0 is
+  +6.02 dB on both. At 4.0 stock plays silence (the program is told
+  nothing); ARI plays +12 dB (`ari_ch_gains()` accepts up to 8.0). The
+  one difference in this group that could reach a listener, and only for
+  a program asking for more than twice full volume.
+- **Channel scaling** is `AHI_SCALE_DYNAMIC_SAFE`: each voice is divided
+  by the number of channels *allocated* (not the mode's maximum, not the
+  number playing), so N channels of the same tone in phase sum to the
+  level of one and a single voice of 32 is -30.1 dB below a single voice
+  of 1. ARI's `apply_master()` does exactly this, to 0.01 dB.
+- **Stereo samples** are where ARI differs: stock applies the same linear
+  pan to a stereo sample, each side on its own speaker (left in at
+  `(1 - pan)` to the left out, right in at `pan` to the right out, no
+  cross-feed), so a stereo sample at the centre pan is -6.02 dB each
+  side, like a mono one. ARI treats the pan as a balance and plays a
+  stereo sample at the centre at full level on both sides: **6 dB louder
+  than stock**, for both S16S and S8S. The fix is in `ari_ch_gains()`:
+  drop the `stereo_src` branch and use `l = 4096 - p, r = p` for every
+  source type.
+- **8-bit samples** are scaled by 256: identical.
+- **Frequency ratios** are identical in level and in artefacts. A sample
+  at half the mixing rate in the normal (nearest frame) mode holds each
+  frame twice on both sides: the fundamental drops 0.09 dB and the image
+  at 10029 Hz is at -29.5 dBFS on both. In the HiFi mode both
+  interpolate linearly: the fundamental drops 0.18 dB and the image is at
+  -46.4 dBFS on both. A sample at twice the mixing rate drops every other
+  frame on both, with nothing above the noise floor (-81 dBFS, the Hann
+  window's own leakage). ARI's two qualities are stock's two qualities.
+
+### The hooks
+
+| Case | Stock (through `ari.audio`) | ARI |
+| --- | --- | --- |
+| PlayerFunc at 50 Hz, 2 s | 102 calls; intervals alternate 15 and 25 ms, mean 19.9 ms | 102 calls; 15 and 25 ms, mean 20.0 ms |
+| PlayerFunc at 100 Hz, 2 s | **102 calls** (half the rate); the tone is heard at -29.6 dBFS instead of -12.2: the stream starves | 204 calls, in pairs 0.6 to 1.1 ms apart, a pair every 20 ms |
+| SoundFunc, a quarter-second loop | 9 calls in 2 s: the start and each repeat; channel 0 | the same, 9 calls |
+| one-shot: the hook queues `AHI_NOSOUND` (flags 0) | heard once, 1.0 s; **2 hook calls** (the start, and when `AHI_NOSOUND` took over) | heard once, 1.0 s; **1 call** |
+| the hook queues a quarter segment, then `AHI_NOSOUND` | 1.0 s then 0.25 s of the second half; 3 calls | the same sound; 2 calls |
+| `AHI_NOSOUND` queued at once from the main task, flags 0 | heard once, 1.0 s; 2 calls | heard once, 1.0 s; 1 call |
+| `AHI_PlayA` with a loop segment | first half, then the second half's first quarter looping; 8 calls | the same; 8 calls |
+| `AHI_PlayA` one-shot (`AHIP_LoopSound` = `AHI_NOSOUND`) | 1.0 s; 2 calls | 1.0 s; 1 call |
+| `AHI_SetSound(offset = half, length = 0)` | second half heard, hook every **1.0 s**: plays the sound's whole length from the offset, reading half a second past its end (here into the freed buffer the test had put after it, which held the same tone) | second half heard, hook every **0.5 s**: offset to the end, then repeats |
+
+- **PlayerFunc timing.** Neither side calls the player at even
+  intervals: both tie it to the server's 20 ms quantum. ARI's puller
+  calls it for each tick within a block and mixes blocks until the
+  stream is above its watermark, so at 100 Hz the calls come in pairs
+  0.6 to 1.1 ms apart every 20 ms; the count is right and the stream
+  keeps up. Stock AHI through `ari.audio` is called once per server
+  wake-up, so at 100 Hz the rate is **halved and the stream starves**:
+  this is `ari.audio`'s puller (`mix_pass()` once per `want`), not
+  stock AHI, which on `paula.audio` would run the player from a timer
+  interrupt at even intervals. It is an `ari.audio` bug: a program with
+  `AHIA_PlayerFreq` above the server's quantum rate plays at half speed
+  with underruns. The fix is the loop ARI's device has (keep mixing
+  passes until a watermark's worth is in the stream).
+- **SoundFunc semantics** match for the start of every segment,
+  including repeats and segments queued from the hook, and channel
+  numbers are right. The one difference: **stock calls the hook once
+  more when `AHI_NOSOUND` takes over** at the end of the current
+  segment (one-shot via the hook, via the main task, or via
+  `AHI_PlayA`); ARI does not. A program that counts hook calls to know
+  when a one-shot has ended, or that queues the next sound from that
+  last call, hears nothing on ARI. The fix is in `chmix.c`: fire the
+  `started` callback when a pending `ARI_CH_NOSOUND` replaces the segment,
+  as for any other segment.
+- **Length 0** means the sound's whole length on stock even with an
+  offset, so it reads past the end of the sample; ARI clamps to the end.
+  ARI's reading is the safe one; a program that passed an offset with
+  length 0 on stock was already playing memory after its sample.
+- The documented rule that `AHISF_IMM` must be set outside the hooks is
+  not enforced on either side: a non-immediate `AHI_NOSOUND` from the
+  main task waits for the end of the current segment on both.
+
+### The device interface, and programs at the same time
+
+| Scenario | Stock L | R | ARI L | R |
+| --- | ---: | ---: | ---: | ---: |
+| CMD_WRITE M16S, pan 0 / 0.25 / 0.5 / 0.75 / 1.0 (left side) | -12.04 / -14.54 / -18.06 / -24.08 / silent | | 0.00 / -2.50 / -6.02 / -12.04 / silent | |
+| write volume 0.5, 0.25, 2.0 (pan 0.5) | -24.08, -30.10, -12.04 | same | -12.04, -18.06, 0.00 | same |
+| write M8S | -18.06 | -18.06 | -6.02 | -6.02 |
+| write S16S, S8S (pan 0.5) | -18.06 | -18.06 | 0.00 | 0.00 |
+| write at 11025 Hz / 44100 Hz into the unit | -18.15 / -18.06 | same | -6.11 / -6.02 | same |
+| write, 3 linked one-second requests | heard 0.00 to 2.96 s, no gap | | 0.00 to 3.00 s, no gap | |
+| low-level alone / device writer alone | -6.02 / -18.06 | | -6.02 / -6.02 | |
+| 9a low-level 997 + writer 1399 | -6.02 / -18.06 | | -6.02 / -6.02 | |
+| 9b two low-level programs | -6.02 / -6.02 | | -6.02 / -6.02 | |
+| 9c two writers, two openers of unit 0 | -18.06 / -18.06 | | -6.02 / -6.02 | |
+| 9d two writes at once, one opener | -18.06 / -18.06, onsets 0.00 / 0.00 | | -6.02 / -6.02, onsets 0.00 / 0.00 | |
+| 9e low-level + two writers | -6.02 / -18.06 / -18.06 | | -6.02 / -6.02 / -6.02 | |
+| 9f four writers + two low-level | -18.06 x4, -6.02 x2, all heard throughout | | **four of six streams dropped** from 3.1 s until the others ended |
+
+- **The device unit's gain.** Stock plays a write through the unit's
+  mixer, which has the channels of its prefs (`ahiup_Channels`, 4 here,
+  AHI's default), so every write is scaled by 1/4: **-12.04 dB** relative
+  to the same sample through the low-level interface at one channel, and
+  the pan and volume laws, the sample types and the frequency ratios are
+  otherwise identical in shape. ARI's opener mixer has `master` 4096
+  (1/1), so its writes are 12 dB louder than stock's, and a stereo write
+  at the centre 18 dB louder (the stereo pan law again). Stock's rule
+  makes four full-scale writes sum to full scale; ARI's lets two clip.
+  The fix: scale the opener's `master` by the unit's channel count (4
+  until the unit settings exist), i.e. `4096 / channels` as
+  `apply_master()` does for an allocation; the stereo fix comes from
+  `ari_ch_gains()`.
+- **Double buffering** is gapless on both (stock's three linked seconds
+  measure 40 ms shorter in total).
+- **Together.** On neither side does a source change level when another
+  starts or stops: every program keeps the level it has alone, on stock
+  and on ARI, through 9a to 9e. Two writes sent back to back from one
+  opener start in the same 20 ms window on both. Programs started with
+  `Run` are heard 0.2 to 0.5 s apart on both (program loading), ARI's
+  about 0.1 s later than stock's.
+- **9f on ARI**: six sources at 22050 Hz, each a stream of its own (four
+  openers of unit 0, each with its own puller and mixer, plus two
+  allocations) on a 68030/50 put the server over its overload budget and
+  starved the programs themselves. The capture hears the first four
+  tones together until 3.1 s, then only the first writer until 8 s; the
+  others come back one at a time as the earlier ones end, and the sixth
+  program is first heard at 11 s. `AriCtl LIST` 5 s in shows three
+  streams, two of them "dropped" (the server's overload policy; the
+  other programs had not got as far as opening theirs). The dropped
+  writes were still replied in full: the programs did not know. Stock
+  had three streams for the same six sources (the unit is one stream),
+  14% mixing time, all six heard throughout. Not a mixer law but a cost
+  of the one-stream-per-opener design on a slow machine. The per-unit
+  stream of the unit settings (next) would give stock's shape.
+
+### What was changed to match, and what was not
+
+Made after the comparison, each checked by running `scripts/ahicompare`
+again (every row then agrees to 0.01 dB but the last case and the
+deliberate differences below):
+
+1. `ari_ch_gains()`: the same linear pan for stereo sources as for mono
+   (a stereo sample at the centre is -6 dB each side; it was 0 dB).
+2. `chmix.c`: the `started` callback also fires when `ARI_CH_NOSOUND` takes
+   over at the end of a segment, so a one-shot's SoundFunc is called twice,
+   as on stock.
+3. `ahi_device.c`: each opener's `master` is 1/4, stock's scaling of a
+   write by the channels of its unit (-12 dB; four until the unit
+   settings give the number).
+4. `ari_audio.c`: the puller mixes passes until the watermark is met. At
+   a player rate of 100 Hz it made half the calls and starved the stream
+   (a program would have played at half speed); it now makes 207 against
+   the device's 204. `scripts/ahiaudiotest v4` still passes (all three
+   differentials exact).
+
+Left as ARI has them, with the reason:
+
+- Volumes above 2.0: stock AHI is silent at 4.0 with no error, ARI plays.
+  No program should depend on either.
+- `AHI_SetSound()` with length 0 and an offset: stock reads past the end
+  of the sample (the hook comes every 1.0 s); ARI stops at the end (every
+  0.5 s). Reading past a program's sample is not something to copy.
+- Six streams on a 68030/50 (four writers and two low-level programs,
+  case 9f): the server's overload policy drops streams, and four tones
+  were silent until others ended. Stock plays all six because its device
+  units are one stream however many programs write. This is the cost of a
+  stream per opener, and the server doing what the policy is for; it
+  comes back with the unit settings (a unit could merge its openers
+  into one stream above some count, at the price of their separate
+  gains) and is a lead in `optimisation.md`.
 
 ## Next
 
-1. The low-level interface against stock AHI: the same test signals
-   through both on `ahi-030`, to settle the open points above (pan law,
-   scaling, hook timing).
-2. Unit settings (mode, rate and which output per unit), the requester.
-3. The installer's replace-or-keep choice, the user documentation, the
+1. Unit settings (mode, rate, channels and which output per unit), the
+   requester.
+2. The installer's replace-or-keep choice, the user documentation, the
    corpus on a machine with no AHI, the differential, the Phase 6
    success criteria.

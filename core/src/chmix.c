@@ -55,8 +55,7 @@ static int16_t clamp16(int32_t v)
     return v > 32767 ? 32767 : v < -32767 ? -32767 : (int16_t)v;
 }
 
-void ari_ch_gains(int32_t vol, int32_t pan, int32_t master, int stereo_src,
-                  int16_t *gl, int16_t *gr)
+void ari_ch_gains(int32_t vol, int32_t pan, int32_t master, int16_t *gl, int16_t *gr)
 {
     int32_t v = vol >> 4, p, l, r;
 
@@ -68,13 +67,8 @@ void ari_ch_gains(int32_t vol, int32_t pan, int32_t master, int stereo_src,
     p = pan >> 4;
     if (p > 4096)
         p = 4096;
-    if (stereo_src) {
-        l = p > 2048 ? (4096 - p) * 2 : 4096;
-        r = p < 2048 ? p * 2 : 4096;
-    } else {
-        l = 4096 - p;
-        r = p;
-    }
+    l = 4096 - p;
+    r = p;
     master = master > 32767 ? 32767 : master < 0 ? 0 : master;
     *gl = clamp16(((v * l) >> 12) * master >> 12);
     *gr = clamp16(((v * r) >> 12) * master >> 12);
@@ -238,8 +232,9 @@ void ari_chmix_set_vol(struct ari_chmix *cm, uint16_t channel, int32_t vol,
 /* The segment has been played to its end: start what was queued, or play
  * the same one again. A repeat carries the overshoot into the next pass so
  * a loop keeps its pitch; a queued segment starts at its first frame. */
-static void segment_end(struct ari_channel *c)
+static void segment_end(struct ari_chmix *cm, uint16_t index)
 {
+    struct ari_channel *c = &cm->ch[index];
     uint32_t over = c->pos - c->length;
 
     if (c->pend & CHP_SOUND) {
@@ -258,6 +253,10 @@ static void segment_end(struct ari_channel *c)
     c->pend = 0;
     if (c->sound == ARI_CH_NOSOUND || !c->length) {
         c->sound = ARI_CH_NOSOUND;
+        /* Stock AHI calls the sound hook once more when silence takes
+         * over, so a program can tell its one-shot has ended. */
+        if (cm->started)
+            cm->started(cm->ctx, index);
         return;
     }
     c->pos = over % c->length;
@@ -324,7 +323,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         if (!playable(cm, c))
             return;
         if (c->pos >= c->length) {      /* the sound shrank under it */
-            segment_end(c);
+            segment_end(cm, index);
             continue;
         }
         if (c->fresh) {
@@ -351,8 +350,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         src.data = (const uint8_t *)s->data + (size_t)(c->offset + c->pos) * fsize;
         src.pos = c->frac;
         src.step = c->step;
-        ari_ch_gains(c->vol, c->pan, cm->master, s->type == ARI_CHS_S8 ||
-                     s->type == ARI_CHS_S16, &src.gain_l, &src.gain_r);
+        ari_ch_gains(c->vol, c->pan, cm->master, &src.gain_l, &src.gain_r);
 
         if (c->step == 0x10000 && c->frac == 0) {
             mode = MODE_DIRECT;
@@ -376,7 +374,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         acc += 2 * n;
         done += n;
         if (c->pos >= c->length)
-            segment_end(c);
+            segment_end(cm, index);
     }
 }
 

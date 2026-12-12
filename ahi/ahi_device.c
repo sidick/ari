@@ -1044,6 +1044,7 @@ static ULONG DevPrivate(void)
 #define UNITS       4
 #define VOICES      16          /* requests playing at once, per opener */
 #define UNIT_RATE   22050
+#define UNIT_CHANNELS 4         /* stock AHI scales each write by 1/channels of the unit */
 #define UNIT_PASS   (UNIT_RATE / 50)    /* frames per block */
 #define IDLE_MS     3000        /* the stream is closed after this much silence */
 #define OPEN_GRACE_US 5000      /* for the requests sent with the one that opened the stream */
@@ -1641,7 +1642,8 @@ static int unit_open(struct IORequest *io, ULONG unit)
     InitSemaphore(&o->lock);
     new_list(&o->reqs);
     set_name(o->name);
-    if (ari_chmix_init(&o->cm, &ari_mix_ops_c, UNIT_RATE, 4096, o->ch, VOICES, o->snd,
+    if (ari_chmix_init(&o->cm, &ari_mix_ops_c, UNIT_RATE, 4096 / UNIT_CHANNELS, o->ch, VOICES,
+                       o->snd,
                        2 * VOICES)) {
         FreeVec(o);
         return 0;

@@ -81,7 +81,8 @@ struct ari_chmix {
     uint16_t nchannels, nsounds;
     struct ari_channel *ch;
     struct ari_ch_sound *snd;
-    /* Called when a channel's segment starts, including each repeat
+    /* Called when a channel's segment starts, including each repeat, and
+     * once more when ARI_CH_NOSOUND takes over from a segment that ends
      * (AHI's SoundFunc). It may call the set calls with ARI_CH_IMM clear.
      * May be NULL. */
     void (*started)(void *ctx, uint16_t channel);
@@ -94,11 +95,10 @@ uint32_t ari_ch_step(uint32_t freq, uint32_t rate);
 
 /* The gains (Q12) a channel mixes a source with, from AHI Fixed volume and
  * pan (0 far left, 0x8000 centre, 0x10000 far right) and the mixer's
- * master gain. A negative volume inverts the sound. A mono source goes to
- * both sides by the pan; a stereo source keeps its sides and the pan is a
- * balance. */
-void ari_ch_gains(int32_t vol, int32_t pan, int32_t master, int stereo_src,
-                  int16_t *gl, int16_t *gr);
+ * master gain: left gets vol * (1 - pan), right vol * pan, as stock AHI
+ * does for mono and stereo sources alike (a stereo source's left goes to
+ * the left output). A negative volume inverts the sound. */
+void ari_ch_gains(int32_t vol, int32_t pan, int32_t master, int16_t *gl, int16_t *gr);
 
 /* Set up with every channel and sound empty. Returns 0 when the arguments
  * are usable. */

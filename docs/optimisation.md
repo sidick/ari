@@ -75,4 +75,11 @@ with `mixbench` or `enginebench`, before and after.
 - **Units play at 22,050 Hz, nearest frame**, whatever the program
   writes at: a 44.1 kHz stream is decimated without a filter. The unit
   settings should offer the rate and the HiFi (interpolating) mode.
+- **ahi.device: a stream per opener overloads the server early.** Four
+  device writers and two low-level programs (six streams) on a 68030/50
+  made the server drop streams, where stock AHI (one stream per unit)
+  played all six (`docs/phase6.md`, case 9f). Ideas: a unit mixes its
+  openers into one stream above a count; cheaper mixing for the
+  normal mode; the server's overload policy dropping the quietest stream
+  rather than the newest.
 

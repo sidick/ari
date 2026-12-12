@@ -14,7 +14,9 @@
 #   sound gets at the centre pan (mono: the sum of the sides);
 # - two programs at once are two streams of the server and are heard
 #   together;
-# - the device interface: CMD_WRITE of a one-second sound in chained,
+# - the device interface (each write at a quarter gain, stock AHI's 1/channels
+#   of its four-channel unit, so an eighth at each side at the centre):
+#   CMD_WRITE of a one-second sound in chained,
 #   double-buffered requests plays as three seconds without a gap; two
 #   writes that are not linked play together; the same two sent between
 #   CMD_STOP and CMD_START begin together; AbortIO replies a write
@@ -173,12 +175,12 @@ else:
                                          R[k + j] == want[j % len(want)] for j in range(n_want))
             expect(ok, f'{label}: the file holds it exactly')
 
-    s6 = [v >> 1 for v in sig(22050, 6)]
+    s6 = [v >> 3 for v in sig(22050, 6)]
     check_run(s6, 'chained writes, three seconds without a gap', 3)
     a7, b8 = sig(22050, 7), sig(22050, 8)
-    check_run([(x + y) >> 1 for x, y in zip(a7, b8)], 'two writes at once')
+    check_run([(x + y) >> 3 for x, y in zip(a7, b8)], 'two writes at once')
     a9, b10 = sig(22050, 9), sig(22050, 10)
-    check_run([(x + y) >> 1 for x, y in zip(a9, b10)], 'writes held by CMD_STOP start together')
+    check_run([(x + y) >> 3 for x, y in zip(a9, b10)], 'writes held by CMD_STOP start together')
 
     for seed, mid, label in ((1, '1', '16-bit stereo'), (2, '2', 'mono'), (3, '3', 'HiFi')):
         s = sig(22050, seed)

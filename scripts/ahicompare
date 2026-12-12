@@ -1,0 +1,476 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ARI's ahi.device against stock AHI 4.18, in what the listener hears
+# (docs/phase6.md, "AHI comparison"). The same ahiclient tone scenarios run
+# on two machines, both captured as 16-bit stereo WAV at 22050 Hz by the
+# server's file output, and the same analysis measures each tone's level
+# on each side with a Goertzel filter over a steady second:
+# - stock: ahi-030 (AHI 4.18) with ari.audio installed and ahi.prefs putting
+#   the low-level unit and units 0 to 3 on ARI's modes at 22050 Hz, so the
+#   WAV is stock AHI's own mixing result;
+# - ARI: bench-030 (no AHI) with ARI's DEVS:ahi.device.
+# Three groups, each a machine run: a, the single-source laws (pan, volume,
+# channel count, sample types, frequency ratios); b, the hooks (PlayerFunc
+# rate and spacing, SoundFunc cases, AHI_PlayA); c, the device interface
+# and programs playing at the same time. Prints a table per scenario (gains
+# in dB relative to the sample's own level, stock and ARI, the difference
+# flagged over 1 dB) and writes build/run/ahicompare/results.json.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/ahicompare [stock|ari|both|analyse] [a|b|c ...]
+#
+# The machine disks keep what a run copies; after a run that timed out,
+# scripts/machine build MACHINE first (CLAUDE.md).
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+what="${1:-both}"
+shift $(( $# > 0 ? 1 : 0 ))
+groups="${*:-a b c}"
+run="$root/build/run/ahicompare"
+mkdir -p "$run"
+py="$run/ahicompare.py"
+
+# The scenario table, the AmigaDOS scripts and the analysis, in one
+# Python program: `gen SIDE GROUP` writes the script, `analyse GROUPS...`
+# reads the captures of both sides.
+cat > "$py" <<'EOF'
+import cmath, json, math, os, struct, sys
+
+RUN = sys.argv[1]
+C = 'ARI:amiga/ahi/ahiclient'
+RATE = 22050
+AMP = 16000                                     # the sample's peak
+AMP_DB = 20 * math.log10(AMP / 32768)
+NORMAL, HIFI = '00480001', '00480003'
+
+def tone(hz, pan='8000', vol='10000', chans=1, active=1, typ=1, sfreq=22050, mode=NORMAL, secs=2):
+    return f'{C} tone {mode} {RATE} {chans} {active} {vol} {pan} {typ} {sfreq} {hz} {AMP} {secs}'
+
+def wtone(hz, pan='8000', vol='10000', typ=1, sfreq=22050, secs=2, link=0):
+    return f'{C} wtone 0 {typ} {sfreq} {hz} {AMP} {vol} {pan} {secs} {link}'
+
+# Each step: kind, label, command (or commands), expected tones, and what
+# to measure. Kinds: level (one run, the levels of its tones over a steady
+# second, and the strongest other component), timeline (one run, when each
+# tone is heard, and the program's own figures), par (programs started
+# together: onsets and the levels of their tones once all are heard).
+def level(label, cmd, tones, wait=1):
+    return dict(kind='level', label=label, cmds=[cmd], tones=tones, wait=wait)
+def timeline(label, cmd, tones, text=None, wait=1):
+    # text: the start of an ahiclient line to quote (with the line after it).
+    return dict(kind='timeline', label=label, cmds=[cmd], tones=tones, wait=wait, text=text)
+def par(label, cmds, tones, wait, list_after=0):
+    # list_after: seconds in, write AriCtl LIST (the server's view of the streams).
+    return dict(kind='par', label=label, cmds=cmds, tones=tones, wait=wait, run=True, list_after=list_after)
+
+T = 997                                         # the main tone, integer Hz: a seamless loop
+MARKER = 4999                                   # one second of it before each sounding step
+GROUPS = {'a': [], 'b': [], 'c': []}
+A, B, Cg = GROUPS['a'], GROUPS['b'], GROUPS['c']
+
+# 1. The pan law: mono 16-bit sample, volume 1.0.
+for p in ('0', '4000', '8000', 'c000', '10000'):
+    A.append(level(f'pan {p}', tone(T, pan=p), [T]))
+# 2. The volume law, pan centre; a negative volume on the right channel
+# against a positive one on the left (phase); above 1.0.
+for v in ('10000', '8000', '4000', '2000', '20000', '40000'):
+    A.append(level(f'vol {v}', tone(T, vol=v), [T]))
+A.append(level('vol -10000 (R) vs 10000 (L)', tone(T, chans=2, active=2, vol='10000,-10000', pan='0,10000'), [T]))
+# 3. Scaling by channel count: all channels the same tone in phase, then one.
+for n in (1, 2, 4, 8, 16):
+    A.append(level(f'chans {n} all playing', tone(T, chans=n, active=n), [T]))
+for n in (1, 2, 4, 8, 16, 32):
+    A.append(level(f'chans {n} one playing', tone(T, chans=n, active=1), [T]))
+# 4. Stereo samples: left 997 Hz, right 1399 Hz.
+for p in ('0', '8000', '10000'):
+    A.append(level(f'S16S pan {p}', tone('997/1399', pan=p, typ=3), [997, 1399]))
+A.append(level('S8S pan 8000', tone('997/1399', typ=2), [997, 1399]))
+# 5. 8-bit mono.
+A.append(level('M8S pan 8000', tone(T, typ=0), [T]))
+# 6. Frequency ratios, normal and HiFi.
+for mode, name in ((NORMAL, 'normal'), (HIFI, 'HiFi')):
+    for sf in (11025, 22050, 44100):
+        A.append(level(f'{name} sample at {sf} Hz', tone(T, sfreq=sf, mode=mode), [T]))
+
+# 7. The hooks. The player plays a 997 Hz tone meanwhile: the capture
+# shows whether the stream kept up with the player rate.
+for hz in (50, 100):
+    B.append(timeline(f'player {hz} Hz', f'{C} player {NORMAL} {RATE} {hz} 2', [997],
+                      text=f'ahiclient: player {hz} Hz on'))
+for case in ('loop', 'oneshot', 'queue', 'length0', 'mainnosound', 'playa', 'playa1'):
+    B.append(timeline(f'sfunc {case}', f'{C} sfunc {NORMAL} {RATE} {case} 2', [1000, 2000],
+                      text=f'ahiclient: sfunc {case} on'))
+
+# 8. The device interface.
+for p in ('0', '4000', '8000', 'c000', '10000'):
+    Cg.append(level(f'write pan {p}', wtone(T, pan=p), [T]))
+for v in ('8000', '4000', '20000'):
+    Cg.append(level(f'write vol {v}', wtone(T, vol=v), [T]))
+Cg.append(level('write M8S', wtone(T, typ=0), [T]))
+Cg.append(level('write S8S', wtone('997/1399', typ=2), [997, 1399]))
+Cg.append(level('write S16S', wtone('997/1399', typ=3), [997, 1399]))
+for sf in (11025, 44100):
+    Cg.append(level(f'write sample at {sf} Hz', wtone(T, sfreq=sf), [T]))
+Cg.append(timeline('write linked, 3 x 1 s', wtone(T, secs=3, link=1), [T]))
+# 9. At the same time. LL: a low-level program; DW: a device writer.
+def LL(hz, secs):
+    return tone(hz, secs=secs)
+def DW(hz, secs):
+    return wtone(hz, secs=secs)
+Cg.append(level('LL alone', LL(T, 2), [T]))
+Cg.append(level('DW alone', DW(T, 2), [T]))
+Cg.append(par('9a LL 997 + DW 1399', [LL(997, 5), DW(1399, 5)], [997, 1399], 8))
+Cg.append(par('9b LL 997 + LL 1399', [LL(997, 5), LL(1399, 5)], [997, 1399], 8))
+Cg.append(par('9c DW 997 + DW 1399 (two openers)', [DW(997, 5), DW(1399, 5)], [997, 1399], 8))
+Cg.append(par('9d two writes, one opener', [f'{C} wtwo 0 {RATE} 997 1399 {AMP} 3'], [997, 1399], 5))
+Cg.append(par('9e LL 997 + DW 1399 + DW 1801', [LL(997, 6), DW(1399, 6), DW(1801, 6)], [997, 1399, 1801], 9))
+Cg.append(par('9f DW x4 + LL x2', [DW(997, 8), DW(1399, 8), DW(1801, 8), DW(2203, 8), LL(2609, 8), LL(3001, 8)],
+              [997, 1399, 1801, 2203, 2609, 3001], 12, list_after=5))
+
+def gen(side, group):
+    out = []
+    if side == 'stock':
+        out += ['Copy ARI:amiga/library/ari.library LIBS: QUIET',
+                'Copy ARI:amiga/ahi/ari.audio DEVS:AHI/ QUIET',
+                'Copy ARI:amiga/ahi/ARI DEVS:AudioModes/ QUIET',
+                'MakeDir ENV:Sys >NIL:',
+                'Copy ARI:run/ahicompare/ahi.prefs ENV:Sys/ahi.prefs QUIET']
+    else:
+        out += ['Copy ARI:amiga/library/ari.library LIBS: QUIET',
+                'Copy ARI:amiga/ahi/ahi.device DEVS: QUIET']
+    out += ['Copy ARI:amiga/server/ARI C: QUIET',
+            'Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:',
+            'MakeDir ENV:ARI',
+            f'Echo "OUTPUT file:ARI:run/ahicompare/{side}-{group}.wav" >ENV:ARI/Settings',
+            'Version ahi.device',
+            f'Run >NIL: C:ARI >ARI:run/ahicompare/{side}-{group}-srv.txt',
+            'Wait 2']
+    for i, st in enumerate(GROUPS[group]):
+        out.append(f'Echo "== {st["label"]}"')
+        # A marker before each step, so a step heard on one side only
+        # cannot shift the others.
+        out += [tone(MARKER, secs=1), 'Wait 1']
+        if st.get('run'):
+            for j, cmd in enumerate(st['cmds']):
+                out.append(f'Run >NIL: {cmd} >ARI:run/ahicompare/{side}-{group}-{i}-{j}.txt')
+        else:
+            out += st['cmds']
+        wait = st['wait']
+        if st.get('list_after'):
+            out += [f'Wait {st["list_after"]}',
+                    f'ARI:amiga/tools/AriCtl LIST >ARI:run/ahicompare/{side}-{group}-{i}-list.txt']
+            wait -= st['list_after']
+        if wait > 0:
+            out.append(f'Wait {wait}')
+    out += ['Wait 4', 'ARI:amiga/tools/AriCtl QUIT', 'Wait 1', 'Echo "== done"']
+    open(f'{RUN}/{side}-{group}', 'w').write('\n'.join(out) + '\n')
+
+# ---- analysis -------------------------------------------------------------
+
+def load_wav(path):
+    d = open(path, 'rb').read()
+    if d[:4] != b'RIFF':
+        return None
+    i = 12
+    while i < len(d) - 8 and d[i:i + 4] != b'data':
+        i += 8 + struct.unpack('<I', d[i + 4:i + 8])[0]
+    body = d[i + 8:]
+    n = len(body) // 4
+    fr = struct.unpack(f'<{n * 2}h', body[:n * 4])
+    return fr[0::2], fr[1::2]
+
+def find_runs(L, R, gap=0.5, thresh=200):
+    """(start, end) frames of sound, separated by at least gap seconds of silence."""
+    out, start, last, step = [], None, None, 64
+    for i in range(0, len(L), step):
+        if max(abs(L[i]), abs(R[i])) > thresh:
+            if start is None:
+                start = i
+            last = i
+        elif start is not None and i - last > gap * RATE:
+            out.append((start, last + step))
+            start = None
+    if start is not None:
+        out.append((start, last + step))
+    return out
+
+def goertzel(x, start, n, hz):
+    w = 2 * math.pi * hz / RATE
+    c = 2 * math.cos(w)
+    s1 = s2 = 0.0
+    for i in range(start, min(start + n, len(x))):
+        s0 = x[i] + c * s1 - s2
+        s2, s1 = s1, s0
+    return s1 - s2 * cmath.exp(-1j * w)
+
+def db(amp):
+    return 20 * math.log10(amp / 32768) if amp > 0 else -200.0
+
+def tone_level(x, start, n, hz):
+    """Peak level in dBFS of the hz component over n frames (exact for an
+    integer-cycle window), and its phase."""
+    X = goertzel(x, start, n, hz)
+    return db(2 * abs(X) / n), cmath.phase(X)
+
+def fft(a):
+    n = len(a)
+    if n == 1:
+        return a
+    e, o = fft(a[0::2]), fft(a[1::2])
+    t = [cmath.exp(-2j * math.pi * k / n) * o[k] for k in range(n // 2)]
+    return [e[k] + t[k] for k in range(n // 2)] + [e[k] - t[k] for k in range(n // 2)]
+
+def strongest_other(x, start, tones, n=4096):
+    """The strongest component not within 8 bins (43 Hz) of a tone or DC:
+    (Hz, dBFS), Hann-windowed; a sine's peak reads its amplitude."""
+    seg = [x[start + i] * (0.5 - 0.5 * math.cos(2 * math.pi * i / n)) for i in range(n)]
+    X = fft([complex(v) for v in seg])
+    best = (0, -200.0)
+    for k in range(2, n // 2):
+        hz = k * RATE / n
+        if any(abs(hz - t) < 8 * RATE / n for t in tones):
+            continue
+        a = 4 * abs(X[k]) / n
+        if db(a) > best[1]:
+            best = (round(hz), db(a))
+    return best
+
+def presence(x, hz, start, end, hop=441, win=None):
+    """For each hop from start to end, the tone's level in dBFS over a
+    window of win frames (the hop by default) starting there."""
+    win = win or hop
+    return [tone_level(x, i, win, hz)[0] for i in range(start, end - hop, hop)]
+
+def segments(levels, hop, start, thresh):
+    """[(from_s, to_s)] where the level is above thresh."""
+    out, a = [], None
+    for i, l in enumerate(levels + [-200.0]):
+        if l > thresh and a is None:
+            a = i
+        elif l <= thresh and a is not None:
+            out.append(((start + a * hop) / RATE, (start + i * hop) / RATE))
+            a = None
+    return out
+
+def analyse_side(side, group, steps):
+    res = {}
+    wav = load_wav(f'{RUN}/{side}-{group}.wav') if os.path.exists(f'{RUN}/{side}-{group}.wav') else None
+    txt = open(f'{RUN}/{side}-{group}.txt').read() if os.path.exists(f'{RUN}/{side}-{group}.txt') else ''
+    # The runs of sound: a marker, then the step's run (or nothing).
+    runs = find_runs(*wav) if wav else []
+    def is_marker(r):
+        a, b = r
+        return b - a < 1.5 * RATE and tone_level(wav[0], a + RATE // 4, RATE // 2, MARKER)[0] > -20
+    step_runs, j = [], 0
+    while j < len(runs):
+        if is_marker(runs[j]):
+            j += 1
+            if j < len(runs) and not is_marker(runs[j]):
+                step_runs.append(runs[j])
+                j += 1
+            else:
+                step_runs.append(None)
+        else:
+            print(f'ahicompare: {side} {group}: unexpected sound at {runs[j][0] / RATE:.1f} s')
+            j += 1
+    if wav and len(step_runs) != len(steps):
+        print(f'ahicompare: {side} {group}: {len(step_runs)} marked runs in the capture, '
+              f'{len(steps)} expected; the table may be misaligned')
+    lines = txt.splitlines()
+    k = 0
+    for i, st in enumerate(steps):
+        r = {'label': st['label']}
+        if st.get('text'):
+            # The program's line, and the one after it (its figures).
+            at = next((n for n, l in enumerate(lines) if l.startswith(st['text'])), None)
+            r['text'] = lines[at:at + 2] if at is not None else []
+        if st.get('run'):
+            notes = []
+            for j in range(len(st['cmds'])):
+                p = f'{RUN}/{side}-{group}-{i}-{j}.txt'
+                if os.path.exists(p):
+                    notes += [l for l in open(p).read().splitlines() if 'failed' in l or 'cannot' in l]
+            r['errors'] = notes
+            p = f'{RUN}/{side}-{group}-{i}-list.txt'
+            if st.get('list_after') and os.path.exists(p):
+                r['list'] = [l.rstrip() for l in open(p).read().splitlines() if 'stream' in l]
+        if not wav or k >= len(step_runs) or step_runs[k] is None:
+            r['missing'] = True
+            k += 1
+            res[st['label']] = r
+            continue
+        L, R = wav
+        a, b = step_runs[k]
+        k += 1
+        r['start_s'] = a / RATE
+        r['length_s'] = (b - a) / RATE
+        if st['kind'] == 'level':
+            w0 = a + RATE // 2
+            r['tones'] = {}
+            for t in st['tones']:
+                l, pl = tone_level(L, w0, RATE, t)
+                rr, pr = tone_level(R, w0, RATE, t)
+                r['tones'][t] = {'L': l, 'R': rr, 'phase_R_minus_L_deg': math.degrees(pr - pl) % 360}
+            ol, or_ = strongest_other(L, w0, st['tones']), strongest_other(R, w0, st['tones'])
+            r['other'] = {'L': ol, 'R': or_}
+        elif st['kind'] == 'timeline':
+            r['tones'] = {}
+            for t in st['tones']:
+                lv = presence(L, t, a, b)
+                r['tones'][t] = {'segments': segments(lv, 441, a, -40.0),
+                                 'level': max(lv) if lv else -200.0}
+        elif st['kind'] == 'par':
+            # Presence over 100 ms windows every 20 ms: the leakage of the
+            # other tones stays well under the -40 dBFS threshold.
+            r['tones'] = {}
+            onsets = []
+            for t in st['tones']:
+                lv = presence(L, t, a, b, win=2205)
+                lvr = presence(R, t, a, b, win=2205)
+                lv = [max(x, y) for x, y in zip(lv, lvr)]
+                on = next((j for j, v in enumerate(lv) if v > -40.0), None)
+                off = max((j for j, v in enumerate(lv) if v > -40.0), default=None)
+                r['tones'][t] = {'onset_s': on * 441 / RATE if on is not None else None,
+                                 'end_s': (off + 1) * 441 / RATE if off is not None else None,
+                                 'segments': [(x - a / RATE, y - a / RATE)
+                                              for x, y in segments(lv, 441, a, -40.0)]}
+                if on is not None:
+                    onsets.append((on * 441 / RATE, (off + 1) * 441 / RATE))
+            if onsets:
+                w0 = a + int((max(o[0] for o in onsets) + 0.2) * RATE)
+                w_end = a + int(min(o[1] for o in onsets) * RATE)
+                n = min(RATE, max(w_end - w0, 2205))
+                r['window_s'] = n / RATE
+                for t in st['tones']:
+                    r['tones'][t]['L'] = tone_level(L, w0, n, t)[0]
+                    r['tones'][t]['R'] = tone_level(R, w0, n, t)[0]
+        res[st['label']] = r
+    srv = f'{RUN}/{side}-{group}-srv.txt'
+    res['_server'] = open(srv).read().splitlines() if os.path.exists(srv) else []
+    res['_device'] = next((l for l in txt.splitlines() if l.startswith('ahi.device')), '')
+    return res
+
+def fmt(v):
+    return f'{v:7.2f}' if isinstance(v, (int, float)) else f'{"-":>7}'
+
+def diff(a, b):
+    return a - b if isinstance(a, (int, float)) and isinstance(b, (int, float)) else None
+
+def table(title, rows):
+    """rows: (label, stock_L, stock_R, ari_L, ari_R)."""
+    print(f'\n{title}')
+    print(f'  {"":36} {"stock L":>7} {"R":>7}   {"ARI L":>7} {"R":>7}   {"diff L":>7} {"R":>7}')
+    for label, sl, sr, al, ar in rows:
+        dl, dr = diff(al, sl), diff(ar, sr)
+        flag = ' *' if (dl is not None and abs(dl) > 1) or (dr is not None and abs(dr) > 1) else ''
+        print(f'  {label:36} {fmt(sl)} {fmt(sr)}   {fmt(al)} {fmt(ar)}   {fmt(dl)} {fmt(dr)}{flag}')
+
+def analyse(groups):
+    results = {}
+    for g in groups:
+        steps = GROUPS[g]
+        S, Ar = analyse_side('stock', g, steps), analyse_side('ari', g, steps)
+        results[g] = {'stock': S, 'ari': Ar}
+        print(f'\n==== group {g}: stock {S["_device"] or "(no run)"}, ARI {Ar["_device"] or "(no run)"}')
+        rows_level, rows_other = [], []
+        for st in steps:
+            s, a = S.get(st['label'], {}), Ar.get(st['label'], {})
+            if st.get('text'):
+                for side, r in (('stock', s), ('ARI', a)):
+                    for l in r.get('text', []):
+                        print(f'  {st["label"]} {side}: {l[len("ahiclient: "):]}')
+            if st['kind'] in ('level', 'par'):
+                for t in st['tones']:
+                    ts, ta = s.get('tones', {}).get(t, {}), a.get('tones', {}).get(t, {})
+                    lab = st['label'] + (f' ({t} Hz)' if len(st['tones']) > 1 else '')
+                    rows_level.append((lab, diff(ts.get('L'), AMP_DB), diff(ts.get('R'), AMP_DB),
+                                       diff(ta.get('L'), AMP_DB), diff(ta.get('R'), AMP_DB)))
+                    if 'phase_R_minus_L_deg' in ts or 'phase_R_minus_L_deg' in ta:
+                        if 'vol -' in st['label']:
+                            print(f'  {st["label"]}: phase R-L stock {ts.get("phase_R_minus_L_deg", float("nan")):.0f}'
+                                  f' deg, ARI {ta.get("phase_R_minus_L_deg", float("nan")):.0f} deg')
+                if st['kind'] == 'level' and 'other' in (s | a):
+                    rows_other.append((st['label'], s.get('other', {}).get('L', (0, None))[1],
+                                       s.get('other', {}).get('R', (0, None))[1],
+                                       a.get('other', {}).get('L', (0, None))[1],
+                                       a.get('other', {}).get('R', (0, None))[1],
+                                       s.get('other', {}).get('L', ('-',))[0], a.get('other', {}).get('L', ('-',))[0]))
+                if st['kind'] == 'par':
+                    for side, r in (('stock', s), ('ARI', a)):
+                        def at(v):
+                            return f'{v:.2f}' if isinstance(v, (int, float)) else '-'
+                        ons = ', '.join(f'{t} Hz at {at(v.get("onset_s"))}' for t, v in r.get('tones', {}).items())
+                        print(f'  {st["label"]} {side}: onsets {ons}; window {r.get("window_s", 0):.2f} s'
+                              + ('; ' + '; '.join(r['errors']) if r.get('errors') else ''))
+                        segs = '; '.join(f'{t} Hz: ' + ', '.join(f'{x:.2f}-{y:.2f}' for x, y in v['segments'])
+                                         for t, v in r.get('tones', {}).items()
+                                         if len(v.get('segments', [])) != 1)
+                        if segs:
+                            print(f'  {st["label"]} {side}: heard in pieces: {segs}')
+                        for l in r.get('list', []):
+                            print(f'  {st["label"]} {side}: {st["list_after"]} s in: {l.strip()}')
+            elif st['kind'] == 'timeline':
+                for side, r in (('stock', s), ('ARI', a)):
+                    t0 = r.get('start_s', 0)
+                    segs = '; '.join(f'{t} Hz: ' + ', '.join(f'{x - t0:.2f}-{y - t0:.2f}' for x, y in v['segments'])
+                                     for t, v in r.get('tones', {}).items())
+                    print(f'  {st["label"]} {side}: heard (s from the start) {segs or "(missing)"}')
+        if rows_level:
+            table(f'gain in dB relative to the sample (peak {AMP}, {AMP_DB:.2f} dBFS), 1 s steady window; * over 1 dB', rows_level)
+        if rows_other:
+            print(f'\nstrongest other component, dBFS (stock Hz / ARI Hz)')
+            for label, sl, sr, al, ar, hs, ha in rows_other:
+                print(f'  {label:36} {fmt(sl)} {fmt(sr)}   {fmt(al)} {fmt(ar)}   ({hs} / {ha})')
+        for side, r in (('stock', S), ('ARI', Ar)):
+            for l in r['_server']:
+                if 'underrun' in l or 'mixing took' in l:
+                    print(f'  server {side}: {l}')
+    json.dump(results, open(f'{RUN}/results.json', 'w'), indent=1, default=str)
+    print(f'\nahicompare: results in {RUN}/results.json')
+
+if sys.argv[2] == 'gen':
+    gen(sys.argv[3], sys.argv[4])
+else:
+    analyse(sys.argv[3:])
+EOF
+
+# AHI's prefs for the stock side: the low-level unit and units 0 to 3 on
+# ari.audio's 16-bit stereo mode at 22050 Hz, 4 channels each, no CPU
+# limit (as scripts/ahiaudiotest builds them).
+python3 - "$run" <<'EOF'
+import struct, sys
+def chunk(cid, body):
+    return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
+def unit(n, mode):
+    return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 22050, 0, 0x10000, 0x10000, 0, 0))
+body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
+        chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
+        unit(255, 0x00480001) + b''.join(unit(u, 0x00480001) for u in range(4)))
+open(f'{sys.argv[1]}/ahi.prefs', 'wb').write(chunk(b'FORM', body))
+EOF
+
+run_side() {
+    side=$1
+    machine=$2
+    for g in $groups; do
+        python3 -I "$py" "$run" gen "$side" "$g"
+        rm -f "$run/$side-$g.wav" "$run/$side-$g-"*.txt
+        echo "ahicompare: $side group $g on $machine"
+        "$root/scripts/machine" run "$machine" -t 400 Execute "ARI:run/ahicompare/$side-$g" \
+            > "$run/$side-$g.txt" || { echo "ahicompare: $side $g: the run did not finish; rebuild $machine" >&2; exit 1; }
+        grep -c "ahiclient:" "$run/$side-$g.txt" | sed "s/^/ahicompare: $side $g: ahiclient lines: /"
+    done
+}
+
+case "$what" in
+stock) run_side stock ahi-030 ;;
+ari) run_side ari bench-030 ;;
+both) run_side stock ahi-030; run_side ari bench-030 ;;
+analyse) ;;
+*) echo "usage: scripts/ahicompare [stock|ari|both|analyse] [a|b|c ...]" >&2; exit 2 ;;
+esac
+python3 -I "$py" "$run" analyse $groups
