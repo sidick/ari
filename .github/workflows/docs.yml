@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: '3.15'
       - run: pip install -r scripts/docs-requirements.txt
       - name: Strict MkDocs build
         run: mkdocs build --strict
@@ -63,7 +63,7 @@ jobs:
           fetch-depth: 0    # mike commits to gh-pages
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.14'
+          python-version: '3.15'
       - run: pip install -r scripts/docs-requirements.txt
       - name: Deploy with mike
         env:
