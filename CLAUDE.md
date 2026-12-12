@@ -43,11 +43,11 @@ Phase 3 is done under Copperline (Toccata), real cards open; record in
 `docs/phase3.md`. Phase 4 (`ari.audio`, `ahi/`) is done but for an AHI
 game and an SDL port in the corpus; record in `docs/phase4.md`. Phase 5
 (tools, prefs, installer, docs, release archive, failure cases, soak) is
-done under emulation, the memory target open; record in `docs/phase5.md`.
+done under emulation, the memory target raised to 128 KB (`docs/phase0/verdict.md`); record in `docs/phase5.md`.
 Phase 6, ARI's own `ahi.device` so AHI programs need no AHI installed,
 is part of 1.0 (`docs/proposal.md`, "`ahi.device`"; record in
 `docs/phase6.md`): built, with the installer's replace-or-keep choice,
-and the application corpus run on a machine with no AHI still to do. It
+and the application corpus run on a machine with no AHI done (`scripts/corpusdev`: each real program identical to stock AHI; the three real programs at once exceed the 68060/50, `docs/phase7.md`). It
 is written from AHI's autodocs and SDK headers, never from AHI's source. `docs/api.md` is the API
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in

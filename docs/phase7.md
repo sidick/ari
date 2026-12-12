@@ -768,3 +768,27 @@ the target. Simon's direction: the floor machine is supported where that is
 reasonable, but ARI is not to be shaped around it: faster machines are the
 recommendation.
 
+## The application corpus after tuning
+
+`scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real
+programs through ARI's own `ahi.device` with no AHI, against stock AHI on the
+Toccata) after the Phase 7 changes:
+
+- Play16, HippoPlayer, DeliTracker with AHI-NotePlayer and AmigaAMP are each
+  **identical to stock AHI** (difference -200.0 dB, level +0.00 dB), each in
+  `AriCtl LIST` under its own name, 0 underruns, 0 dropouts; Play16,
+  HippoPlayer and AmigaAMP are heard on Paula's channels. Latency 63 to 67 ms
+  (low-level) and 50 to 61 ms (device unit).
+- CPU alone, direct through stock AHI and through ARI: Play16 18.1% / 35.2%,
+  HippoPlayer 19.0% / 42.3%, DeliTracker 17.2% / 42.3%, AmigaAMP 57.9% /
+  75.1% (Phase 6: AmigaAMP 78%, HippoPlayer 46% through ARI).
+- **AmigaAMP, HippoPlayer and an `AriPlay` stream at once: fails**, as in
+  Phase 6: the three exceed the 68060/50 (74.8% machine busy, AmigaAMP goes
+  nearly silent, an ARI output underruns, 7 dropouts, the `AriPlay` stream is
+  gone). Not a regression. Two things stand behind it: stock AHI alone needs
+  58% + 19% for the first two, and ARI's own device adds about 17 to 23
+  points per program (its channel mixers and a stream each), mostly in the
+  mixer loops for 8-bit and mono sources and for interpolation, which are
+  still C (the 16-bit stereo ones are the ones tuned in this phase). Those
+  loops are the lead if this matters (`optimisation.md`).
+

@@ -131,4 +131,11 @@ with `mixbench` or `enginebench`, before and after.
   nearest-frame loop already are: 8-bit-precision interpolation, skipping the
   gain multiply for unity-gain streams. They change samples, so Simon decides;
   not needed for the floor target (`phase7.md`, "Result").
+- **ARI's `ahi.device` costs about twice stock AHI per program** (`phase7.md`,
+  "The application corpus after tuning": Play16 18% direct, 35% through ARI;
+  AmigaAMP 58% / 75%), and the corpus's three real programs at once do not
+  fit on the 68060/50. The channel mixers use the C loops for 8-bit, mono and
+  linear sources (only 16-bit stereo direct and linear are in assembler). The
+  mono and 8-bit loops in assembler, and a store variant for them, are the
+  first thing to try; bit-identical and compared against the C like the others.
 
