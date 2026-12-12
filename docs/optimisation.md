@@ -110,4 +110,12 @@ with `mixbench` or `enginebench`, before and after.
   run `ARI_MIX_OPS_BEST`: the tuning gains show in `enginebench`, not in
   those until they take the table as an argument. Do it with the first
   mix-loop routine.
-\n
+- **The mix loops not yet in assembler:** everything but the 16-bit
+  stereo direct and linear loops (`phase7.md`, "Tuning log" 2 and 3):
+  `ari_mix_s16_mono*`, `ari_mix_s8_*` (direct, linear and nearest) and
+  `ari_mix_s16_stereo_nearest`. Each is bit-identical work, with the
+  comparison test already in place (`tests/test_mix_m68020.c`).
+- **Paula's rate and the interpolating loop:** a stream "at 22,050 Hz" on a
+  Paula output that is really 22,030 Hz is resampled, at three times the
+  cost of the direct loop (`phase7.md`, "What the floor scenario is really
+  running"). Rate snapping within a small tolerance is Simon's decision.

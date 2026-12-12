@@ -79,9 +79,11 @@ static uint64_t eclock_now(void)
     return ((uint64_t)ev.ev_hi << 32) | ev.ev_lo;
 }
 
+static const struct ari_mix_ops *bench_ops = ARI_MIX_OPS_BEST;
+
 static void run(const struct config *c, uint32_t seconds)
 {
-    const struct ari_mix_ops *ops = &ari_mix_ops_c;
+    const struct ari_mix_ops *ops = bench_ops;
     void (*mix)(int32_t *, struct ari_mix_src *, uint32_t);
     struct ari_mix_src src[MAX_STREAMS];
     uint32_t quantum = c->out_rate * QUANTUM_MS / 1000;
@@ -149,11 +151,16 @@ static void run(const struct config *c, uint32_t seconds)
            (unsigned long)(QUANTUM_MS * 1000));
 }
 
+/* The loops measured: the best table for the CPU, or the C with a third
+ * argument "c". */
 int main(int argc, char **argv)
 {
     struct timerequest tr;
     uint32_t seconds = argc > 1 ? (uint32_t)atoi(argv[1]) : 10;
     int only = argc > 2 ? atoi(argv[2]) : -1;
+
+    if (argc > 3 && !strcmp(argv[3], "c"))
+        bench_ops = &ari_mix_ops_c;
     uint32_t max_quantum = 48000 * QUANTUM_MS / 1000;
     unsigned i;
     int s;

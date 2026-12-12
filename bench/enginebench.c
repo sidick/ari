@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /*
- * enginebench PASSES [RATE [OUT]]
+ * enginebench PASSES [RATE [OUT [c]]]
  *
  * Runs the core engine alone: one 16-bit stereo stream at RATE (default
  * 22050) mixed to a 22,050 Hz output in 441-frame passes, with the ring
@@ -55,6 +55,8 @@ int main(int argc, char **argv)
     for (i = 0; i < 4096 * 2; i++)
         src[i] = (int16_t)(i * 37);
     ari_engine_init(&e, &ops);
+    if (argc > 4 && !strcmp(argv[4], "c"))
+        e.mix = &ari_mix_ops_c;           /* the C loops, for comparison */
     memset(&info, 0, sizeof(info));
     info.rate = 22050;
     info.quantum = 441;

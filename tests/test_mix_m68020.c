@@ -66,11 +66,15 @@ static void test_table(void)
 
     struct ari_mix_ops t = *a;
 
-    /* Every entry but the two in assembler is the C routine (and none is
+    /* Every entry but the four in assembler is the C routine (and none is
      * missing, whatever fields the struct has). */
     CHECK(t.out_s16 != c->out_s16 && t.out_s8 != c->out_s8);
+    CHECK(t.mix_s16_stereo != c->mix_s16_stereo);
+    CHECK(t.mix_s16_stereo_linear != c->mix_s16_stereo_linear);
     t.out_s16 = c->out_s16;
     t.out_s8 = c->out_s8;
+    t.mix_s16_stereo = c->mix_s16_stereo;
+    t.mix_s16_stereo_linear = c->mix_s16_stereo_linear;
     CHECK(memcmp(&t, c, sizeof(t)) == 0);
     CHECK(ARI_MIX_OPS_BEST == a);
 }
@@ -146,6 +150,127 @@ static void test_out_s8_dither(void)
     CHECK(ok && dc == da);
 }
 
+/* The mix loops: the same accumulators and the same position, whatever the
+ * data, the position, the step, the gains and the length. */
+#define SRC_FRAMES 4600
+static int16_t srcdata[2 * (SRC_FRAMES + 8)];
+static int32_t macc_c[2 * 2200 + 16], macc_a[2 * 2200 + 16];
+
+static void random_source(void)
+{
+    uint32_t i;
+
+    for (i = 0; i < sizeof(srcdata) / sizeof(srcdata[0]); i++) {
+        switch (rnd() % 5) {
+        case 0: srcdata[i] = (int16_t)rnd(); break;
+        case 1: srcdata[i] = INT16_MAX; break;
+        case 2: srcdata[i] = INT16_MIN; break;
+        default: srcdata[i] = (int16_t)((rnd() % 8000) - 4000); break;
+        }
+    }
+}
+
+static int16_t gain(void)
+{
+    static const int16_t g[] = { 0, 4096, 2048, 1, -1, 32767, -32768, 8191, -4096, 100 };
+
+    return rnd() % 3 ? (int16_t)rnd() : g[rnd() % (sizeof(g) / sizeof(g[0]))];
+}
+
+typedef void (*mixfn)(int32_t *, struct ari_mix_src *, uint32_t);
+
+static void compare_mix(mixfn c, mixfn a, const uint32_t *steps, uint32_t nsteps, uint32_t maxn)
+{
+    uint32_t round;
+
+    for (round = 0; round < 400; round++) {
+        struct ari_mix_src sc, sa;
+        uint32_t n = rnd() % 8 == 0 ? rnd() % 6 : rnd() % maxn, i;
+        uint32_t step = steps[rnd() % nsteps] + (rnd() % 4 == 0 ? rnd() % 300 : 0);
+        uint32_t whole = rnd() % 40;
+        int ok = 1;
+
+        if (step * (uint64_t)n / 65536 + whole + 4 > SRC_FRAMES)
+            continue;           /* the source would run out */
+        sc.data = sa.data = srcdata;
+        sc.pos = sa.pos = (whole << 16) | (rnd() % 65536);
+        sc.step = sa.step = step;
+        sc.gain_l = sa.gain_l = gain();
+        sc.gain_r = sa.gain_r = gain();
+        for (i = 0; i < 2 * 2200 + 16; i++)
+            macc_c[i] = macc_a[i] = sample();
+        c(macc_c + 4, &sc, n);
+        a(macc_a + 4, &sa, n);
+        for (i = 0; i < 2 * 2200 + 16; i++)
+            if (macc_c[i] != macc_a[i])
+                ok = 0;
+        CHECK(ok);
+        CHECK(sc.pos == sa.pos);
+    }
+}
+
+static void test_mix_s16_stereo(void)
+{
+    static const uint32_t direct[] = { 0x10000 };
+
+    random_source();
+    compare_mix(ari_mix_s16_stereo, ari_mix_ops_m68020.mix_s16_stereo, direct, 1, 2200);
+}
+
+static void test_mix_s16_stereo_linear(void)
+{
+    static const uint32_t steps[] = { 0x10000, 0x8000, 0x1, 0xffff, 0x10001, 0x20000, 0x23456,
+                                      0x18000, 0x7fff, 0x100000, 0x17ffff, 0x180000, 0x180001,
+                                      0x2000000, 0xff00 };
+
+    random_source();
+    compare_mix(ari_mix_s16_stereo_linear, ari_mix_ops_m68020.mix_s16_stereo_linear, steps,
+                sizeof(steps) / sizeof(steps[0]), 2200);
+}
+
+/* Blocks longer than one call to the linear assembler takes (2,048 frames),
+ * at steps small and large, and steps past what it takes (the C then runs):
+ * the position across the pieces, and every accumulator, are the C's. */
+#define LONG_SRC 70000
+static int16_t long_src[2 * LONG_SRC];
+static int32_t long_c[2 * 6000], long_a[2 * 6000];
+
+static void test_mix_long_blocks(void)
+{
+    static const struct { uint32_t step, n; } cases[] = {
+        { 0x10000, 5000 }, { 0x8000, 5000 }, { 0xffff, 4500 }, { 0x10001, 4500 },
+        { 0x180000, 2700 },          /* the largest the assembler takes */
+        { 0x180001, 2000 },          /* the C fallback */
+        { 0x1000000, 5 },            /* and far past it */
+        { 0x23456, 5000 }, { 1, 5999 }, { 0, 4100 },
+    };
+    uint32_t ci, i;
+
+    for (i = 0; i < 2 * LONG_SRC; i++)
+        long_src[i] = (int16_t)rnd();
+    for (ci = 0; ci < sizeof(cases) / sizeof(cases[0]); ci++) {
+        struct ari_mix_src sc, sa;
+        int ok = 1;
+
+        sc.data = sa.data = long_src;
+        sc.pos = sa.pos = (rnd() % 50) << 16 | (rnd() % 65536);
+        sc.step = sa.step = cases[ci].step;
+        sc.gain_l = sa.gain_l = gain();
+        sc.gain_r = sa.gain_r = gain();
+        if ((uint64_t)cases[ci].step * cases[ci].n / 65536 + 200 > LONG_SRC)
+            continue;
+        for (i = 0; i < 2 * 6000; i++)
+            long_c[i] = long_a[i] = sample();
+        ari_mix_s16_stereo_linear(long_c, &sc, cases[ci].n);
+        ari_mix_ops_m68020.mix_s16_stereo_linear(long_a, &sa, cases[ci].n);
+        for (i = 0; i < 2 * 6000; i++)
+            if (long_c[i] != long_a[i])
+                ok = 0;
+        CHECK(ok);
+        CHECK(sc.pos == sa.pos);
+    }
+}
+
 /* A block longer than the 65,535 frames one call takes goes in pieces. */
 static int32_t big_acc[2 * 65600];
 static int16_t big_c16[2 * 65600], big_a16[2 * 65600];
@@ -176,6 +301,9 @@ int main(void)
 {
     test_table();
     test_long();
+    test_mix_s16_stereo();
+    test_mix_s16_stereo_linear();
+    test_mix_long_blocks();
     test_out_s16();
     test_out_s8();
     test_out_s8_dither();

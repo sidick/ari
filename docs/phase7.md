@@ -493,3 +493,72 @@ The 8-bit stage is about 37% faster (some 17 cycles a sample). Next on the
 profile: the nearest-frame mix loop, the engine's per-pass code and the
 accumulator clear.
 
+### 2. The direct 16-bit stereo mix loop in assembler
+
+`ari_mix_s16_stereo` (the source at the output's own rate): a 68020 loop,
+unrolled four frames, with the two 16x16 multiplies a frame that the 68020's
+28-cycle `muls.w` makes the floor of any bit-identical version (56 of the
+~85 cycles). 42,100 -> 37,100 cycles a pass (-12%), from `volamos
+--profile` of `enginebench`.
+
+### 3. The linear-interpolation 16-bit stereo mix loop in assembler
+
+`ari_mix_s16_stereo_linear`: per channel `a + (((b - a) >> 1) * (frac >> 1)
+>> 14)` then the gain, with the 16.16 position kept as a 16-bit fraction
+and a frame index advanced together by `add.w` and `addx.l` (the carry is
+exact), the samples loaded into address registers (a word move to an address
+register sign-extends), and one address calculation a frame. 122,500 ->
+99,900 cycles a pass (-18%): about 227 cycles a frame, of which four
+multiplies are 112.
+
+Gates for 2 and 3: `test_mix_m68020` compares both with the C on random and
+extreme data, positions, steps (from 1/65536 to 24 frames a frame) and gains
+(including 0, -32768, 32767), lengths 0 to 2,199, and the final position, on
+volamos's 68020, 68030 and 68060; `test_engine` through the assembler;
+`itest`, `paulatest`, `devtest`, `ahiaudiotest v4` (the three differentials
+still -200 dB) pass. `mixbench`, `chmixbench` and `enginebench` now run the
+best table, and the C with a last argument `c` (`mixbench SECS ONLY c`,
+`chmixbench ... HIFI c`, `enginebench PASSES RATE OUT c`).
+
+`mixbench`, 68020/14.19 flat (share of the CPU), C -> assembler:
+
+| Case | C | Assembler |
+| --- | ---: | ---: |
+| 2x s16 stereo 44,100 -> 22,050, s16 out (the Phase 0 stop condition) | 102.6% | 83.4% |
+| 1x s16 stereo 44,100 -> 22,050 | 59.3% | 47.4% |
+| 2x s16 stereo 22,050 -> 22,050, s16 out, direct | 46.0% | 39.1% |
+
+### What the floor scenario is really running
+
+Found while measuring 3: **Paula cannot make 22,050 Hz.** Its period rounds
+to 22,030 Hz, so a "22,050 Hz" stream on the floor's output is not at the
+output's rate and goes through the interpolating loop, not the direct one the
+target had in mind ("so nothing is resampled"). The Phase 7 baseline never
+saw that, because the overloaded server had already degraded to the
+nearest-frame loop (which is why `floor-1` read 46.3% and the profile showed
+`ari_mix_s16_stereo_nearest`). A healthy server would run
+`ari_mix_s16_stereo_linear`: 122,500 cycles a pass in C, 181,000 for the whole
+engine, 64% of the CPU for one stream before this work.
+
+Floor scenario in Copperline after changes 1 to 3 (20 ms quanta, the same
+script): one stream, server mix 61.0% (the server now keeps the full
+interpolating loop instead of degrading: a better sound at more cost); two
+streams, 54.9% with both streams playing and the output without an underrun
+or missed buffer (before, the second stream was dropped). The two AriPlay
+clients, whose WAV-to-ring conversion is as large as the server's mix on this
+machine, still underrun: that is the test player's cost.
+
+So the target as written (two streams in at most half the CPU) is not met,
+and it cannot be on the interpolating loop: two streams there cost about 90%
+of the CPU (volamos, flat bus) however well the loop is written, because
+four multiplies a frame a stream are 112 cycles. Closing the gap needs the
+direct loop, which brings a **decision for Simon**: let a stream whose rate
+is within about 0.2% of its output's play at the output's rate (the
+22,050 Hz stream on Paula's 22,030 Hz would play 0.09% slow, 1.6 cents,
+below hearing, with no resampling artefact), which makes the common Paula
+case direct and about a third of the cost; or keep the exact resampling
+everywhere and accept that the floor target is for a Toccata-like exact
+rate only. Everything else in the list (the nearest-frame loop in
+assembler, the engine's per-pass code, the accumulator clear, packed byte
+stores in the 8-bit stage) is bit-identical work and continues either way.
+

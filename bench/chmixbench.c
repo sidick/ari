@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /*
- * chmixbench PASSES [VOICES [TYPE [FREQ [HIFI]]]]
+ * chmixbench PASSES [VOICES [TYPE [FREQ [HIFI [c]]]]]
  *
  * The channel mixer alone (core/src/chmix.c), as ahi.device would run it:
  * VOICES channels (default 4) each looping a one-second sound of TYPE
@@ -37,6 +37,8 @@ int main(int argc, char **argv)
     const char *type = argc > 3 ? argv[3] : "s16s";
     uint32_t freq = argc > 4 ? (uint32_t)atol(argv[4]) : 44100;
     int hifi = argc > 5 ? atoi(argv[5]) : 1;
+    const struct ari_mix_ops *ops = argc > 6 && !strcmp(argv[6], "c") ? &ari_mix_ops_c
+                                                                      : ARI_MIX_OPS_BEST;
     unsigned t = !strcmp(type, "s16s") ? ARI_CHS_S16 : !strcmp(type, "s16m") ? ARI_CHS_M16
                : !strcmp(type, "s8s") ? ARI_CHS_S8 : ARI_CHS_M8;
     uint32_t frames = 44100;            /* one second at 44.1 kHz */
@@ -49,7 +51,7 @@ int main(int argc, char **argv)
         voices = MAXVOICES;
     for (i = 0; i < 44100 * 2; i++)
         snd[i] = (int16_t)(i * 37);
-    if (!voices || ari_chmix_init(&cm, &ari_mix_ops_c, OUT_RATE, 4096 / voices, ch,
+    if (!voices || ari_chmix_init(&cm, ops, OUT_RATE, 4096 / voices, ch,
                                   (uint16_t)voices, sounds, 1)) {
         printf("chmixbench: setup failed\n");
         return 20;
