@@ -119,7 +119,7 @@ with `mixbench` or `enginebench`, before and after.
   Paula output that is really 22,030 Hz is resampled, at three times the
   cost of the direct loop (`phase7.md`, "What the floor scenario is really
   running"). Rate snapping within a small tolerance is Simon's decision.
-- **Store, not add, for the first stream:** the accumulator is cleared (5,900
+- **(Done, phase7.md 8)** **Store, not add, for the first stream:** the accumulator is cleared (5,900
   cycles a pass of 441 frames, `memset`) and then each stream adds to it. A
   first-stream "store" variant of each mix loop removes the clear and one
   load a sample; the `movem` clear alone saved under 1% (`phase7.md`, 5).

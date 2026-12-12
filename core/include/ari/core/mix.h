@@ -112,12 +112,19 @@ struct ari_mix_ops {
      * stereo source frames; *pl and *pr are set (not maximised). */
     void (*peak_acc)(const int32_t *, uint32_t, uint32_t *, uint32_t *);
     void (*peak_s16_stereo)(const int16_t *, uint32_t, uint32_t *, uint32_t *);
+    /* Version 5: the 16-bit stereo direct and linear loops that store into
+     * the accumulator instead of adding to it, for the first stream of a
+     * pass when it fills the whole of it (the clear is then not needed). */
+    void (*mix_s16_stereo_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_stereo_linear_store)(int32_t *, struct ari_mix_src *, uint32_t);
 };
 
 #define ARI_METER_STRIDE 4
 
-#define ARI_MIX_OPS_VERSION 4
+#define ARI_MIX_OPS_VERSION 5
 
+void ari_mix_s16_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_peak_acc(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_peak_s16_stereo(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
 

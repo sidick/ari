@@ -757,8 +757,73 @@ static void test_ratesnap(void)
     ari_engine_free(&e, 1);
 }
 
+/* The first stream of a pass stores into the accumulator, not clear-then-add:
+ * every output is the same as with the add loops only, over a mix of first
+ * streams (direct, resampled, mono, a stream that underruns, a second
+ * stream that adds, silence). */
+static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *out)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *a, *b = NULL;
+    struct ari_stream_params p;
+    static int16_t in[3000 * 2];
+    uint32_t i, pass;
+    int32_t err;
+
+    for (i = 0; i < 3000 * 2; i++)
+        in[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+    ari_engine_init(&e, &ops);
+    e.mix = table;
+    o = add_out(&e, 22030, 100);
+    p = params(which == 2 ? ARI_FMT_S16_MONO : ARI_FMT_S16_STEREO,
+               which == 1 ? 22050 : which == 4 ? 44100 : 22030);
+    p.gain = 3000;
+    a = ari_engine_open_stream(&e, &p, &err);
+    if (which == 6)
+        a->dropped = 1;                         /* the first is dropped: time passes, no sound */
+    if (which == 3 || which == 6 || which == 7) {   /* a second stream that adds */
+        p = params(ARI_FMT_S16_STEREO, 22030);
+        p.gain = 2000;
+        b = ari_engine_open_stream(&e, &p, &err);
+    }
+    for (pass = 0; pass < 8; pass++) {
+        if (which == 7)                         /* case 7: the first never has any */
+            ;
+        else if (which != 5 || pass != 3)       /* case 5: the ring runs dry once */
+            ari_ring_write(a->ring, (const uint8_t *)in + pass * 400,
+                           which == 5 && pass > 3 ? 1200 : 800);
+        if (b)
+            ari_ring_write(b->ring, (const uint8_t *)in + 1000 + pass * 400, 800);
+        mix_into(&e, o, out + pass * 200);
+    }
+    ari_engine_free(&e, 1);
+}
+
+/* Through the C table and the best one for the CPU (the assembler on
+ * m68k): each with the store loops and with them removed. */
+static void test_store_equivalence(void)
+{
+    const struct ari_mix_ops *tables[2] = { &ari_mix_ops_c, ARI_MIX_OPS_BEST };
+    static int16_t x[8 * 200], y[8 * 200];
+    int which, t;
+
+    for (t = 0; t < 2; t++) {
+        struct ari_mix_ops without = *tables[t];
+
+        without.mix_s16_stereo_store = NULL;
+        without.mix_s16_stereo_linear_store = NULL;
+        for (which = 0; which <= 7; which++) {
+            run_store_case(tables[t], which, x);
+            run_store_case(&without, which, y);
+            CHECK(memcmp(x, y, sizeof(x)) == 0);
+        }
+    }
+}
+
 int main(void)
 {
+    test_store_equivalence();
     test_ratesnap();
     test_engine_model();
     test_engine_wrap();

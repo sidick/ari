@@ -684,3 +684,34 @@ stride of 8 (about 8,000, 3 points, changes the meter values). Together
 about 7 points, which is the gap: the target is borderline reachable and
 not without the meter change.
 
+### 8. The first stream stores instead of adding
+
+The accumulator was cleared (`memset`, 5,900 cycles a pass) and then every
+stream added into it (a read and a write a sample). The engine now clears
+lazily: the first stream to mix a whole quantum through a loop that **stores**
+(`mix_s16_stereo_store`, `mix_s16_stereo_linear_store`, ops version 5) writes
+the accumulator directly, and the clear is not done. Any other first stream
+(mono, 8-bit, the nearest-frame loop, a short drain tail) clears first and
+adds as before, and a pass in which no stream mixes clears at the end, so the
+sums are exactly the old ones. The assembler is the same macro instantiated
+with `move.l` and with `add.l`.
+
+Tests: C store = clear + add on junk-filled accumulators with nothing past n
+touched (`test_mix`); assembler store = C store on random and extreme data,
+steps and lengths, all three CPUs (`test_mix_m68020`); and an engine test runs
+seven first-stream cases (direct, resampled, mono, 44.1 kHz, an underrun, a
+second stream that adds, silence) through the table with the store loops and
+without, and the outputs are identical (`test_store_equivalence`). Two
+deliberate faults (a store loop that adds) fail it.
+
+Engine pass at the output's own rate: 33.07M -> 28.33M cycles over 300 passes,
+-15,800 cycles a pass (-14%). Floor scenario (Copperline, AIFF, server mix and
+machine busy):
+
+| | exact | RATESNAP |
+| --- | ---: | ---: |
+| one stream | 52.3% (72%) | 30.6% (48%) |
+| two streams | 60.0% (92%), degraded | **51.1%** (79%) |
+
+The two-stream target (half the CPU) is 1.1 points off with RATESNAP.
+

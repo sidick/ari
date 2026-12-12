@@ -153,8 +153,52 @@ static void test_peaks(void)
     CHECK(l == (1u << 19) && r == 0);
 }
 
+/* The store loops: what the add loops give onto a cleared accumulator, and
+ * the same final position, whatever was in the accumulator before. */
+static void test_store(void)
+{
+    static int16_t src[2 * 400];
+    static int32_t a[2 * 300], b[2 * 300];
+    static const uint32_t steps[] = { 0x10000, 0x8000, 0xffff, 0x10001, 0x23456, 0x180000 };
+    uint32_t i, k;
+
+    for (i = 0; i < 2 * 400; i++)
+        src[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+    for (k = 0; k < sizeof(steps) / sizeof(steps[0]); k++) {
+        struct ari_mix_src sa, sb;
+        int ok = 1;
+        uint32_t n = steps[k] > 0x20000 ? 10 : 300;
+
+        for (i = 0; i < 2 * 300; i++) {
+            a[i] = 0x55555555 + (int32_t)i;     /* junk the store must overwrite */
+            b[i] = 0;
+        }
+        sa.data = sb.data = src;
+        sa.pos = sb.pos = 0x1234;
+        sa.step = sb.step = steps[k];
+        sa.gain_l = sb.gain_l = 3000;
+        sa.gain_r = sb.gain_r = -2500;
+        if (steps[k] == 0x10000) {
+            ari_mix_s16_stereo_store(a, &sa, n);
+            ari_mix_s16_stereo(b, &sb, n);
+        } else {
+            ari_mix_s16_stereo_linear_store(a, &sa, n);
+            ari_mix_s16_stereo_linear(b, &sb, n);
+        }
+        for (i = 0; i < 2 * n; i++)
+            if (a[i] != b[i])
+                ok = 0;
+        for (i = 2 * n; i < 2 * 300; i++)
+            if (a[i] != 0x55555555 + (int32_t)i)        /* nothing past n touched */
+                ok = 0;
+        CHECK(ok);
+        CHECK(sa.pos == sb.pos);
+    }
+}
+
 int main(void)
 {
+    test_store();
     test_peaks();
     test_mix_cases();
     test_mix_accumulates();

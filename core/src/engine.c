@@ -90,6 +90,15 @@ static mix_fn pick_mix(const struct ari_mix_ops *m, uint32_t format, enum mode m
     }
 }
 
+/* The loop that stores rather than adds, where there is one. */
+static mix_fn pick_store(const struct ari_mix_ops *m, uint32_t format, enum mode mode)
+{
+    if (format != ARI_FMT_S16_STEREO)
+        return NULL;
+    return mode == MODE_DIRECT ? m->mix_s16_stereo_store
+         : mode == MODE_LINEAR ? m->mix_s16_stereo_linear_store : NULL;
+}
+
 /* Source frames a pass of n output frames needs in the ring: the frames it
  * reads, or the frames it moves past if that is more (a step over 1.0
  * skips frames after the last one read). */
@@ -624,8 +633,21 @@ static void drained(struct ari_engine *e, struct ari_stream *s)
         e->ops->signal(e->ops->ctx, s->owner, s->sigmask);
 }
 
+/* Clear the accumulator the first time something needs it clear. */
+static void acc_clear_once(int32_t *acc, uint32_t quantum, int *clean)
+{
+    if (*clean) {
+        memset(acc, 0, quantum * 2 * sizeof(int32_t));
+        *clean = 0;
+    }
+}
+
+/* `clean`: the accumulator is not yet written this pass (and not yet
+ * cleared). The first stream to mix writes it by storing, if it fills all of
+ * it with a loop that stores; otherwise the accumulator is cleared first and
+ * every stream adds. Either way the sums are the same. */
 static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
-                       uint32_t quantum)
+                       uint32_t quantum, int *clean)
 {
     struct ari_ring *r = s->ring;
     uint32_t fs = s->frame_size;
@@ -685,8 +707,17 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
         src.gain_r = gr;
         if (s->dropped)                 /* keep time without the cost */
             src.pos += (mode == MODE_DIRECT ? 0x10000 : s->step) * n;
-        else
-            pick_mix(e->mix, s->format, mode)(acc, &src, n);
+        else {
+            mix_fn store = *clean && n == quantum ? pick_store(e->mix, s->format, mode) : NULL;
+
+            if (store) {
+                store(acc, &src, n);
+                *clean = 0;
+            } else {
+                acc_clear_once(acc, quantum, clean);
+                pick_mix(e->mix, s->format, mode)(acc, &src, n);
+            }
+        }
         used = src.pos >> 16;
         if (avail < need)
             used = avail;               /* the drain tail is used up */
@@ -760,6 +791,7 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
 {
     uint32_t t0 = e->ops->now_us(e->ops->ctx), q = o->quantum, i;
     uint32_t nstreams = 0, pl = 0, pr = 0;
+    int clean = 1;
     int32_t *acc = o->acc;
     struct ari_stream *s;
     uint8_t level;
@@ -780,10 +812,10 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         return;
     }
 
-    memset(acc, 0, q * 2 * sizeof(int32_t));
     for (s = e->streams; s; s = s->next)
         if (s->out == o)
-            mix_stream(e, s, acc, q);
+            mix_stream(e, s, acc, q, &clean);
+    acc_clear_once(acc, q, &clean);     /* no stream mixed: silence */
 
     if (o->mute || o->gain != 4096) {
         uint16_t g = o->mute ? 0 : o->gain;

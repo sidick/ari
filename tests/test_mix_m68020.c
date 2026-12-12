@@ -71,6 +71,10 @@ static void test_table(void)
     CHECK(t.out_s16 != c->out_s16 && t.out_s8 != c->out_s8);
     CHECK(t.mix_s16_stereo != c->mix_s16_stereo);
     CHECK(t.mix_s16_stereo_linear != c->mix_s16_stereo_linear);
+    CHECK(t.mix_s16_stereo_store != c->mix_s16_stereo_store);
+    CHECK(t.mix_s16_stereo_linear_store != c->mix_s16_stereo_linear_store);
+    t.mix_s16_stereo_store = c->mix_s16_stereo_store;
+    t.mix_s16_stereo_linear_store = c->mix_s16_stereo_linear_store;
     CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
     t.peak_acc = c->peak_acc;
     t.peak_s16_stereo = c->peak_s16_stereo;
@@ -244,6 +248,9 @@ static void test_mix_s16_stereo(void)
 
     random_source();
     compare_mix(ari_mix_s16_stereo, ari_mix_ops_m68020.mix_s16_stereo, direct, 1, 2200);
+    random_source();            /* the store loops overwrite what was there */
+    compare_mix(ari_mix_s16_stereo_store, ari_mix_ops_m68020.mix_s16_stereo_store, direct, 1,
+                2200);
 }
 
 static void test_mix_s16_stereo_linear(void)
@@ -255,6 +262,9 @@ static void test_mix_s16_stereo_linear(void)
     random_source();
     compare_mix(ari_mix_s16_stereo_linear, ari_mix_ops_m68020.mix_s16_stereo_linear, steps,
                 sizeof(steps) / sizeof(steps[0]), 2200);
+    random_source();
+    compare_mix(ari_mix_s16_stereo_linear_store, ari_mix_ops_m68020.mix_s16_stereo_linear_store,
+                steps, sizeof(steps) / sizeof(steps[0]), 2200);
 }
 
 /* Blocks longer than one call to the linear assembler takes (2,048 frames),
