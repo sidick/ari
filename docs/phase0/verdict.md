@@ -125,3 +125,22 @@ is now the floor, and tuning is measured on it as well (`optimisation.md`,
 `phase7.md`). Consequence for the code: 68020 instructions may be used in
 hand-written code, within what the 68060 also has.
 
+## Added since: a target for the floor machine (Dec 2026)
+
+Written before the floor machine has been measured, so that it can fail
+(the `targets.md` rule). With the 68020 the supported minimum, a stock
+A1200 (68EC020 at 14.19 MHz, 2 MB chip RAM, no fast RAM, no FPU, OS
+3.x) is the floor. Most people will use one stream, so the target is two,
+with room left over for the program that makes the sound:
+
+| Item | Target |
+| --- | --- |
+| Floor machine, two streams to Paula | Two 16-bit stereo streams at the output's own rate (22,050 Hz, so nothing is resampled), each with a gain other than unity, mixed to Paula's 8-bit mode in 20 ms quanta: the server's mix uses at most half the CPU (mix time divided by audio time over 10 seconds, as the stop condition measures it), leaving half for the programs |
+
+The 14-bit modes, resampling, hosted sound cards and AHI programs are
+not part of the floor target: a 68020/14 with chip RAM only is not a
+machine for them, and they are measured on the 68030/50 reference.
+Copperline's 68020 and chip-RAM timing have to be checked as the 68030's
+were (`copperline-timing.md`), and the result passes only with the error
+band applied in the unfavourable direction.
+

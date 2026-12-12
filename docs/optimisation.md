@@ -12,7 +12,9 @@ Figures are from Copperline unless marked otherwise.
 
 The minimum CPU is the 68020 (`phase0/verdict.md`, "Changed since"): a stock
 A1200 (68EC020 at 14 MHz, chip RAM only) is the floor machine and the
-reference machine for tuning is still the 68030/50.
+reference machine for tuning is still the 68030/50. The floor has a
+target of its own (`phase0/verdict.md`, "Added since"): two 16-bit
+stereo streams at 22,050 Hz to Paula in at most half the CPU.
 
 Where C cannot be made fast enough, a critical routine may be replaced
 with 68k assembler if the difference justifies it; 68020 instructions may
