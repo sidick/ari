@@ -665,10 +665,41 @@ Left as ARI has them, with the reason:
   into one stream above some count, at the price of their separate
   gains) and is a lead in `optimisation.md`.
 
+## Success criteria for 1.0
+
+The proposal's, as rewritten for Phase 6, against the evidence. Phase 5's
+table (`phase5.md`) stands for the criteria it covered; the Phase 5
+items that touch AHI are restated here.
+
+| Criterion | Evidence | Status |
+| --- | --- | --- |
+| With no AHI installed, two unmodified low-level AHI programs and one native client play at once through a qualified sound-card driver and through Paula, each with its own gain, mute and meter | `ahicompare` 9b and `devtest` (two low-level programs, two streams, each its own level, in `AriCtl LIST` with its own meter); `corpusdev`: each real program alone through the Toccata and through Paula, every one in `AriCtl LIST` under its own name with a signal and no underruns | Shown for our own programs and for each real program alone. **Not met for the real programs at once on the 68060/50**: AmigaAMP, HippoPlayer and a native client together exceed the CPU (78% and 46% alone) and AmigaAMP goes silent. Two real low-level programs together, and real programs together through Paula, were not run |
+| With no AHI installed, two programs sharing an AHI unit through the device interface play together, each with its own gain | `devtest`, `ahicompare` 9c and 9d: two openers on a unit are two streams, mixed by the server, each its own gain, exactly | Done for our own programs; the corpus has one device-interface program (AmigaAMP) |
+| Under stock AHI with `ari.audio`, the same low-level programs play at once, and two programs sharing a unit play as that unit's single stream | `corpustest`, `ahiaudiotest v4` and `v6` | Done (Phase 4; rerun after this phase's change to `ari.audio`) |
+| The latency and CPU targets fixed in Phase 0 are met on the stated machine | Latency through ARI's device 63 to 67 ms low-level and 41 to 70 ms for a unit on the 68060/50 (target 80 ms through `ari.audio`; `ari.audio` 64 to 67). CPU: ARI's device costs 3 to 13 points more than `ari.audio` (AmigaAMP 78%, HippoPlayer 46%, Play16 39%, DeliTracker 46%) | Latency met. CPU: the Phase 5 memory target is still open, and the three real programs at once do not fit; tuning is deferred (`optimisation.md`) |
+| The differential against stock AHI passes for the corpus at the fixed threshold | `corpusdev`: Play16, HippoPlayer, DeliTracker with AHI-NotePlayer and AmigaAMP through ARI's own device are identical to stock AHI direct to the Toccata (after two fixes the corpus found); `corpustest` for `ari.audio` | Passes for the four programs. The corpus has no AHI game and no SDL port; the search is recorded above |
+| An `audio.device` program can take Paula while the server is idle and the server gets it back; the release control frees Paula on demand | `paulatest` (Phase 2) | Done under emulation |
+| The failure cases listed under Testing leave the machine running and the remaining streams playing | `failtest`, `soaktest` (Phase 5); for the device: on-demand start of the server, the server quitting under a playing program (as `ari.audio`'s) | Done for the server and `ari.audio`. For ARI's device only the on-demand start and an unknown mode ID are tested; a server that quits under a playing program, a unit opened with no server installed and a client that exits holding a unit are not |
+| Everything the mixer window can do is done by the test suite through the control library alone | Phase 5 | Done |
+| The core passes its tests unchanged on a little-endian 64-bit host | `ctest --preset host` | Done |
+| (Phase 6) The installer installs ARI's device with no AHI, asks where AHI is, restores AHI on deinstall and never touches AHI installed over ARI's | `installtest` on `install-030`, every path | Done under emulation |
+| (Phase 6) A program can pick a mode with AHI's requester | `reqtest` | Done under emulation |
+
+## Left for Simon
+
+- Real hardware, as in Phase 5, and now with ARI's `ahi.device` in
+  place of AHI's on a machine with a card.
+- The CPU decision: ARI's device is dearer than `ari.audio`, and the
+  heaviest real combination does not fit a 68060/50. What to tune, or
+  whether to document a limit, is for the tuning phase (`optimisation.md`
+  has the figures and leads).
+- An AHI game and an SDL port for the corpus: none found.
+- The device's failure cases listed in the table.
+
 ## Next
 
-1. The Phase 6 success criteria. The application corpus is done above:
-   every program that plays is identical to stock AHI; the three
-   programs at once do not fit the 68060/50 (a cost, in
-   `optimisation.md`); an AHI game or SDL port for the corpus is still
-   to be found.
+1. The device's failure cases (server quitting under a playing program,
+   no server installed, a client that exits holding a unit), and two real
+   low-level programs together, and the real programs through Paula
+   together.
+2. Tuning (`optimisation.md`), once Simon decides to start it.
