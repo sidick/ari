@@ -138,6 +138,8 @@ with `mixbench` or `enginebench`, before and after.
   linear sources (only 16-bit stereo direct and linear are in assembler). The
   mono and 8-bit loops in assembler, and a store variant for them, are the
   first thing to try; bit-identical and compared against the C like the others.
+  **Decision (Dec 2026): after 1.0.** 1.0 is the release to get ARI out for
+  feedback; this and the other CPU leads continue afterwards.
 - **Admission control from a measured budget (post-1.0; Simon's idea, Dec
   2026).** Refuse, or at least warn about, a stream the machine cannot carry,
   instead of letting it open and then be dropped silently by the overload
