@@ -10,8 +10,13 @@ which in the commit.
 
 Figures are from Copperline unless marked otherwise.
 
+The minimum CPU is the 68020 (`phase0/verdict.md`, "Changed since"): a stock
+A1200 (68EC020 at 14 MHz, chip RAM only) is the floor machine and the
+reference machine for tuning is still the 68030/50.
+
 Where C cannot be made fast enough, a critical routine may be replaced
-with 68k assembler if the difference justifies it. `core/` stays
+with 68k assembler if the difference justifies it; 68020 instructions may
+be used (not 64-bit multiply or divide, which the 68060 lacks). `core/` stays
 portable C: an assembler version goes in beside it, chosen through the
 existing ops tables (the mix loops are already `ari_mix_ops`), and must
 give bit-identical results to the C version (the golden vectors in

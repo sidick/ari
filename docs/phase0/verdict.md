@@ -111,3 +111,17 @@ No target is changed by these.
 The 1.0 estimate in `docs/proposal.md` stands; no Phase 0 result adds a
 phase. The chip-RAM ring and the extra `ari.audio` modes fit in Phases 2
 and 3 as planned.
+
+## Changed since: the minimum CPU is the 68020 (Dec 2026)
+
+The proposal kept a 68000 / 2.x build as a later item ("Low-end Paula
+modes and the 68000 / 2.x build"). Simon's decision: it is dropped. The
+supported minimum is a 68020 with AmigaOS 3.0, which the 1.0 build and
+installer already enforce, and the 68000 is left to whoever is updating AHI
+(AHI 4 supports a 68000; a 68000 server would pair with it). Nothing in
+`targets.md` changes: its reference machine (68030/50) and secondary (68060/50)
+are above the minimum, but a stock A1200 (68EC020 at 14 MHz, chip RAM only)
+is now the floor, and tuning is measured on it as well (`optimisation.md`,
+`phase7.md`). Consequence for the code: 68020 instructions may be used in
+hand-written code, within what the 68060 also has.
+

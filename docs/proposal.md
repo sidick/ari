@@ -87,7 +87,7 @@ mistyped.
 | 1.3 | Routing policy: requirements and best-match, device requester, per-application rules, roles, ducking, ARexx port, full prefs program |
 | 1.4 | Limiter, channel mapping, crossfeed; public plugin interface and SDK; the full declining framework |
 | 1.5 | Several outputs per bus, drift correction, network output and input, loopback |
-| Later, each its own decision | Paula direct and hardware-voice modes with the 68000 / 2.x build; `AUDIO:` handler; offloaded decoders (PPC, AAR); Intel HDA driver for x86ume; AROS port; performance guide with first-run calibration |
+| Later, each its own decision | Paula direct and hardware-voice modes; `AUDIO:` handler; offloaded decoders (PPC, AAR); Intel HDA driver for x86ume; AROS port; performance guide with first-run calibration |
 | Notes only | Offloading the mixer; offloaded effects over AAR |
 
 The order after 1.1 is a proposal and can change with demand.
@@ -483,7 +483,7 @@ estimate.
   card. Network input is off by default, bound to a chosen address, with
   an allowlist, packet validation and a jitter buffer.
 
-### Low-end Paula modes and the 68000 / 2.x build
+### Low-end Paula modes
 
 - Direct mode (one stream, Paula's rate follows the stream, no mixing) and
   hardware voices (streams on separate Paula channels). Honest limits:
@@ -492,12 +492,15 @@ estimate.
   stereo pairs must be started sample-locked; volume has 65 steps; and
   switching between direct, voice and mixed modes when a stream arrives
   must be designed not to glitch.
-- AHI 4.18 supports a 68000 (reduced features, not promised long term);
-  AHI 6.0 requires a 68020. A 68000 server would pair with AHI v4.
-- This is the aim of running on 2.x with a 68000; the supported minimum
-  stays 3.x with a 68020. 1.0 keeps the door open by avoiding 3.x-only
-  calls where a 2.x equivalent exists and by keeping CPU-specific code in
-  the ops tables.
+- The supported minimum is a **68020 with AmigaOS 3.0**, a stock A1200
+  being the floor. A 68000 or 2.x build is not a goal of ARI: someone else
+  is updating AHI, and a 68000 server would pair with AHI 4, so the 68000
+  is left to them. This is a decision (Dec 2026): code may use 68020
+  instructions freely (32-bit multiply and divide, bit fields, unaligned
+  access, scaled indexing), kept to what the 68060 also has (no 64-bit
+  multiply or divide, as the mixer already keeps to). CPU-specific code
+  still sits behind the ops tables, so that 68030 and 68060 variants can
+  be chosen at run time.
 
 ### Offload to other processors
 
@@ -566,7 +569,7 @@ with no output present.
   explicitly and is checked for stray FPU instructions.
 - **FPU:** never required. Uses, all later: software decoding, accepting
   float streams, and FPU inner loops where a given CPU measures faster.
-- **68000 build** (`-m68000`): later, with the low-end Paula modes.
+- **No 68000 build.** The minimum is the 68020, so the build is `-m68020-60` throughout and hand-written code may use 68020 instructions.
 
 ## Licence and repositories
 
