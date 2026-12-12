@@ -6,6 +6,7 @@
 
 #include <ari/core/audiofile.h>
 #include <ari/core/engine.h>
+#include <ari/core/swap.h>
 
 #include "test.h"
 
@@ -279,8 +280,186 @@ static void test_wav_writer(void)
     CHECK(back[0] == 1 && back[1] == -2 && back[2] == 0x1234 && back[3] == -32768);
 }
 
+/* The little-endian word decode, at every length and both word
+ * alignments, with the bytes round it left alone. */
+static void test_le16_decode(void)
+{
+    static uint32_t raw[80];
+    uint8_t keep[sizeof(raw)];
+    uint32_t n, off, i;
+
+    for (n = 0; n < 70; n++)
+        for (off = 0; off < 2; off++) {
+            uint8_t *start = (uint8_t *)raw + 2 * off;      /* long, then word aligned */
+            int ok = 1;
+
+            for (i = 0; i < sizeof(raw); i++)
+                ((uint8_t *)raw)[i] = (uint8_t)(i * 37 + n * 11 + 5);
+            memcpy(keep, raw, sizeof(raw));
+            ari_le16_decode(start, n);
+            for (i = 0; i < sizeof(raw); i++) {
+                int in = i >= 2 * off && i < 2 * off + 2 * n;
+
+                if (in) {
+                    uint32_t w = (i - 2 * off) / 2;
+                    int16_t want = (int16_t)(keep[2 * off + 2 * w] | keep[2 * off + 2 * w + 1] << 8);
+
+                    if (((int16_t *)start)[w] != want)
+                        ok = 0;
+                } else if (((uint8_t *)raw)[i] != keep[i]) {
+                    ok = 0;
+                }
+            }
+            CHECK(ok);
+        }
+}
+
+/* The 80-bit extended sample rate: 22050 is 0x400d, 0x562200... */
+static void put_rate(uint32_t rate)
+{
+    uint32_t e = 0x3fff + 31, m = rate;
+
+    if (!m) {                                   /* an invalid one */
+        put_be(0, 2);
+        put_be(0, 4);
+        put_be(0, 4);
+        return;
+    }
+    while (!(m & 0x80000000u)) {                /* normalise */
+        m <<= 1;
+        e--;
+    }
+    put_be(e, 2);
+    put_be(m, 4);
+    put_be(0, 4);
+}
+
+/* An AIFF: a NAME chunk of odd size first, COMM, then SSND with an offset. */
+static void make_aiff(uint32_t channels, uint32_t frames, uint32_t bits, uint32_t rate,
+                      uint32_t offset, const void *data, uint32_t bytes)
+{
+    file.size = file.pos = 0;
+    put("FORM", 4);
+    put_be(4 + 8 + 4 + 8 + 18 + 8 + 8 + offset + bytes, 4);
+    put("AIFF", 4);
+    put("NAME", 4);
+    put_be(3, 4);
+    put("abc\0", 4);                            /* 3 bytes and the pad */
+    put("COMM", 4);
+    put_be(18, 4);
+    put_be(channels, 2);
+    put_be(frames, 4);
+    put_be(bits, 2);
+    put_rate(rate);
+    put("SSND", 4);
+    put_be(8 + offset + bytes, 4);
+    put_be(offset, 4);
+    put_be(0, 4);
+    while (offset--)
+        put_be(0xee, 1);
+    put(data, bytes);
+}
+
+static void test_aiff(void)
+{
+    static const uint8_t d16[] = { 0x80, 0x01, 0x7f, 0xff, 0x12, 0x34, 0xed, 0xcc };
+    static const uint8_t d8[] = { 0x80, 0x7f, 0x00, 0xff, 0x40 };
+    struct ari_audio_info info;
+    int16_t s[8];
+    int8_t b[8];
+    uint32_t rate, i;
+
+    make_aiff(2, 2, 16, 22050, 0, d16, sizeof(d16));
+    CHECK(ari_audio_open(&rd, &info) == 0);
+    CHECK(info.container == ARI_AF_AIFF && info.format == ARI_FMT_S16_STEREO);
+    CHECK(info.rate == 22050 && info.frames == 2 && info.gain == 4096);
+    CHECK(ari_audio_read(&rd, &info, 0, s, 4) == 2);
+    CHECK(s[0] == -32767 && s[1] == 32767 && s[2] == 0x1234 && s[3] == -4660);
+    CHECK(ari_audio_read(&rd, &info, 1, s, 4) == 1 && s[0] == 0x1234);
+    CHECK(ari_audio_read(&rd, &info, 2, s, 4) == 0);
+
+    /* The SSND offset, an 8-bit mono file, and a frame count over what is there. */
+    make_aiff(1, 9, 8, 44100, 3, d8, sizeof(d8));
+    CHECK(ari_audio_open(&rd, &info) == 0);
+    CHECK(info.format == ARI_FMT_S8_MONO && info.rate == 44100 && info.frames == 5);
+    CHECK(ari_audio_read(&rd, &info, 0, b, 8) == 5);
+    CHECK(b[0] == -128 && b[1] == 127 && b[2] == 0 && b[3] == -1 && b[4] == 64);
+
+    /* Every whole rate round-trips through the extended float. */
+    for (rate = 4000; rate <= 96000; rate += 1) {
+        make_aiff(1, 1, 8, rate, 0, d8, 1);
+        if (ari_audio_open(&rd, &info) != 0 || info.rate != rate) {
+            CHECK(0);
+            break;
+        }
+    }
+
+    /* Refused: an invalid rate, 24 bits, three channels, a missing COMM, AIFC. */
+    make_aiff(1, 1, 8, 0, 0, d8, 1);
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EFORMAT);
+    make_aiff(1, 1, 24, 22050, 0, d16, 3);
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EFORMAT);
+    make_aiff(3, 1, 8, 22050, 0, d8, 3);
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EFORMAT);
+    make_aiff(1, 1, 8, 22050, 0, d8, 1);
+    for (i = 0; i + 4 < file.size; i++)
+        if (memcmp(file.buf + i, "COMM", 4) == 0)
+            file.buf[i + 3] = 'X';              /* no COMM: the walk runs out */
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EREAD);
+    make_aiff(1, 1, 8, 22050, 0, d8, 1);
+    file.buf[8 + 3] = 'C';                      /* FORM AIFC */
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EUNKNOWN);
+
+    /* A rate with a fraction, 22050.5, is refused (the exponent is for 22050.5). */
+    make_aiff(1, 1, 8, 22050, 0, d8, 1);
+    for (i = 0; i + 4 < file.size; i++)
+        if (memcmp(file.buf + i, "COMM", 4) == 0)
+            file.buf[i + 8 + 2 + 4 + 2 + 10 - 1] |= 1;  /* a bit in the low mantissa word */
+    CHECK(ari_audio_open(&rd, &info) == ARI_AF_EFORMAT);
+
+    /* SSND before COMM is as good. */
+    make_aiff(2, 2, 16, 22050, 0, d16, sizeof(d16));
+    {
+        uint8_t keep[2048], comm[26], ssnd[8 + 8 + sizeof(d16)];
+        uint32_t head = 12 + 8 + 4;             /* FORM, NAME and its body and pad */
+
+        memcpy(keep, file.buf, file.size);
+        memcpy(comm, keep + head, 26);
+        memcpy(ssnd, keep + head + 26, sizeof(ssnd));
+        memcpy(file.buf + head, ssnd, sizeof(ssnd));
+        memcpy(file.buf + head + sizeof(ssnd), comm, 26);
+        CHECK(ari_audio_open(&rd, &info) == 0 && info.frames == 2 && info.rate == 22050);
+        CHECK(ari_audio_read(&rd, &info, 0, s, 4) == 2 && s[2] == 0x1234);
+    }
+
+    /* A FORM ending inside the SSND header, and an offset that wraps. */
+    make_aiff(2, 2, 16, 22050, 0, d16, sizeof(d16));
+    for (i = 0; i + 4 < file.size; i++)
+        if (memcmp(file.buf + i, "SSND", 4) == 0) {
+            uint32_t at = i;
+
+            file.buf[7] = (uint8_t)(at + 8 + 4 - 8);    /* FORM size: end 4 bytes into it */
+            CHECK(ari_audio_open(&rd, &info) != 0);
+            file.buf[7] = (uint8_t)(file.size - 8);
+            file.buf[at + 8] = 0xff;                    /* an offset of ~4G */
+            file.buf[at + 9] = 0xff;
+            CHECK(ari_audio_open(&rd, &info) == ARI_AF_EFORMAT);
+            break;
+        }
+
+    /* More frames declared than the SSND holds: the SSND's size rules; a
+     * file physically cut short reads fewer frames, not an error. */
+    make_aiff(2, 4, 16, 22050, 0, d16, sizeof(d16));
+    CHECK(ari_audio_open(&rd, &info) == 0 && info.frames == 2);
+    file.size -= 3;
+    CHECK(ari_audio_open(&rd, &info) == 0 && info.frames == 2);
+    CHECK(ari_audio_read(&rd, &info, 0, s, 4) == 1 && s[0] == -32767);
+}
+
 int main(void)
 {
+    test_aiff();
+    test_le16_decode();
     test_wav16();
     test_wav8();
     test_wav_refused();

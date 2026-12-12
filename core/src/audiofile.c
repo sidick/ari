@@ -6,6 +6,7 @@
 
 #include <ari/core/audiofile.h>
 #include <ari/core/engine.h>
+#include <ari/core/swap.h>
 
 static uint32_t le32(const uint8_t *p)
 {
@@ -231,6 +232,89 @@ static int32_t open_8svx(const struct ari_reader *r, struct ari_audio_info *info
     }
 }
 
+/* The sample rate of a COMM chunk: an 80-bit IEEE extended number, sign and
+ * 15-bit exponent then a 64-bit mantissa with its leading one. Whole rates
+ * from 1 to 2^31 only; anything else is 0. */
+static uint32_t aiff_rate(const uint8_t *x)
+{
+    uint32_t e = be16(x), hi = be32(x + 2), lo = be32(x + 6), drop;
+
+    if (e & 0x8000 || e < 0x3fff || e > 0x3fff + 31 || !(hi & 0x80000000u))
+        return 0;
+    drop = 31 - (e - 0x3fff);                   /* bits below the binary point */
+    if (lo || (drop && hi << (32 - drop)))
+        return 0;
+    return hi >> drop;
+}
+
+/* Both chunks found: the data's place from the SSND's size and offset, the
+ * declared end of the FORM and the frame count. */
+static int32_t aiff_data(struct ari_audio_info *info, uint32_t end, uint32_t body,
+                         uint32_t size, uint32_t offset, uint32_t frames, uint32_t bits)
+{
+    uint32_t avail, fs;
+    int32_t err = set_format(info, bits);
+
+    if (err)
+        return err;
+    if (offset > size - 8 || (uint64_t)body + 8 + offset > 0xffffffffu)
+        return ARI_AF_EFORMAT;
+    fs = info->channels * bits / 8;
+    avail = end - body - 8;                     /* a cut file only shortens it */
+    if (avail > size - 8)
+        avail = size - 8;
+    avail = avail > offset ? avail - offset : 0;
+    if (frames > avail / fs)
+        frames = avail / fs;
+    info->frames = frames;
+    info->data_offset = body + 8 + offset;
+    info->big16 = bits == 16;
+    return 0;
+}
+
+/* The chunks come in either order; the walk ends when it has both. */
+static int32_t open_aiff(const struct ari_reader *r, struct ari_audio_info *info,
+                         uint32_t end)
+{
+    uint32_t pos = 12, frames = 0, bits = 0;
+    uint32_t body = 0, ssize = 0, offset = 0;
+    int have_comm = 0, have_ssnd = 0;
+    uint8_t c[18], s[8];
+
+    for (;;) {
+        uint32_t id, size;
+        int32_t err = chunk_header(r, &pos, end, 1, &id, &size);
+
+        if (err)
+            return err;
+        if (id == 0x434f4d4d && !have_comm) {   /* 'COMM' */
+            if (size < 18)
+                return ARI_AF_EFORMAT;
+            if (!read_all(r, c, 18))
+                return ARI_AF_EREAD;
+            info->channels = be16(c);
+            frames = be32(c + 2);
+            bits = be16(c + 6);
+            info->rate = aiff_rate(c + 8);
+            have_comm = 1;
+        } else if (id == 0x53534e44 && !have_ssnd) {    /* 'SSND' */
+            if (size < 8 || end - pos < 8)
+                return ARI_AF_EFORMAT;
+            if (!read_all(r, s, 8))
+                return ARI_AF_EREAD;
+            offset = be32(s);
+            body = pos;
+            ssize = size;
+            have_ssnd = 1;
+        }
+        if (have_comm && have_ssnd)
+            return aiff_data(info, end, body, ssize, offset, frames, bits);
+        err = chunk_skip(&pos, end, size);
+        if (err)
+            return err;
+    }
+}
+
 int32_t ari_audio_open(const struct ari_reader *r, struct ari_audio_info *info)
 {
     uint8_t h[12];
@@ -250,6 +334,11 @@ int32_t ari_audio_open(const struct ari_reader *r, struct ari_audio_info *info)
         end = form_end(be32(h + 4), &unknown);
         info->container = ARI_AF_8SVX;
         return open_8svx(r, info, end);
+    }
+    if (be32(h) == 0x464f524d && be32(h + 8) == 0x41494646) {       /* FORM AIFF */
+        end = form_end(be32(h + 4), &unknown);
+        info->container = ARI_AF_AIFF;
+        return open_aiff(r, info, end);
     }
     return ARI_AF_EUNKNOWN;
 }
@@ -310,10 +399,9 @@ int32_t ari_audio_read(const struct ari_reader *r, const struct ari_audio_info *
         for (i = 0; i < frames * fs; i++)
             out[i] ^= 0x80;
     } else if (info->little16) {
-        int16_t *s = dst;
-
-        for (i = 0; i < frames * fs / 2; i++)
-            s[i] = (int16_t)le16(out + 2 * i);
+        ari_le16_decode(dst, frames * fs / 2);
+    } else if (info->big16) {
+        ari_be16_decode(dst, frames * fs / 2);
     }
     return (int32_t)frames;
 }

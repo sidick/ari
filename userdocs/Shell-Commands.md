@@ -307,8 +307,9 @@ AriPlay FILE/A,GAIN/N,NAME/K,OUTPUT/N,LOOP/S
 ```
 
 - `FILE` is a WAV file (uncompressed PCM, 8- or 16-bit, mono or stereo)
-  or an IFF 8SVX file (uncompressed, mono or stereo), at any rate from
-  4,000 to 96,000 Hz.
+  an IFF 8SVX file (uncompressed, mono or stereo), or an AIFF (8- or
+  16-bit, mono or stereo; the Amiga's own byte order, so the cheapest to
+  play), at any rate from 4,000 to 96,000 Hz.
 - `GAIN` is a percentage, 0 to 800, default 100. An 8SVX file's own
   volume setting is applied as well.
 - `NAME` names the stream; without it the stream is named after the

@@ -12,7 +12,7 @@ AriPlay sound.wav
 
 The server was not running, so `AriPlay` started it, which takes a
 moment the first time. The file plays through Paula, the default output
-on a fresh installation. `AriPlay` plays WAV and IFF 8SVX files; press
+on a fresh installation. `AriPlay` plays WAV, IFF 8SVX and AIFF files; press
 Ctrl-C to stop early.
 
 If nothing plays, `AriPlay` says why:
@@ -23,7 +23,7 @@ If nothing plays, `AriPlay` says why:
   server could not be started within two seconds. `C:ARI` is missing,
   or every output in `ENV:ARI/Settings` failed. Run `ARI` from a Shell
   to see its messages.
-- `AriPlay: sound.wav: not a WAV or 8SVX file`, or `a format AriPlay
+- `AriPlay: sound.wav: not a WAV, 8SVX or AIFF file`, or `a format AriPlay
   does not play`: try another file.
 - `AriPlay: cannot open a stream: no such output, or it is not active`:
   the `OUTPUT` given is not an output that opened.

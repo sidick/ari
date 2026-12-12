@@ -90,7 +90,7 @@ Streams cannot be sent to it. Fix the setting and restart the server.
 | `ENV:ARI/Streams line N: ...; the file is left alone` | Fix the file by hand, or delete it |
 | `... is longer than 4095 bytes; it is left alone` | `ENV:ARI/Streams` or `ENVARC:ARI/Streams` is too long for `AriCtl` to rewrite; shorten it by hand, or delete it |
 | `no named streams to keep` | Nothing to save: the streams have no names |
-| `not a WAV or 8SVX file` | `AriPlay` plays only those |
+| `not a WAV, 8SVX or AIFF file` | `AriPlay` plays only those |
 | `a format AriPlay does not play` | Compressed, or more than two channels, or more than 16 bits |
 | `read error or file cut short` | `AriPlay` could not read the file's headers: the file is damaged or truncated, or the disk gave an error |
 | `AriPlay: not heard: ...` | The output lost its hardware; the reason follows |

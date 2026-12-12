@@ -17,6 +17,7 @@ add_library(ari_core STATIC
     src/paula.c
     src/prefs.c
     src/ring.c
+    src/swap.c
 )
 
 # The driver interface's types (include/ari/driver.h).

@@ -101,6 +101,21 @@ def wav(path, rate, secs, tones=(441, 882), amps=(12000, -8000)):
                 b'data' + struct.pack('<I', len(d)) + d)
 
 
+def aiff(path, rate, secs, tones=(441, 882), amps=(12000, -8000)):
+    """The same tones as an AIFF: 16-bit big-endian, the Amiga's own order,
+    so a player reads it into the ring with no conversion."""
+    n = rate * secs
+    d = b''.join(struct.pack('>hh', int(amps[0] * math.sin(2 * math.pi * tones[0] * i / rate)),
+                             int(amps[1] * math.sin(2 * math.pi * tones[1] * i / rate)))
+                 for i in range(n))
+    e = 0x3fff + rate.bit_length() - 1                  # 80-bit extended rate
+    ext = struct.pack('>HQ', e, rate << (64 - rate.bit_length()))
+    comm = b'COMM' + struct.pack('>IHIH', 18, 2, n, 16) + ext
+    ssnd = b'SSND' + struct.pack('>III', 8 + len(d), 0, 0) + d
+    with open(path, 'wb') as f:
+        f.write(b'FORM' + struct.pack('>I', 4 + len(comm) + len(ssnd)) + b'AIFF' + comm + ssnd)
+
+
 def svx8(path, rate=11025, secs=1):
     body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / rate)) & 0xff for i in range(rate * secs))
     form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', rate, 0, 0, rate, 1, 0, 0x10000) +
@@ -117,6 +132,9 @@ def material():
         wav(f'{RUN}/perf-44k.wav', 44100, 2)
         wav(f'{RUN}/perf-44k-b.wav', 44100, 2, (660, 330), (9000, 9000))
         svx8(f'{RUN}/perf.8svx')
+    if not os.path.exists(f'{RUN}/perf-22k.aiff'):
+        aiff(f'{RUN}/perf-22k.aiff', 22050, 2)
+        aiff(f'{RUN}/perf-22k-b.aiff', 22050, 2, (660, 330), (9000, 9000))
 
 
 # ----------------------------------------------------------------------
@@ -259,6 +277,18 @@ SCENARIOS = [
      'the floor target with RATESNAP: the 22,050 Hz streams play direct on Paula\'s 22,030 Hz'),
     ('floor-1-snap', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 RATESNAP',
      [('RAM:perf-22k.wav', 50, 'a')], 'one stream with RATESNAP'),
+    # AIFF is big-endian, as the Amiga is: the player does no conversion, so
+    # these measure the server (the WAV scenarios include the WAV's byte swap).
+    ('floor-1-aiff', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
+     [('RAM:perf-22k.aiff', 50, 'a')], 'one stream from an AIFF: the server alone'),
+    ('floor-2-aiff', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
+     [('RAM:perf-22k.aiff', 50, 'a'), ('RAM:perf-22k-b.aiff', 80, 'b')],
+     'the floor target, from AIFFs, exact resampling'),
+    ('floor-1-aiff-snap', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 RATESNAP',
+     [('RAM:perf-22k.aiff', 50, 'a')], 'one AIFF stream, RATESNAP'),
+    ('floor-2-aiff-snap', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 RATESNAP',
+     [('RAM:perf-22k.aiff', 50, 'a'), ('RAM:perf-22k-b.aiff', 80, 'b')],
+     'the floor target, from AIFFs, RATESNAP'),
     ('floor-2-q10', 'bench-020', 'OUTPUT=paula MODE=8',
      [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')],
      'the floor scenario with the default 10 ms quanta'),

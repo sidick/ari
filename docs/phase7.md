@@ -643,3 +643,44 @@ Not done: packing the four bytes of a block into one longword store for chip
 RAM (saves the chip waits of three of four stores, about 5,000 cycles a pass,
 at a cost of about as many instructions assembling it).
 
+### 7. The clients: little-endian words in assembler, and AIFF
+
+`AriPlay`'s `ari_audio_read` was 14% of the machine a stream (the baseline
+profile): a C loop turning each little-endian WAV word into a native one.
+`ari_le16_decode` (`core/src/swap.c`) does two words a longword in assembler
+on m68k (C elsewhere); `test_audiofile` compares it with the byte formula at
+every length to 69 and both word alignments, on host and on volamos's three
+CPUs.
+
+Simon's suggestion: measure the server with audio in the Amiga's own byte
+order. The reader gained **AIFF** (`FORM AIFF`: `COMM` with the 80-bit
+extended rate, `SSND` with its offset; 8- and 16-bit signed big-endian, mono
+or stereo; refused: AIFC, other depths, more than two channels). On m68k its
+samples are read straight into the ring with no conversion. `scripts/perf`
+writes the floor's two tones as AIFFs and has `floor-1-aiff`, `floor-2-aiff`
+and `-snap` scenarios.
+
+Floor scenario (Copperline, 20 ms quanta, assembler throughout), server mix
+and whole-machine CPU busy:
+
+| | exact, server (machine) | RATESNAP, server (machine) |
+| --- | ---: | ---: |
+| one stream, AIFF | 58.0% (79%) | 36.8% (55%) |
+| two streams, AIFF | 60.3% (92%), degraded | 57.4% (88%), not degraded |
+
+The server's marginal cost for a second direct stream is 20.6 points, not the
+16 I had estimated from `volamos` (the 68020's chip RAM contention and the
+interrupts that land inside a pass are in Copperline's wall clock and not in
+volamos's model), so **the floor target (two streams in half the CPU) is not
+met: 57.4% with RATESNAP, 7 points over.** One stream with RATESNAP is met
+(36.8%). With the clients' conversion gone and no underruns the machine is
+still 88% busy with two streams: the rest (about 30%) is the clients'
+`Read()` through the RAM: handler and the OS, outside ARI.
+
+What remains, all bit-identical but small: the first-stream store variant (the
+accumulator clear and a load a sample, about 6,000 cycles a pass, 2 points),
+packed chip stores (about 5,000, uncertain), and, if Simon agrees, a meter
+stride of 8 (about 8,000, 3 points, changes the meter values). Together
+about 7 points, which is the gap: the target is borderline reachable and
+not without the meter change.
+

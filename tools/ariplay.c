@@ -5,7 +5,7 @@
 /*
  * AriPlay FILE/A,GAIN/N,NAME/K,OUTPUT/N,LOOP/S
  *
- * Plays a WAV or IFF 8SVX file through the ARI server. GAIN is a
+ * Plays a WAV, IFF 8SVX or AIFF file through the ARI server. GAIN is a
  * percentage (100 = as recorded, with an 8SVX file's own volume applied);
  * OUTPUT is an output ID (AriCtl LIST), default the default output. Writes
  * straight into the stream's ring, then drains; Ctrl-C stops at once.
@@ -174,7 +174,7 @@ int main(void)
     ferr = ari_audio_open(&rd, &info);
     if (ferr) {
         Printf((STRPTR)"AriPlay: %s: %s\n", args[ARG_FILE],
-               (ULONG)(ferr == ARI_AF_EUNKNOWN ? "not a WAV or 8SVX file"
+               (ULONG)(ferr == ARI_AF_EUNKNOWN ? "not a WAV, 8SVX or AIFF file"
                        : ferr == ARI_AF_EFORMAT ? "a format AriPlay does not play"
                        : "read error or file cut short"));
         goto done;

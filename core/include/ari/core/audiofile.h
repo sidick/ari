@@ -6,7 +6,7 @@
 #define ARI_CORE_AUDIOFILE_H
 
 /*
- * Sound file readers (WAV PCM and IFF 8SVX) and a WAV header writer, for
+ * Sound file readers (WAV PCM, IFF 8SVX and AIFF) and a WAV header writer, for
  * the play tool and the file output. Byte-level and endian-neutral; file
  * access goes through the caller's read and seek callbacks.
  *
@@ -15,6 +15,8 @@
  * 8SVX: uncompressed, mono or stereo (CHAN 6, the left channel's samples
  * then the right's in BODY); with several octaves only the first is read,
  * one-shot and repeat parts together.
+ * AIFF: PCM, 8-bit or 16-bit signed big-endian, mono or stereo, the Amiga's
+ * own byte order: on a big-endian machine the samples are used as they lie.
  */
 
 #include <stdint.h>
@@ -29,11 +31,12 @@ struct ari_reader {
 
 #define ARI_AF_WAV   1
 #define ARI_AF_8SVX  2
+#define ARI_AF_AIFF  3
 
 /* Results: 0, or one of these. */
 #define ARI_AF_EREAD     (-1)   /* read or seek failed, or the file is short */
-#define ARI_AF_EUNKNOWN  (-2)   /* neither WAV nor 8SVX */
-#define ARI_AF_EFORMAT   (-3)   /* a WAV or 8SVX this reader does not take */
+#define ARI_AF_EUNKNOWN  (-2)   /* none of WAV, 8SVX and AIFF */
+#define ARI_AF_EFORMAT   (-3)   /* a file of those this reader does not take */
 
 struct ari_audio_info {
     uint32_t container;         /* ARI_AF_ */
@@ -47,6 +50,7 @@ struct ari_audio_info {
     uint8_t planar;             /* 8SVX stereo */
     uint8_t unsigned8;          /* WAV 8-bit */
     uint8_t little16;           /* WAV 16-bit */
+    uint8_t big16;              /* AIFF 16-bit */
 };
 
 /* Read the header from offset 0 and fill info. */
