@@ -22,6 +22,8 @@
 /* n frames, 0 to 65535 (a longer block goes in pieces: see the wrappers). */
 void ari_out_s16_asm(int16_t *dst, const int32_t *acc, uint32_t n);
 void ari_out_s8_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n);
+void ari_peak_acc_asm(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
+void ari_peak_s16_stereo_asm(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_mix_s16_stereo_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr, uint32_t n);
 uint32_t ari_mix_s16_stereo_linear_asm(int32_t *acc, const int16_t *base, uint32_t frac,
                                        uint32_t step, int32_t gl, int32_t gr, uint32_t n);
@@ -330,9 +332,123 @@ static void out_s8_m68020(int8_t *left, int8_t *right, const int32_t *acc, uint3
     }
 }
 
+/* The meters' scans. |x >> 12| rises as x rises above 0 and as it falls
+ * below it, so the loops keep only each channel's greatest and least raw
+ * value (a compare and a not-taken branch each in the usual case, the new
+ * extreme set out of line) and shift once at the end. */
+__asm__(
+    "       .text\n"
+    "       .even\n"
+    "       .globl  _ari_peak_acc_asm\n"
+    "_ari_peak_acc_asm:\n"
+    "       movem.l d2-d5,-(sp)\n"
+    "       move.l  20(sp),a0\n"                /* acc */
+    "       move.l  24(sp),d1\n"                /* frames */
+    "       moveq   #0,d2\n"                    /* left greatest, least */
+    "       moveq   #0,d3\n"
+    "       moveq   #0,d4\n"                    /* right */
+    "       moveq   #0,d5\n"
+    "       addq.l  #3,d1\n"
+    "       lsr.l   #2,d1\n"                    /* the frames looked at */
+    "       beq.s   9f\n"
+    "1:     move.l  (a0),d0\n"
+    "       cmp.l   d2,d0\n"
+    "       bgt.s   5f\n"
+    "       cmp.l   d3,d0\n"
+    "       blt.s   6f\n"
+    "2:     move.l  4(a0),d0\n"
+    "       cmp.l   d4,d0\n"
+    "       bgt.s   7f\n"
+    "       cmp.l   d5,d0\n"
+    "       blt.s   8f\n"
+    "3:     lea     32(a0),a0\n"
+    "       subq.l  #1,d1\n"
+    "       bne.s   1b\n"
+    "       bra.s   9f\n"
+    "5:     move.l  d0,d2\n"
+    "       bra.s   2b\n"
+    "6:     move.l  d0,d3\n"
+    "       bra.s   2b\n"
+    "7:     move.l  d0,d4\n"
+    "       bra.s   3b\n"
+    "8:     move.l  d0,d5\n"
+    "       bra.s   3b\n"
+    "9:     moveq   #12,d0\n"
+    "       asr.l   d0,d2\n"
+    "       asr.l   d0,d3\n"
+    "       neg.l   d3\n"
+    "       cmp.l   d3,d2\n"
+    "       bge.s   10f\n"
+    "       move.l  d3,d2\n"
+    "10:    asr.l   d0,d4\n"
+    "       asr.l   d0,d5\n"
+    "       neg.l   d5\n"
+    "       cmp.l   d5,d4\n"
+    "       bge.s   11f\n"
+    "       move.l  d5,d4\n"
+    "11:    move.l  28(sp),a0\n"
+    "       move.l  d2,(a0)\n"
+    "       move.l  32(sp),a0\n"
+    "       move.l  d4,(a0)\n"
+    "       movem.l (sp)+,d2-d5\n"
+    "       rts\n"
+    "       .even\n"
+    "       .globl  _ari_peak_s16_stereo_asm\n"
+    "_ari_peak_s16_stereo_asm:\n"
+    "       movem.l d2-d5,-(sp)\n"
+    "       move.l  20(sp),a0\n"                /* the frames */
+    "       move.l  24(sp),d1\n"
+    "       moveq   #0,d2\n"
+    "       moveq   #0,d3\n"
+    "       moveq   #0,d4\n"
+    "       moveq   #0,d5\n"
+    "       addq.l  #3,d1\n"
+    "       lsr.l   #2,d1\n"
+    "       beq.s   9f\n"
+    "1:     move.w  (a0),d0\n"
+    "       cmp.w   d2,d0\n"
+    "       bgt.s   5f\n"
+    "       cmp.w   d3,d0\n"
+    "       blt.s   6f\n"
+    "2:     move.w  2(a0),d0\n"
+    "       cmp.w   d4,d0\n"
+    "       bgt.s   7f\n"
+    "       cmp.w   d5,d0\n"
+    "       blt.s   8f\n"
+    "3:     lea     16(a0),a0\n"
+    "       subq.l  #1,d1\n"
+    "       bne.s   1b\n"
+    "       bra.s   9f\n"
+    "5:     move.w  d0,d2\n"
+    "       bra.s   2b\n"
+    "6:     move.w  d0,d3\n"
+    "       bra.s   2b\n"
+    "7:     move.w  d0,d4\n"
+    "       bra.s   3b\n"
+    "8:     move.w  d0,d5\n"
+    "       bra.s   3b\n"
+    "9:     ext.l   d2\n"
+    "       ext.l   d3\n"
+    "       neg.l   d3\n"
+    "       cmp.l   d3,d2\n"
+    "       bge.s   10f\n"
+    "       move.l  d3,d2\n"
+    "10:    ext.l   d4\n"
+    "       ext.l   d5\n"
+    "       neg.l   d5\n"
+    "       cmp.l   d5,d4\n"
+    "       bge.s   11f\n"
+    "       move.l  d5,d4\n"
+    "11:    move.l  28(sp),a0\n"
+    "       move.l  d2,(a0)\n"
+    "       move.l  32(sp),a0\n"
+    "       move.l  d4,(a0)\n"
+    "       movem.l (sp)+,d2-d5\n"
+    "       rts\n");
+
 /* By field name, so that a field added to the struct cannot shift the
- * others; tests/test_mix_m68020.c checks every field but the two that
- * differ against the C table. */
+ * others; tests/test_mix_m68020.c checks every field but those in
+ * assembler against the C table. */
 const struct ari_mix_ops ari_mix_ops_m68020 = {
     .version = ARI_MIX_OPS_VERSION,
     .mix_s16_stereo = mix_s16_stereo_m68020,
@@ -351,6 +467,8 @@ const struct ari_mix_ops ari_mix_ops_m68020 = {
     .mix_s8_stereo_nearest = ari_mix_s8_stereo_nearest,
     .mix_s8_mono_nearest = ari_mix_s8_mono_nearest,
     .out_paula14_cal = ari_out_paula14_cal,
+    .peak_acc = ari_peak_acc_asm,
+    .peak_s16_stereo = ari_peak_s16_stereo_asm,
 };
 
 #endif /* __m68k__ */

@@ -71,12 +71,41 @@ static void test_table(void)
     CHECK(t.out_s16 != c->out_s16 && t.out_s8 != c->out_s8);
     CHECK(t.mix_s16_stereo != c->mix_s16_stereo);
     CHECK(t.mix_s16_stereo_linear != c->mix_s16_stereo_linear);
+    CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
+    t.peak_acc = c->peak_acc;
+    t.peak_s16_stereo = c->peak_s16_stereo;
     t.out_s16 = c->out_s16;
     t.out_s8 = c->out_s8;
     t.mix_s16_stereo = c->mix_s16_stereo;
     t.mix_s16_stereo_linear = c->mix_s16_stereo_linear;
     CHECK(memcmp(&t, c, sizeof(t)) == 0);
     CHECK(ARI_MIX_OPS_BEST == a);
+}
+
+/* The meters' scans: every length (the stride rounds up), random and
+ * extreme data, and the outputs are set, not maximised. */
+static void test_peaks(void)
+{
+    enum { PEAK_MAXN = 4300 };
+    static int16_t src[2 * PEAK_MAXN];
+    static int32_t pacc[2 * PEAK_MAXN];
+    uint32_t n, rep, i;
+
+    for (rep = 0; rep < 40; rep++)
+        for (n = 0; n < 4200; n += n < 48 ? 1 : 97) {
+            uint32_t cl = 7, cr = 7, al = 9, ar = 9;
+
+            for (i = 0; i < 2 * n + 8; i++) {
+                pacc[i] = sample();
+                src[i] = (int16_t)(rnd() % 5 == 0 ? (rnd() & 1 ? -32768 : 32767) : (int32_t)rnd());
+            }
+            ari_peak_acc(pacc, n, &cl, &cr);
+            ari_mix_ops_m68020.peak_acc(pacc, n, &al, &ar);
+            CHECK(cl == al && cr == ar);
+            ari_peak_s16_stereo(src, n, &cl, &cr);
+            ari_mix_ops_m68020.peak_s16_stereo(src, n, &al, &ar);
+            CHECK(cl == al && cr == ar);
+        }
 }
 
 static void test_out_s16(void)
@@ -304,6 +333,7 @@ int main(void)
     test_mix_s16_stereo();
     test_mix_s16_stereo_linear();
     test_mix_long_blocks();
+    test_peaks();
     test_out_s16();
     test_out_s8();
     test_out_s8_dither();

@@ -587,3 +587,30 @@ player, not a server cost. Tests: `test_ratesnap` (engine: default exact,
 live on and off, moves between outputs, a stream 2% away never snaps) and
 `test_ratesnap_pref`; `itest`, `paulatest`, `devtest` unchanged.
 
+### 5. The meters' scans in assembler
+
+Measured by turning the scans off (stride 100,000): the two meter scans (the
+accumulator's and a 16-bit stereo source's, every fourth frame) cost 20,600
+cycles a pass, 17% of an engine pass at the output's own rate, in C. They are
+now ops-table entries (`peak_acc`, `peak_s16_stereo`, ops version 4; the C
+the reference) in assembler. `|x >> 12|` rises with x above zero and falls
+with it below, so a loop keeps only each channel's greatest and least raw
+value (two compares and not-taken branches a channel, a new extreme set out
+of line) and shifts once at the end: bit-identical, and the test compares
+random and extreme data at every length from 0 to 47 and then to 4,200
+(`test_peaks`; a deliberate wrong-register fault fails thousands of checks,
+two others fail `test_engine` and `test_mix_m68020`). Other source formats
+keep the C scan.
+
+Engine pass, 68020/14.19, chip waits: 36.74M -> 35.36M cycles over 300
+passes, -4,600 a pass (3.8%): each scan is now about 8,100 cycles, which is
+the model's price of the two compares and branches (73 cycles an iteration)
+more than the arithmetic. Floor scenario (Copperline): one stream 61.0% ->
+59.2% exact, 40.4% -> 38.6% with RATESNAP.
+
+Tried and dropped: clearing the accumulator with a 13-register `movem`
+instead of `memset` saved 900 cycles a pass of 5,900 (under 1%); not worth
+the assembler. The clear can go entirely if the first stream's mix writes the
+accumulator instead of adding to it, which changes the mix loops' contract
+(a "store" variant of each): recorded as a lead.
+

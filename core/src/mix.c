@@ -337,6 +337,39 @@ void ari_out_paula14_cal(int8_t *left_hi, int8_t *left_lo,
     }
 }
 
+void ari_peak_acc(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr)
+{
+    uint32_t l = 0, r = 0, i;
+
+    for (i = 0; i < frames; i += ARI_METER_STRIDE) {
+        int32_t a = acc[2 * i] >> ARI_MIX_SHIFT, b = acc[2 * i + 1] >> ARI_MIX_SHIFT;
+        uint32_t al = (uint32_t)(a < 0 ? -a : a), ar = (uint32_t)(b < 0 ? -b : b);
+
+        if (al > l)
+            l = al;
+        if (ar > r)
+            r = ar;
+    }
+    *pl = l;
+    *pr = r;
+}
+
+void ari_peak_s16_stereo(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr)
+{
+    uint32_t l = 0, r = 0, i, a;
+
+    for (i = 0; i < frames; i += ARI_METER_STRIDE) {
+        a = (uint32_t)(p[2 * i] < 0 ? -p[2 * i] : p[2 * i]);
+        if (a > l)
+            l = a;
+        a = (uint32_t)(p[2 * i + 1] < 0 ? -p[2 * i + 1] : p[2 * i + 1]);
+        if (a > r)
+            r = a;
+    }
+    *pl = l;
+    *pr = r;
+}
+
 const struct ari_mix_ops ari_mix_ops_c = {
     ARI_MIX_OPS_VERSION,
     ari_mix_s16_stereo,
@@ -355,4 +388,6 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_mix_s8_stereo_nearest,
     ari_mix_s8_mono_nearest,
     ari_out_paula14_cal,
+    ari_peak_acc,
+    ari_peak_s16_stereo,
 };

@@ -114,8 +114,48 @@ static void test_out_paula14(void)
     CHECK(memcmp(rl, vec_out_p14_rl, sizeof(rl)) == 0);
 }
 
+/* The meters' scans, C against hand-worked values: every fourth frame
+ * only (the loud frames here sit off the stride and must be missed), the
+ * accumulator's as |x >> 12|, the source's as |x| with -32768 -> 32768. */
+static void test_peaks(void)
+{
+    static int16_t src[2 * 13];
+    static int32_t acc[2 * 13];
+    uint32_t l = 99, r = 99, i;
+
+    memset(src, 0, sizeof(src));
+    memset(acc, 0, sizeof(acc));
+    ari_peak_s16_stereo(src, 0, &l, &r);
+    CHECK(l == 0 && r == 0);                    /* set, not maximised */
+    src[2 * 0] = -32768;  src[2 * 0 + 1] = 5;   /* frame 0: looked at */
+    src[2 * 4] = 100;     src[2 * 4 + 1] = -300;
+    src[2 * 8] = 32767;   src[2 * 8 + 1] = -7;
+    src[2 * 1] = 30000;   src[2 * 1 + 1] = 30000;   /* off the stride */
+    src[2 * 12] = -1;     src[2 * 12 + 1] = 32000;  /* frame 12: looked at */
+    ari_peak_s16_stereo(src, 13, &l, &r);
+    CHECK(l == 32768 && r == 32000);
+    ari_peak_s16_stereo(src, 12, &l, &r);       /* frame 12 is out */
+    CHECK(l == 32768 && r == 300);
+    ari_peak_s16_stereo(src + 2, 4, &l, &r);    /* from frame 1: looks at 1 only */
+    CHECK(l == 30000 && r == 30000);
+
+    acc[2 * 0] = 4095;    acc[2 * 0 + 1] = -1;      /* 0 and |-1| = 1 */
+    acc[2 * 4] = -4096;   acc[2 * 4 + 1] = 8191;    /* 1 and 1 */
+    acc[2 * 8] = -(3 << 12) - 1;                    /* >>12 = -4 */
+    acc[2 * 8 + 1] = 5 << 12;
+    acc[2 * 2] = 1 << 30;                           /* off the stride */
+    ari_peak_acc(acc, 12, &l, &r);
+    CHECK(l == 4 && r == 5);
+    for (i = 0; i < 26; i++)
+        acc[i] = 0;
+    acc[0] = INT32_MIN;
+    ari_peak_acc(acc, 1, &l, &r);
+    CHECK(l == (1u << 19) && r == 0);
+}
+
 int main(void)
 {
+    test_peaks();
     test_mix_cases();
     test_mix_accumulates();
     test_ops_table();

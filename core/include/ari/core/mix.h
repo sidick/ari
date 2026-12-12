@@ -107,9 +107,19 @@ struct ari_mix_ops {
     void (*out_paula14_cal)(int8_t *, int8_t *, int8_t *, int8_t *,
                             const int32_t *, uint32_t, const uint16_t *,
                             const uint16_t *);
+    /* Version 4: the meters. Peak per channel of every ARI_METER_STRIDE-th
+     * frame, as |x >> ARI_MIX_SHIFT| of the accumulator, and |x| of 16-bit
+     * stereo source frames; *pl and *pr are set (not maximised). */
+    void (*peak_acc)(const int32_t *, uint32_t, uint32_t *, uint32_t *);
+    void (*peak_s16_stereo)(const int16_t *, uint32_t, uint32_t *, uint32_t *);
 };
 
-#define ARI_MIX_OPS_VERSION 3
+#define ARI_METER_STRIDE 4
+
+#define ARI_MIX_OPS_VERSION 4
+
+void ari_peak_acc(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
+void ari_peak_s16_stereo(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
 
 /* The portable C implementation. */
 extern const struct ari_mix_ops ari_mix_ops_c;

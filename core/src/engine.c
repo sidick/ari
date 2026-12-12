@@ -163,7 +163,7 @@ static uint32_t scaled_peak(uint32_t peak, int16_t gain)
 
 /* The meters look at every METER_STRIDE-th frame: enough for a level
  * display, at a quarter of the cost of a full scan in every pass. */
-#define METER_STRIDE 4
+#define METER_STRIDE ARI_METER_STRIDE
 
 /* Peak of `frames` source frames, per channel, at 16-bit scale. */
 static void source_peak(const void *data, uint32_t format, uint32_t frames,
@@ -190,17 +190,13 @@ static void source_peak(const void *data, uint32_t format, uint32_t frames,
     } else {
         const int16_t *p = data;
 
-        if (is_stereo(format))
-            for (i = 0; i < frames; i += METER_STRIDE) {
-                if ((a = ABS(p[2 * i])) > l)
-                    l = a;
-                if ((a = ABS(p[2 * i + 1])) > r)
-                    r = a;
-            }
-        else
-            for (i = 0; i < frames; i += METER_STRIDE)
-                if ((a = ABS(p[i])) > l)
-                    l = a;
+        if (is_stereo(format)) {
+            ari_peak_s16_stereo(p, frames, pl, pr);
+            return;
+        }
+        for (i = 0; i < frames; i += METER_STRIDE)
+            if ((a = ABS(p[i])) > l)
+                l = a;
     }
     *pl = l;
     *pr = is_stereo(format) ? r : l;
@@ -695,8 +691,12 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
         if (avail < need)
             used = avail;               /* the drain tail is used up */
         pl = pr = 0;
-        if (gl || gr)                   /* silent streams' meters just fall */
-            source_peak(data, s->format, used, &pl, &pr);
+        if (gl || gr) {                 /* silent streams' meters just fall */
+            if (s->format == ARI_FMT_S16_STEREO)
+                e->mix->peak_s16_stereo((const int16_t *)data, used, &pl, &pr);
+            else
+                source_peak(data, s->format, used, &pl, &pr);
+        }
         s->peak_l = meter(s->peak_l, scaled_peak(pl, gl), s->out->meter_k);
         s->peak_r = meter(s->peak_r, scaled_peak(pr, gr), s->out->meter_k);
         s->frac = src.pos & 0xffff;
@@ -791,15 +791,7 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         for (i = 0; i < q * 2; i++)
             acc[i] = master(acc[i], g);
     }
-    for (i = 0; i < q; i += METER_STRIDE) {
-        int32_t l = acc[2 * i] >> ARI_MIX_SHIFT, r = acc[2 * i + 1] >> ARI_MIX_SHIFT;
-        uint32_t al = (uint32_t)(l < 0 ? -l : l), ar = (uint32_t)(r < 0 ? -r : r);
-
-        if (al > pl)
-            pl = al;
-        if (ar > pr)
-            pr = ar;
-    }
+    e->mix->peak_acc(acc, q, &pl, &pr);
     o->peak_l = meter(o->peak_l, pl, o->meter_k);
     o->peak_r = meter(o->peak_r, pr, o->meter_k);
 

@@ -119,3 +119,11 @@ with `mixbench` or `enginebench`, before and after.
   Paula output that is really 22,030 Hz is resampled, at three times the
   cost of the direct loop (`phase7.md`, "What the floor scenario is really
   running"). Rate snapping within a small tolerance is Simon's decision.
+- **Store, not add, for the first stream:** the accumulator is cleared (5,900
+  cycles a pass of 441 frames, `memset`) and then each stream adds to it. A
+  first-stream "store" variant of each mix loop removes the clear and one
+  load a sample; the `movem` clear alone saved under 1% (`phase7.md`, 5).
+- **Meter scans are 16,000 cycles a pass** even in assembler (stride 4). A
+  stride of 8, or scanning one pass in two, would halve it but changes the
+  meter values (visible in `AriCtl LIST` and AriMixer): Simon's call.
+
