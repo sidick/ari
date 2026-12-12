@@ -114,4 +114,13 @@ struct ari_mix_ops {
 /* The portable C implementation. */
 extern const struct ari_mix_ops ari_mix_ops_c;
 
+#ifdef __m68k__
+/* 68020 assembler where it is faster (core/src/mix_m68020.c), the C
+ * routines elsewhere; bit-identical to ari_mix_ops_c. */
+extern const struct ari_mix_ops ari_mix_ops_m68020;
+#define ARI_MIX_OPS_BEST (&ari_mix_ops_m68020)
+#else
+#define ARI_MIX_OPS_BEST (&ari_mix_ops_c)
+#endif
+
 #endif

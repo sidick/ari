@@ -99,3 +99,15 @@ with `mixbench` or `enginebench`, before and after.
   normal mode; the server's overload policy dropping the quietest stream
   rather than the newest.
 
+
+- **The 8-bit output with dither is still C** (`ari_out_s8` with a dither
+  state): the assembler stage covers the non-dither path only, so
+  `DITHER YES` on Paula gets none of the output-stage gain
+  (`phase7.md`, "Tuning log" 1). The xorshift step and the two noise values
+  a frame are the cost to take out.
+- **`bench/mixbench`, `bench/chmixbench` and `proto/ahicost` still run the
+  C table** (`ari_mix_ops_c`), while the server, engine and `ahi.device`
+  run `ARI_MIX_OPS_BEST`: the tuning gains show in `enginebench`, not in
+  those until they take the table as an argument. Do it with the first
+  mix-loop routine.
+\n

@@ -22,6 +22,11 @@ ari_add_test(paula)
 ari_add_test(ahimode)
 ari_add_test(prefs)
 
+# The 68020 assembler against the C, on the m68k only.
+if(AMIGA)
+    ari_add_test(mix_m68020)
+endif()
+
 # mix_vectors.h is checked in; fail if it no longer matches its generator.
 if(NOT AMIGA)
     find_package(Python3 COMPONENTS Interpreter)

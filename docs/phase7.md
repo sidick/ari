@@ -447,3 +447,49 @@ loop's bus share is 4.4 of 12.8).
   could take the card driver's and the handlers' names once their
   seglists are found).
 - The pre-release check of the floor figures on a real A1200.
+
+## Tuning log
+
+Each change: what, bit-identical to what, the gates it passed, and the
+figures before and after (volamos cycles per 441-frame pass of
+`bench/enginebench`, one 22,050 Hz stream; and the floor scenario in
+Copperline with one stream at 20 ms quanta, server mix share, with only that
+change between the two runs).
+
+### 1. The output stages in 68020 assembler (`core/src/mix_m68020.c`)
+
+`ari_out_s16` and `ari_out_s8` (without dither) as hand-written 68020
+routines behind a new `ari_mix_ops_m68020` table, which is the C table with
+those two entries replaced; the engine, the server and `ahi.device` take it
+on the m68k (`ARI_MIX_OPS_BEST`). The 8-bit one uses clip16(acc >> 12) >> 8
+== clamp(acc >> 20): the accumulator's high word shifted by four, a byte if
+its low byte sign-extended is itself. The 16-bit one packs a stereo frame
+into one longword store. The compiled C was about seven instructions a
+sample with two compare-and-branch pairs and a bit-field extract.
+
+Gates: `tests/test_mix_m68020.c` compares both with the C routines byte for
+byte, for random and boundary accumulators (the clip boundaries and their
+neighbours), lengths 0 to 1,023, destinations at every alignment, with guard
+bytes (and with dither the C routine runs, with the same state), on volamos's
+68020, 68030 and 68060; it was checked to fail for three deliberate faults in
+the assembler. `test_engine` runs through the assembler on the m68k; blocks over 65,535
+frames (which the wrappers take in pieces) are tested too. The assembler
+and its test are m68k-only, so `ctest --preset host` does not run them:
+`scripts/amiga-test` does, and should be run on 68020, 68030 and 68060
+(`ARI_TEST_CPU`).
+`itest` (the WAV from the file output byte for byte), `paulatest`,
+`devtest` and `mixertest` pass.
+
+| Figure | Before | After |
+| --- | ---: | ---: |
+| enginebench s8, 68020/14.19 flat (cycles a pass; share of the CPU) | 115,478 (40.7%) | 100,188 (35.3%) |
+| enginebench s8, 68020 with chip-RAM waits | 141,483 (49.9%) | 126,251 (44.5%) |
+| enginebench s16, flat | 109,662 (38.6%) | 97,509 (34.4%) |
+| enginebench s16, with chip-RAM waits | 135,607 (47.8%) | 123,093 (43.4%) |
+| Floor, one stream, Copperline: server mix share | 46.3% | 41.5% |
+| Floor, one stream: the machine busy | 80.7% | 75.4% |
+
+The 8-bit stage is about 37% faster (some 17 cycles a sample). Next on the
+profile: the nearest-frame mix loop, the engine's per-pass code and the
+accumulator clear.
+

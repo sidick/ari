@@ -272,7 +272,7 @@ void ari_engine_init(struct ari_engine *e, const struct ari_core_ops *ops)
 {
     memset(e, 0, sizeof(*e));
     e->ops = ops;
-    e->mix = &ari_mix_ops_c;
+    e->mix = ARI_MIX_OPS_BEST;
     e->next_id = 1;
 }
 

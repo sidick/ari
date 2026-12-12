@@ -12,6 +12,7 @@ add_library(ari_core STATIC
     src/chmix.c
     src/engine.c
     src/mix.c
+    src/mix_m68020.c
     src/overload.c
     src/paula.c
     src/prefs.c

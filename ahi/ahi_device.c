@@ -736,7 +736,7 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     a->pub.ahiac_UserData = user;
     InitSemaphore(&a->lock);
     set_name(a->name);
-    if (ari_chmix_init(&a->cm, &ari_mix_ops_c, a->mixfreq, 4096, CHANNELS(a), a->nchannels,
+    if (ari_chmix_init(&a->cm, ARI_MIX_OPS_BEST, a->mixfreq, 4096, CHANNELS(a), a->nchannels,
                        SOUNDS(a), a->nsounds)) {
         FreeVec(a);
         return NULL;
@@ -1955,7 +1955,7 @@ static int unit_open(struct IORequest *io, ULONG unit)
         o->fsize = mode->stereo ? 4 : 2;
         memcpy(o->output, up.output, sizeof(o->output));
         /* Each write is scaled by 1/channels of the unit, as stock AHI does. */
-        if (ari_chmix_init(&o->cm, &ari_mix_ops_c, o->rate, 4096 / up.channels, o->ch, VOICES,
+        if (ari_chmix_init(&o->cm, ARI_MIX_OPS_BEST, o->rate, 4096 / up.channels, o->ch, VOICES,
                            o->snd, 2 * VOICES)) {
             FreeVec(o);
             return 0;
