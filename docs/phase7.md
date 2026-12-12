@@ -614,3 +614,32 @@ the assembler. The clear can go entirely if the first stream's mix writes the
 accumulator instead of adding to it, which changes the mix loops' contract
 (a "store" variant of each): recorded as a lead.
 
+### 6. The 8-bit output stage, a block at a time
+
+`ari_out_s8` (Paula's 8-bit output and the floor's) was 35 cycles a sample
+with a clamp test on each. Now four frames at a time: each value is biased by
+2^27 and the eight ORed together, so one compare says whether any is outside
+the 8-bit range (a biased value is below 2^28 exactly when it is in range); the
+byte is then bits 27..20 of the biased value, with its top bit flipped
+(`eor.b #0x80`). A block with a sample out of range is rewound and done by the
+old exact per-sample code, as are the frames over after the last block, so
+the output is bit-identical (the dither path is still C). 11.43M -> 9.10M
+cycles over 300 passes of `enginebench` (68020/14.19, chip waits): -20% of the
+stage, -7,800 cycles a pass. Four deliberate faults (the rewind distance, the
+bias, the range limit, the sign flip) each fail `test_mix_m68020`.
+
+Floor scenario (Copperline), one stream: 59.2% -> 57.7% exact, 38.6% -> 36.7%
+with RATESNAP.
+
+The boundaries a biased range check can get wrong (2^27 - 1, 2^27, -2^27,
+-2^27 - 1, and the int32 extremes where the bias wraps) are in
+`test_mix_m68020`'s edge table, with random jitter, mixed into blocks of
+in-range samples. Cost of clipping: a block with a sample out of range pays
+the fast pass and then the exact one (about 1.8x the old per-sample time for
+that block), so a mix that clips on most blocks is slower than before, not
+faster; the output is exact either way. Normal levels do not clip.
+
+Not done: packing the four bytes of a block into one longword store for chip
+RAM (saves the chip waits of three of four stores, about 5,000 cycles a pass,
+at a cost of about as many instructions assembling it).
+
