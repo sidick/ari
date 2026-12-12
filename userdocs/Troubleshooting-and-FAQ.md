@@ -144,6 +144,17 @@ Streams cannot be sent to it. Fix the setting and restart the server.
   ignored` when it reads the file. Start the server from a Shell to see
   it.
 
+## Slow machines
+
+ARI is built for a 68020 and up. A stock A1200 (68EC020, 14 MHz) plays one
+stream of 22,050 Hz stereo comfortably, and two in about half its CPU with
+`RATESNAP YES` (see [Settings Reference](Settings-Reference.md)); with
+`RATESNAP` off, Paula's 22,030 Hz means a 22,050 Hz stream is resampled and
+costs about twice as much. Anything faster, even a modest accelerator, has
+plenty to spare. Use `RATE 22050`, a 20 ms `QUANTUM` and Paula's 8-bit
+`MODE 8` on a stock machine; files in the Amiga's own byte order (AIFF) cost
+the player less than WAV.
+
 ## Overload and priorities
 
 Mixing takes CPU in proportion to the number of streams, their rates and

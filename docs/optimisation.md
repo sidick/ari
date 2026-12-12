@@ -126,4 +126,9 @@ with `mixbench` or `enginebench`, before and after.
 - **Meter scans are 16,000 cycles a pass** even in assembler (stride 4). A
   stride of 8, or scanning one pass in two, would halve it but changes the
   meter values (visible in `AriCtl LIST` and AriMixer): Simon's call.
+- **Cut-down routines for slow machines (Simon's idea):** reduced-quality
+  loops chosen by a setting or by the overload ladder, as `RATESNAP` and the
+  nearest-frame loop already are: 8-bit-precision interpolation, skipping the
+  gain multiply for unity-gain streams. They change samples, so Simon decides;
+  not needed for the floor target (`phase7.md`, "Result").
 

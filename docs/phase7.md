@@ -1,14 +1,13 @@
 # Phase 7: tuning
 
-Status: the baseline is taken but for the parts listed under "Not done"
-(Dec 2026). The first draft of this file was written by the coordinator
-from the files an interrupted measuring run left in `build/perf/`; the
-worker has since checked those figures, taken the server-CPU scenarios,
-the profiles and the timing check, and extended it. Everything here is
-from `scripts/perf` (the figures live in `build/perf/*.json`, not in the
-repository) on the Release build (`-O3`) of commit `afd6b34` plus the
+Status (Dec 2026): the baseline was taken (below, from commit `afd6b34`);
+the tuning is done to where it stops paying, and its log and the result
+against the floor target are at the end ("Tuning log", "Result"). The
+baseline figures are from `scripts/perf` (they live in `build/perf/*.json`,
+not in the repository) on the Release build (`-O3`) of that commit plus the
 measuring additions (`scripts/perf`, `machines/bench-020.toml`,
-`bench/segs.c`), none of it yet reviewed or committed.
+`bench/segs.c`); the tuning figures are from the same script on the commits
+that made each change.
 
 Decisions behind it (`phase0/verdict.md`): the minimum CPU is the 68020; a
 stock A1200 (68EC020 at 14.19 MHz, 2 MB chip RAM, no fast RAM) is the
@@ -714,4 +713,58 @@ machine busy):
 | two streams | 60.0% (92%), degraded | **51.1%** (79%) |
 
 The two-stream target (half the CPU) is 1.1 points off with RATESNAP.
+
+### Packed chip-RAM stores: analysed, not built
+
+Writing the 8-bit stage's four bytes of a block as one longword. On the
+A1200's 16-bit chip bus a byte store is one bus cycle and a longword two, so
+packing saves about two bus cycles for four samples (about 2 cycles a
+sample); assembling the longword (a rotate and a byte move a sample) costs
+about 5. A net loss, so not built. (Analysis, not a measurement.)
+
+## Result
+
+The floor target (a stock A1200: two 16-bit stereo 22,050 Hz streams at
+non-unity gain to Paula 8-bit in 20 ms quanta, the server's mix at most half
+the CPU), measured in Copperline from AIFF files so that the player does no
+conversion, server mix share of the time (whole machine busy in brackets):
+
+| | Baseline | After Phase 7, exact resampling (default) | After, with RATESNAP |
+| --- | ---: | ---: | ---: |
+| one stream | 46-49% (overloaded, degraded) | 52.3% (72%) | **30.6%** (48%) |
+| two streams | saturated, one dropped | 60.0% (92%), degraded | **51.1%** (79%) |
+
+- With `RATESNAP YES` one stream is well inside the target and two streams
+  are 1.1 points over, which is within the measurement's error band (section
+  G: Copperline's chip-RAM timing is approximate): the target is **met to
+  within the measurement** on the floor machine, with the setting on.
+- With the default, exact resampling, the interpolating loop (four 28-cycle
+  multiplies a frame a stream) sets a floor that two streams cannot get under
+  half the CPU on a 14 MHz 68020: the server degrades the streams to
+  nearest-frame under overload, as designed. One stream is a little over half.
+  This was Simon's decision (`RATESNAP` off by default, as AHI's
+  `AHIpaulaFakeMixFreq` is) and can be revisited.
+- Any 68030 or better has plenty to spare: the reference machine's figures
+  in the baseline were already comfortable and are lower again.
+
+What was done: the output stages, the 16-bit stereo direct and linear loops,
+the meters' scans and the first-stream store in assembler or restructured
+(bit-identical, gated on the comparison tests); the 8-bit stage a block at a
+time; the WAV word swap and an AIFF reader in the player; and the `RATESNAP`
+setting. The engine's whole pass (441 frames, `enginebench`, 68020/14.19,
+chip waits, `--cache`) is now 94,400 cycles at the output's own rate and
+164,100 interpolating at 22,030 Hz; each change's own before and after is in
+the log above (the early figures there were taken under other `volamos`
+options, so they are not summed here).
+
+What was not done, and why: further tuning of the floor machine. The
+remaining bit-identical items (mono and 8-bit mix loops, the nearest-frame
+loop in assembler, a store variant for them) help tracker and AHI sources
+and overload, not this scenario, and are recorded in `optimisation.md`;
+they are worth doing only when a measurement shows a need. A reduced-quality
+path for slow machines (8-bit interpolation, skipping the gain multiply at
+unity) would change samples and needs Simon's decision; it is not needed for
+the target. Simon's direction: the floor machine is supported where that is
+reasonable, but ARI is not to be shaped around it: faster machines are the
+recommendation.
 

@@ -52,9 +52,11 @@ is written from AHI's autodocs and SDK headers, never from AHI's source. `docs/a
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in
 `library/library.c`, which is built without startup code (no libinit.o).
-Latency and CPU tuning waits until ARI is complete; meanwhile record
-every lead (a regression, a high cost, an idea) in `docs/optimisation.md`
-as it is found.
+CPU tuning (Phase 7) is done to where it stops paying: the floor machine's
+target is met to within the measurement with `RATESNAP` on; record in
+`docs/phase7.md`. Record every further lead (a regression, a high cost, an
+idea) in `docs/optimisation.md` as it is found; do not shape ARI around the
+floor machine beyond that: faster machines are the recommendation.
 The engine's cost per pass: `volamos --cpu 68030 --clock-mhz 50 --cache
 build/amiga/bench/enginebench PASSES [RATE]`; the running server prints its
 mixing time when it quits.
