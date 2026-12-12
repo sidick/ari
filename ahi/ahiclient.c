@@ -931,6 +931,67 @@ static int tone_main(int argc, char **argv)
     return rc;
 }
 
+/* ---- the mode requester ------------------------------------------------ */
+
+/* ahiclient requester [freq] [default] [mono] [init=HEXID]: the requester,
+ * with a rate gadget, the default entry, only mono modes, an entry
+ * selected to begin with; what the user chose is printed. */
+static int requester_cmd(int argc, char **argv)
+{
+    struct MsgPort *port = CreateMsgPort();
+    struct AHIRequest *io = port ? (struct AHIRequest *)CreateIORequest(port, sizeof(*io)) : NULL;
+    struct AHIAudioModeRequester *rq;
+    struct TagItem filter[2];
+    ULONG init = AHI_INVALID_ID;
+    BOOL do_freq = FALSE, do_default = FALSE, mono = FALSE, none = FALSE;
+    int i, rc = RETURN_FAIL;
+
+    for (i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "freq"))
+            do_freq = TRUE;
+        else if (!strcmp(argv[i], "default"))
+            do_default = TRUE;
+        else if (!strcmp(argv[i], "mono"))
+            mono = TRUE;
+        else if (!strcmp(argv[i], "none"))
+            none = TRUE;                /* a filter nothing passes */
+        else if (!strncmp(argv[i], "init=", 5))
+            init = strtoul(argv[i] + 5, NULL, 16);
+    }
+    filter[0].ti_Tag = none ? AHIDB_MaxChannels : AHIDB_Stereo;
+    filter[0].ti_Data = none ? 999 : FALSE;
+    filter[1].ti_Tag = TAG_DONE;
+    if (!io)
+        return RETURN_FAIL;
+    io->ahir_Version = 4;
+    if (OpenDevice((STRPTR)AHINAME, AHI_NO_UNIT, (struct IORequest *)io, 0)) {
+        printf("ahiclient: cannot open ahi.device\n");
+    } else {
+        AHIBase = (struct Library *)io->ahir_Std.io_Device;
+        rq = AHI_AllocAudioRequest(AHIR_TitleText, (ULONG)"ahiclient", AHIR_DoMixFreq, do_freq,
+                                   AHIR_DoDefaultMode, do_default, AHIR_InitialAudioID, init,
+                                   AHIR_UserData, 77, mono || none ? AHIR_FilterTags : TAG_IGNORE,
+                                   (ULONG)filter, TAG_DONE);
+        if (rq) {
+            printf("ahiclient: requester open\n");
+            fflush(stdout);
+            if (AHI_AudioRequest(rq, TAG_DONE))
+                printf("ahiclient: requester chose %08lx rate %lu user %lu\n",
+                       (unsigned long)rq->ahiam_AudioID, (unsigned long)rq->ahiam_MixFreq,
+                       (unsigned long)rq->ahiam_UserData);
+            else
+                printf("ahiclient: requester cancelled, error %ld\n", (long)IoErr());
+            fflush(stdout);
+            AHI_FreeAudioRequest(rq);
+            rc = RETURN_OK;
+        }
+        CloseDevice((struct IORequest *)io);
+    }
+    DeleteIORequest((struct IORequest *)io);
+    DeleteMsgPort(port);
+    return rc;
+}
+
 /* ---- main ---------------------------------------------------------------- */
 
 int main(int argc, char **argv)
@@ -950,6 +1011,8 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "tone") || !strcmp(cmd, "player") || !strcmp(cmd, "sfunc") ||
         !strcmp(cmd, "wtone") || !strcmp(cmd, "wtwo"))
         return tone_main(argc, argv);
+    if (!strcmp(cmd, "requester"))
+        return requester_cmd(argc, argv);
     if (!(argc == 3 && (!strcmp(cmd, "info") || !strcmp(cmd, "devquery"))) &&
         !(argc == 6 && (play || mix2 || !strcmp(cmd, "dev") || !strcmp(cmd, "devabort"))) &&
         !(argc == 5 && marking)) {

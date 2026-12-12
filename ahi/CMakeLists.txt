@@ -11,7 +11,7 @@ target_link_options(ari.audio PRIVATE -nostartfiles)
 target_link_libraries(ari.audio PRIVATE ari_api ari_core)
 
 # DEVS:ahi.device: ARI's own AHI device (docs/phase6.md), in place of AHI's.
-add_executable(ahi.device ahi_device.c)
+add_executable(ahi.device ahi_device.c ahi_requester.c)
 set_source_files_properties(ahi_device.c PROPERTIES COMPILE_OPTIONS -fno-toplevel-reorder)
 target_link_options(ahi.device PRIVATE -nostartfiles)
 target_link_libraries(ahi.device PRIVATE ari_api ari_core)

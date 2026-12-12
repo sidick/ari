@@ -216,6 +216,32 @@ Not done: merging a unit's openers into one stream (the lead from the
 comparison's case 9f stays in `optimisation.md`), and AriMixer or AriCtl
 showing or editing the units.
 
+### M6.5: the mode requester (`ahi/ahi_requester.c`)
+
+`AHI_AllocAudioRequestA()`, `AHI_AudioRequestA()` and
+`AHI_FreeAudioRequest()`, in GadTools so it runs on OS 3.0: a list of the
+modes, a rate gadget (a cycle gadget over the seven offered rates) when
+the program asks for one with `AHIR_DoMixFreq`, the default entry with
+`AHIR_DoDefaultMode`, OK and Cancel (with the program's own texts). It
+honours `AHIR_FilterTags` and `AHIR_FilterFunc`, the initial mode and rate,
+the title, the position, the font, the screen or public screen name, and
+`AHIR_SleepWindow`; tag values stay in effect between uses, as AHI says.
+Keys: up and down move the selection, Return is OK, Escape cancels, and a
+second click on an entry is OK. The result is `FALSE` with `IoErr()` 0
+when cancelled, `ERROR_NO_MORE_ENTRIES` (232) when the filters leave no
+mode, and `ERROR_NO_FREE_STORE` when it cannot open.
+
+Not done: the information window (`AHIR_InitialInfoOpened` is ignored),
+the locale (English only), a window size of the program's choosing, and
+sharing the parent window's IDCMP port (`AHIR_IntuiMsgFunc` is never
+called).
+
+`scripts/reqtest` on `bench-030` drives it through Copperline's control
+server: Down and Return choose the mode and the lowest rate; with only
+mono modes asked for the list holds two and Return with none selected
+does nothing; Escape cancels; a filter that passes nothing opens no window.
+Screenshots (`build/run/req-[123].png`) are for review by eye.
+
 ## AHI comparison
 
 The behaviours the documents do not give, measured against stock AHI 4.18
@@ -434,7 +460,6 @@ Left as ARI has them, with the reason:
 
 ## Next
 
-1. The requester.
-2. The installer's replace-or-keep choice, the user documentation, the
+1. The installer's replace-or-keep choice, the user documentation, the
    corpus on a machine with no AHI, the differential, the Phase 6
    success criteria.

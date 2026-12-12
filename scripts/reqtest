@@ -1,0 +1,144 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ARI's ahi.device mode requester (AHI_AudioRequest(), docs/phase6.md) on a
+# Copperline machine with no AHI (default bench-030), driven through
+# Copperline's control server with key presses and screenshots:
+# - with the rate gadget, the default entry and an entry selected, Down
+#   moves the selection and Return takes it: the program is given that
+#   mode, the lowest rate, and its own UserData is untouched;
+# - with only mono modes asked for, the list holds two, Return with none
+#   selected does nothing, Down picks the first;
+# - Escape cancels (AHI_AudioRequest() FALSE, IoErr() 0);
+# - a filter that passes no mode gives ERROR_NO_MORE_ENTRIES (232)
+#   without a window;
+# - the window is on the screen: screenshots req-1.png (all the gadgets),
+#   req-2.png (the selection moved) and req-3.png (mono modes only) are for
+#   review by eye.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/reqtest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+config="$root/build/machines/$machine/$machine.run.toml"
+mkdir -p "$run"
+[ -f "$config" ] || { echo "reqtest: run 'scripts/machine build $machine' first" >&2; exit 2; }
+
+C=ARI:amiga/ahi/ahiclient
+# Each requester runs from a small script of its own, which redirects its
+# output: a Run's redirection is the Run command's, not the program's.
+echo "$C requester freq default init=00480003 >ARI:run/req1.txt" > "$run/req1.sh"
+echo "$C requester mono >ARI:run/req2.txt" > "$run/req2.sh"
+echo "$C requester freq >ARI:run/req3.txt" > "$run/req3.sh"
+cat > "$run/reqtest" <<EOF2
+Copy ARI:amiga/ahi/ahi.device DEVS: QUIET
+Version ahi.device
+Run >NIL: Execute ARI:run/req1.sh
+Wait 3
+Echo >ARI:run/req-open1 ""
+Wait 8
+Run >NIL: Execute ARI:run/req2.sh
+Wait 3
+Echo >ARI:run/req-open2 ""
+Wait 8
+Run >NIL: Execute ARI:run/req3.sh
+Wait 3
+Echo >ARI:run/req-open3 ""
+Wait 8
+$C requester none >ARI:run/req4.txt
+Echo >ARI:run/req-done ""
+EOF2
+
+{
+    echo "; Written by scripts/reqtest"
+    echo "FailAt 21"
+    echo "Execute ARI:run/reqtest >ARI:run/out.txt"
+    echo "Echo >ARI:run/done \"rc=\$RC\""
+} > "$run/autorun"
+rm -f "$run"/done "$run"/req-open* "$run"/req-done "$run"/req[1-4].txt "$run"/ccp.json \
+    "$run"/req-[123].png
+
+copperline -c "$config" --cpu-clock 50 --no-jit --noaudio --control :0 \
+    --control-info "$run/ccp.json" >"$run/copperline.log" 2>&1 &
+pid=$!
+trap 'kill $pid 2>/dev/null || true' EXIT
+
+python3 - "$run" <<'EOF2'
+import json, os, re, subprocess, sys, time
+run = sys.argv[1]
+info = f'{run}/ccp.json'
+for _ in range(100):
+    if os.path.exists(info) and os.path.getsize(info):
+        break
+    time.sleep(0.1)
+
+def ctl(method, params=None):
+    a = ['copperline-ctl', '--info', info, method]
+    if params is not None:
+        a.append(json.dumps(params))
+    r = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)
+    if 'error' in r:
+        sys.exit(f'reqtest: {method}: {r["error"]}')
+    return r['result']
+
+t = 5.0
+def until(path, limit=150):
+    global t
+    while not os.path.exists(f'{run}/{path}'):
+        if t > limit:
+            sys.exit(f'reqtest: {path} did not appear by {limit} s')
+        t += 1
+        ctl('run_until', {'seconds': t})
+
+def run_on(secs):
+    global t
+    t += secs
+    ctl('run_until', {'seconds': t})
+
+DOWN, RETURN, ESC = 0x4d, 0x44, 0x45
+def tap(key):
+    ctl('input.key', {'rawkey': key, 'action': 'tap'})
+    run_on(0.5)
+
+until('req-open1')
+ctl('capture.screenshot', {'path': f'{run}/req-1.png'})
+tap(DOWN)
+ctl('capture.screenshot', {'path': f'{run}/req-2.png'})
+tap(RETURN)
+until('req-open2')
+ctl('capture.screenshot', {'path': f'{run}/req-3.png'})
+tap(RETURN)             # nothing is selected: it stays
+tap(DOWN)               # the first
+tap(DOWN)               # the second
+tap(RETURN)
+until('req-open3')
+tap(ESC)
+until('req-done')
+run_on(2)
+
+fail = []
+def read(n):
+    p = f'{run}/req{n}.txt'
+    return open(p).read() if os.path.exists(p) else ''
+def expect(cond, what):
+    if not cond:
+        fail.append(what)
+r1, r2, r3, r4 = read(1), read(2), read(3), read(4)
+expect('requester open' in r1 and re.search(r'chose 00480004 rate 8000 user 77', r1),
+       'Down from the HiFi stereo entry, Return: HiFi mono, at the lowest rate')
+expect('requester open' in r2 and re.search(r'chose 00480004 rate 0 user 77', r2),
+       'with only mono modes: Down, Down, Return picks the second (HiFi mono), no rate asked')
+expect('requester open' in r3, 'the third requester opened')
+expect('cancelled, error 0' in r3, 'Escape cancels, with IoErr 0')
+expect('cancelled, error 232' in r4, 'a filter that passes nothing: ERROR_NO_MORE_ENTRIES')
+for f in fail:
+    print('reqtest: FAIL:', f)
+print(f'reqtest: PASS (screenshots for review: {run}/req-[123].png)' if not fail
+      else f'reqtest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF2

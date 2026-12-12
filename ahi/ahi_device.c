@@ -49,6 +49,8 @@
 #include <ari/core/prefs.h>
 #include <ari/core/version.h>
 
+#include "ahi_internal.h"
+
 #define REG(r, arg) arg __asm(#r)
 
 /* Returning -1 if run as a program. Must be the first code in the file:
@@ -213,6 +215,33 @@ static ULONG resolve_output(const char *want)
     return 0;
 }
 
+/* What the requester needs of the device (ahi_internal.h). */
+ULONG ahi_mode_count(void)
+{
+    return NMODES;
+}
+
+void ahi_mode_info(ULONG index, struct ahi_mode_info *out)
+{
+    out->id = modes[index].id;
+    out->name = modes[index].name;
+}
+
+ULONG ahi_freq_count(void)
+{
+    return NFREQS;
+}
+
+ULONG ahi_freq(ULONG index)
+{
+    return freqs[index < NFREQS ? index : NFREQS - 1];
+}
+
+ULONG ahi_freq_index(ULONG freq)
+{
+    return nearest_freq(freq);
+}
+
 /* ---- one allocation ----------------------------------------------------- */
 
 struct alloc {
@@ -245,8 +274,6 @@ struct alloc {
  *
  * Entered with a0 = hook, a2 = the AHIAudioCtrl, a1 = the message; the
  * program's function keeps only d2-d7/a2-a6. */
-
-ULONG call_hook(struct Hook *h, APTR ctrl, APTR msg);
 
 __asm__(
     "       .text\n"
@@ -1056,6 +1083,11 @@ static LONG mode_match(const struct mode *m, struct TagItem *tags, int dizzy)
     return score;
 }
 
+int ahi_mode_fits(ULONG index, struct TagItem *tags)
+{
+    return mode_match(&modes[index], tags, 0) >= 0;
+}
+
 static ULONG DevBestAudioIDA(REG(a1, struct TagItem *tags), REG(a6, struct DevBase *base))
 {
     struct TagItem *ti, *list = tags, *dizzy = NULL;
@@ -1080,32 +1112,27 @@ static ULONG DevBestAudioIDA(REG(a1, struct TagItem *tags), REG(a6, struct DevBa
     return best;
 }
 
-/* ---- the requester: not built yet ----------------------------------------- */
+/* ---- the requester (ahi_requester.c) --------------------------------------- */
 
 static struct AHIAudioModeRequester *DevAllocAudioRequestA(REG(a0, struct TagItem *tags),
                                                            REG(a6, struct DevBase *base))
 {
-    (void)tags;
     (void)base;
-    return AllocVec(sizeof(struct AHIAudioModeRequester), MEMF_PUBLIC | MEMF_CLEAR);
+    return ahi_req_alloc(tags);
 }
 
-/* Cancelled, as far as the program can tell. */
 static BOOL DevAudioRequestA(REG(a0, struct AHIAudioModeRequester *req),
                              REG(a1, struct TagItem *tags), REG(a6, struct DevBase *base))
 {
-    (void)tags;
     (void)base;
-    SetIoErr(req ? 0 : ERROR_NO_FREE_STORE);
-    return FALSE;
+    return ahi_req_run(req, tags);
 }
 
 static void DevFreeAudioRequest(REG(a0, struct AHIAudioModeRequester *req),
                                 REG(a6, struct DevBase *base))
 {
     (void)base;
-    if (req)
-        FreeVec(req);
+    ahi_req_free(req);
 }
 
 /* AHI's own tools' private calls. */
@@ -1826,6 +1853,7 @@ static BPTR DevExpunge(REG(a6, struct DevBase *base))
     }
     seglist = base->seglist;
     Remove(&base->lib.lib_Node);
+    ahi_req_exit();
     CloseLibrary(UtilityBase);
     CloseLibrary((struct Library *)DOSBase);
     FreeMem((UBYTE *)base - base->lib.lib_NegSize,
@@ -1894,7 +1922,9 @@ static struct DevBase *DevInit(REG(d0, struct DevBase *base), REG(a0, BPTR segli
     InitSemaphore(&unit_lock);
     DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 37);
     UtilityBase = OpenLibrary((STRPTR)"utility.library", 37);
+    ahi_req_init();             /* the requester says so if one is missing */
     if (!DOSBase || !UtilityBase) {
+        ahi_req_exit();
         if (UtilityBase)
             CloseLibrary(UtilityBase);
         if (DOSBase)
