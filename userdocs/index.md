@@ -12,10 +12,11 @@ gain, a pan position, a mute switch and a peak meter that you can see
 and change while it plays, from the Shell with `AriCtl` or in a window
 with `AriMixer`.
 
-Programs written for AHI play through ARI unchanged. With the `ari.audio`
-driver installed and an "ARI:" mode chosen in AHI prefs, each AHI program
-becomes a stream of its own, so two trackers, or a player and a game, can
-play at once through one card or through Paula. Programs that use
+Programs written for AHI play through ARI unchanged, with no AHI
+installed: ARI has an `ahi.device` of its own. Each AHI program becomes
+a stream of its own, so two trackers, or a player and a game, can play
+at once through one card or through Paula. (Where AHI is kept, an
+`ari.audio` driver does the same job from AHI's side.) Programs that use
 `audio.device` can still take Paula from ARI at any time, playing or
 idle; ARI gets it back when they finish.
 
@@ -26,9 +27,9 @@ ARI is not yet released. These pages describe what is being built.
 - A 68020 or better. There is no 68000 version.
 - AmigaOS 3.0 or later. `AriMixer` needs the ReAction classes, so it
   needs OS 3.2, or OS 3.5 or 3.9; everything else works on 3.0 and 3.1.
-- AHI 4 or AHI 6, only for AHI programs and for sound cards: ARI drives
-  a card through the card's own AHI driver in `DEVS:AHI`, which must be
-  installed as for AHI.
+- Not AHI. ARI plays AHI programs with its own `ahi.device`. To play
+  through a sound card, ARI drives the card through the card's own AHI
+  driver in `DEVS:AHI`, which must be installed as for AHI.
 - No FPU.
 - Little memory: the server is about 85 KB on disk, plus a ring buffer
   for each open stream and, with a 14-bit calibration file, up to 256 KB
@@ -51,7 +52,7 @@ ARI is not yet released. These pages describe what is being built.
 | [Installation](Installation.md) | The installer, what goes where, installing by hand, uninstalling |
 | [Getting Started](Getting-Started.md) | Play a file, list, set a gain, open the mixer |
 | [Outputs](Outputs.md) | Paula 8- and 14-bit, sound cards, null, file, several at once, the default |
-| [AHI Programs](AHI-Programs.md) | `ari.audio`, the ARI modes, AHI 4 and 6, switching back, sharing a card |
+| [AHI Programs](AHI-Programs.md) | ARI's own `ahi.device`, `ari.audio` for AHI, the ARI modes, switching, sharing a card |
 | [Shell Commands](Shell-Commands.md) | `ARI`, `AriCtl` and `AriPlay` in full, with examples |
 | [AriMixer](AriMixer.md) | The mixer window, its menus, tool types and hotkeys |
 | [Settings Reference](Settings-Reference.md) | `ENVARC:ARI/Settings` and `Streams`, and what applies live |

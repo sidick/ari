@@ -101,6 +101,9 @@ Wait 3
 $C play 0 22050 2 16
 Echo "rc=\$RC"
 Delete ENV:ARI/Units
+Echo "== foreign"
+$C play 000A0003 22050 1 17
+Echo "rc=\$RC"
 Echo "== unit"
 $C dev 5 22050 1 1
 Echo "rc=\$RC"
@@ -155,6 +158,8 @@ pl = t.split('== play')[1].split('== two')[0]
 expect(pl.count('rc=0') == 3, 'three modes played')
 two = t.split('== two')[1].split('== query')[0]
 expect(two.count('(ahi.device)') == 2, 'two programs, two streams')
+expect('rc=0' in t.split('== foreign')[1].split('== unit')[0],
+       'a mode ID of a card under real AHI plays as the default mode')
 expect('cannot open ahi.device' in raw and t.split('== unit')[1].count('rc=20') == 1,
        'a unit that does not exist is refused')
 # (ahiclient's own lines are not in step with the script's Echo lines: the

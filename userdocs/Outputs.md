@@ -228,7 +228,7 @@ MASTER=80` or `AriCtl ID=1 MASTER=80`.
 ## The default output
 
 The first output that opens is the default. Programs that do not ask for
-an output play on it, including AHI programs through `ari.audio`, and
+an output play on it, including AHI programs (through ARI's `ahi.device` or `ari.audio`), and
 `AriCtl MASTER=`, `RELEASE` and `RESUME` act on it when no output is
 named. `AriCtl`'s list and the mixer mark it `(default)`. If the first
 `OUTPUT` fails to open, the first one that does open becomes the

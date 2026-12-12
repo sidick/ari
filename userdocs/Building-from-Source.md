@@ -75,5 +75,7 @@ AriCtl LIST
 AriCtl QUIT
 ```
 
-For AHI programs, copy `ahi/ari.audio` to `DEVS:AHI/` and `ahi/ARI` to
-`DEVS:AudioModes/`, then choose an "ARI:" mode in AHI prefs.
+For AHI programs, copy `ahi/ahi.device` to `DEVS:` (set AHI's own
+aside first if you have it). Or, to keep AHI, copy `ahi/ari.audio` to
+`DEVS:AHI/` and `ahi/ARI` to `DEVS:AudioModes/`, then choose an "ARI:"
+mode in AHI prefs.

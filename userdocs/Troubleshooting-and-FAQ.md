@@ -186,14 +186,18 @@ on Paula.
 
 ## FAQ
 
-**Does ARI replace AHI?** No. AHI stays installed and its programs use
-it as before; `ari.audio` is one more AHI driver, which sends AHI's
-output into ARI. You can switch each AHI unit between ARI and a real
-driver in AHI prefs at any time.
+**Does ARI replace AHI?** For playing, it can. ARI has an `ahi.device`
+of its own, which AHI programs use with no AHI installed; if AHI is
+there, the installer asks whether to use ARI's in its place (AHI's is
+set aside and put back by `Deinstall-ARI`). Or you keep AHI and
+`ari.audio` sends its output into ARI. ARI's device does not record, and
+AHI's prefs program and `AUDIO:` handler are not part of it; see
+[AHI Programs](AHI-Programs.md).
 
-**Do I need AHI at all?** Only for AHI programs and for sound cards. ARI
-plays through Paula, and native ARI programs such as `AriPlay` play
-through it, with no AHI installed.
+**Do I need AHI at all?** No. AHI programs play through ARI's own
+`ahi.device`, and native ARI programs such as `AriPlay` play through
+ARI. To play through a sound card, ARI uses the card's own AHI driver
+file from `DEVS:AHI`, which comes with the card's software.
 
 **Can a game that writes to Paula directly play while ARI runs?** Yes,
 if ARI is idle (it holds Paula only while something plays and for the

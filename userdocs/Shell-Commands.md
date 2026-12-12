@@ -47,8 +47,8 @@ the programs playing would lose their sound.
 
 `AriCtl QUIT FORCE` stops it anyway. Programs with streams open are told
 the server has gone: a native program gets an error on its next write,
-and an AHI program through `ari.audio` plays on unheard until it stops
-by itself, so the machine carries on. Start the server again and restart
+and an AHI program (through ARI's `ahi.device` or `ari.audio`) plays on
+unheard until it stops by itself, so the machine carries on. Start the server again and restart
 the programs.
 
 When it quits, the server prints a report: how many mixing passes it
@@ -65,8 +65,8 @@ higher if an output still falls behind, but never to 20 or above, where
 `input.device` runs, so a heavy mix cannot freeze the mouse pointer.
 Each change is printed (`ARI: priority 11, above "..." at 10`). It goes
 back to 10 when the last stream closes. The task that mixes for an AHI
-program through `ari.audio` runs at 60, so AHI programs win when the CPU
-runs short, as they do under AHI itself.
+program (in ARI's `ahi.device`, or in `ari.audio`) runs at 60, so AHI
+programs win when the CPU runs short, as they do under AHI itself.
 
 ## AriCtl
 

@@ -54,6 +54,7 @@ scripts/toolchain sh -c "
     s $amiga/tools/AriMixer $tree/Tools/AriMixer
     s $amiga/library/ari.library $tree/Libs/ari.library
     s $amiga/ahi/ari.audio $tree/Devs/AHI/ari.audio
+    s $amiga/ahi/ahi.device $tree/Devs/ahi.device
     s $amiga/examples/SimplePlay $tree/Developer/Examples/SimplePlay
     sfdc --quiet --mode=fd -o $tree/Developer/fd/ari_lib.fd sfd/ari_lib.sfd
 "
@@ -64,7 +65,7 @@ cp sfd/ari_lib.sfd "$tree/Developer/sfd/"
 cp examples/simpleplay.c "$tree/Developer/Examples/"
 cp userdocs/Developer-Guide.md docs/api.md "$tree/Developer/"
 cp $amiga/ahi/ARI "$tree/Devs/AudioModes/ARI"
-cp dist/Settings "$tree/Prefs/Settings"
+cp dist/Settings dist/Units "$tree/Prefs/"
 cp LICENSE "$tree/LICENSE"
 
 # The installer: one script under two names; the name it is started by
@@ -85,7 +86,7 @@ Uploader:     $uploader
 Type:         mus/misc
 Version:      $version
 Architecture: m68k-amigaos >= 3.0.0
-Requires:     68020+; AHI 4 or 6 for AHI programs; OS 3.2 or ReAction for AriMixer
+Requires:     68020+; OS 3.2 or ReAction for AriMixer
 Distribution: Aminet
 
 ARI, the Audio Routing Interface, is an audio server for AmigaOS 3.x. It
@@ -94,9 +95,12 @@ mixes the sound of every program that uses it and plays it through Paula
 AHI drivers, or to a file, several outputs at once. Each program is its
 own stream, with its own gain, pan, mute and meter.
 
-- AHI programs play through ARI unchanged: install ari.audio and choose
-  an "ARI:" mode in AHI prefs. Several of them can share one sound card
-  or Paula at once.
+- AHI programs play through ARI unchanged, with no AHI installed: ARI
+  has an ahi.device of its own, which the installer puts in DEVS: (or in
+  place of AHI's, which it sets aside and Deinstall puts back). Each AHI
+  program gets its own volume, and several can share one sound card or
+  Paula at once. Where AHI is kept, ari.audio sends AHI's output through
+  ARI instead.
 - Programs that use audio.device directly can still take Paula; ARI
   lets go when it is idle and gets it back afterwards, or on request.
 - AriCtl, a Shell command, lists and sets everything; AriMixer, a

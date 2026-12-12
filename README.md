@@ -10,13 +10,13 @@ Status: Phases 1 to 3 done under emulation ([docs/phase1.md](docs/phase1.md),
 Phase 5, the tools, documentation, release archive, failure cases and
 soak, done under emulation, the memory target open and real hardware
 still to do ([docs/phase5.md](docs/phase5.md)); Phase 6, ARI's own
-`ahi.device` so that AHI programs need no AHI installed, is next and is
-part of 1.0. The server mixes streams
+`ahi.device` so that AHI programs need no AHI installed, is part of 1.0
+and built but for its corpus run ([docs/phase6.md](docs/phase6.md)). The server mixes streams
 from `ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing
 it with `audio.device` programs; to sound cards through their AHI drivers
 (Toccata so far, under Copperline); or to a null or WAV-file output,
-several at once. AHI programs play through it with `ari.audio`, each as
-its own stream. The API is in [docs/api.md](docs/api.md).
+several at once. AHI programs play through it with ARI's own
+`ahi.device`, or with `ari.audio` under AHI, each as its own stream. The API is in [docs/api.md](docs/api.md).
 
 ## Layout
 
@@ -26,7 +26,7 @@ its own stream. The API is in [docs/api.md](docs/api.md).
 | `server/` | The server program, `ARI`, and its outputs: Paula, hosted AHI drivers, null and file |
 | `include/`, `sfd/` | Public API headers and the library's SFD ([docs/api.md](docs/api.md)) |
 | `library/` | `ari.library`, the stream and control API |
-| `ahi/` | `ari.audio`, the AHI driver for AHI programs, and its mode file |
+| `ahi/` | `ahi.device`, ARI's own AHI device; `ari.audio`, the AHI driver for AHI programs under real AHI, and its mode file |
 | `tools/` | `AriCtl` (the Shell command), `AriPlay` and `AriMixer` (the mixer window) |
 | `examples/` | `SimplePlay`, the example native client |
 | `userdocs/`, `mkdocs.yml` | The user documentation: the web site and `ARI.guide` |

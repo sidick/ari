@@ -6,18 +6,30 @@
 # The release archive on a fresh machine (machines/install-030: OS 3.2.2,
 # AHI, LhA, nothing of ARI), driven through Copperline's control server:
 # - LhA unpacks build/release/ARI.lha;
-# - Install-ARI, as a NOVICE, installs without a question;
+# - Install-ARI, as a NOVICE, installs without a question, and leaves
+#   AHI's ahi.device alone, adding ari.audio;
 # - AriPlay, from the installed C:, starts the server on demand and plays
 #   through Paula; the archive's SimplePlay plays too;
 # - Install-ARI again, as an AVERAGE user answering Yes to starting the
-#   server at boot, keeps the settings file the user changed and adds the
-#   server to S:User-Startup;
-# - again as a NOVICE, it keeps that line; as an AVERAGE user answering
-#   No, it takes it out;
-# - Deinstall-ARI, NOVICE, removes every file and keeps the settings;
-# - installed once more, AVERAGE with the server at boot, Deinstall-ARI as
-#   an AVERAGE user answering No to keeping the settings removes
-#   ENVARC:ARI and ENV:ARI and empties ARI's block in S:User-Startup.
+#   server at boot and Yes to ARI's own ahi.device, keeps the settings
+#   file the user changed, adds the server to S:User-Startup, sets AHI's
+#   ahi.device aside as DEVS:ahi.device.stock, installs ARI's in its place
+#   (marked by ENVARC:ARI/OwnDevice) and takes ari.audio out;
+# - again as a NOVICE, it keeps that line and ARI's device; as an AVERAGE
+#   user answering No to both, it takes the line out, puts AHI's device
+#   back and installs ari.audio;
+# - Deinstall-ARI, NOVICE, removes every file and keeps the settings and
+#   AHI's device;
+# - installed once more with ARI's own device, Deinstall-ARI as an AVERAGE
+#   user answering No to keeping the settings removes ENVARC:ARI and
+#   ENV:ARI, empties ARI's block in S:User-Startup and puts AHI's device
+#   back;
+# - with a stale OwnDevice marker and AHI's own device in (ARI's was
+#   replaced by AHI since), a NOVICE install and deinstall leave AHI's
+#   device alone;
+# - on a machine with no AHI (AHI's device renamed away for the run), a
+#   NOVICE install asks nothing and installs ARI's own ahi.device, and
+#   Deinstall-ARI removes it.
 # ARI.guide is not opened: on install-030 MultiView shows every guide,
 # even a four-line one, as plain text, so the AmigaGuide datatype is not
 # being chosen there. scripts/docs2guide.py checks the guide as it writes it.
@@ -39,7 +51,7 @@ config="$root/build/machines/install-030/install-030.run.toml"
 
 FILES="C:ARI C:AriCtl C:AriPlay LIBS:ari.library SYS:Tools/AriMixer SYS:Tools/AriMixer.info
 SYS:Tools/ARI.guide SYS:Tools/ARI.guide.info DEVS:AHI/ari.audio DEVS:AudioModes/ARI
-ENVARC:ARI/Settings ENVARC:ARI/Installed ENV:ARI/Settings"
+ENVARC:ARI/Settings ENVARC:ARI/Units ENVARC:ARI/Installed ENV:ARI/Settings ENV:ARI/Units"
 
 # The guest's side. It runs detached from the startup sequence, so that
 # S:User-Startup is not still open when the Installer edits it. Each
@@ -56,10 +68,27 @@ files() {
         echo "EndIf"
     done
 }
+state() {       # which ahi.device is in, and what goes with it
+    echo "If EXISTS DEVS:ahi.device"
+    echo "  Version DEVS:ahi.device FILE"
+    echo "Else"
+    echo "  Echo \"no ahi.device\""
+    echo "EndIf"
+    echo "If EXISTS DEVS:ahi.device.stock"
+    echo "  Echo \"have aside\""
+    echo "EndIf"
+    echo "If EXISTS ENVARC:ARI/OwnDevice"
+    echo "  Echo \"have OwnDevice\""
+    echo "EndIf"
+    echo "If EXISTS DEVS:AHI/ari.audio"
+    echo "  Echo \"have ari.audio\""
+    echo "EndIf"
+}
 installer() {   # STEP SCRIPT MODE SECTION
     echo "Echo >ARI:run/step-$1 \"\""
     echo "$I RAM:ARI/$2 $3"
     echo "Echo \"== $4 rc=\$RC\""
+    state
 }
 {
     echo "LhA -q x ARI:release/ARI.lha RAM:"
@@ -99,6 +128,17 @@ installer() {   # STEP SCRIPT MODE SECTION
     echo "EndIf"
     echo "Echo \"== startup\""
     echo "Type S:User-Startup"
+    # A marker left from an earlier ARI device, with AHI's installed since:
+    # it is not believed, and AHI's device is not touched.
+    echo "MakeDir ENVARC:ARI"
+    echo "Echo >ENVARC:ARI/OwnDevice \"stale\""
+    installer 8 Install-ARI "$NOVICE" "stale marker"
+    installer 9 Deinstall-ARI "$NOVICE" "stale removed"
+    # No AHI at all: ARI's own device, installed without a question.
+    echo "Rename DEVS:ahi.device DEVS:ahi.device.away"
+    installer 10 Install-ARI "$NOVICE" "no ahi"
+    installer 11 Deinstall-ARI "$NOVICE" "no ahi removed"
+    echo "Rename DEVS:ahi.device.away DEVS:ahi.device"
 } > "$run/installtest"
 {
     echo "; Written by scripts/installtest"
@@ -135,7 +175,7 @@ def ctl(method, params=None):
     return r['result']
 
 t = 5.0
-def until(path, limit=600):
+def until(path, limit=1400):
     """Runs the machine on, a second at a time, until the guest makes path."""
     global t
     while not os.path.exists(f'{run}/{path}'):
@@ -187,12 +227,12 @@ wait(12)                # the Installer compiles the script and opens
 click(*LEFT, 10)        # welcome: Proceed With Install (Novice)
 click(*FINAL)           # ARI is installed: Proceed
 until('step-2'); wait(12)
-average(LEFT, LEFT, startup=True)       # boot? Yes; ari.audio? Yes
+average(LEFT, LEFT, startup=True)       # boot? Yes; ARI's own ahi.device? Yes
 until('step-3'); wait(12)
 click(*LEFT, 10)                        # Novice: no questions
 click(*FINAL)
 until('step-4'); wait(12)
-average(NO, LEFT, startup=True)         # boot? No; ari.audio? Yes
+average(NO, NO, startup=True)           # boot? No; ARI's own ahi.device? No
 until('step-5'); wait(12)
 click(*LEFT, 10)                        # Novice deinstall
 click(*FINAL)
@@ -200,6 +240,18 @@ until('step-6'); wait(12)
 average(LEFT, LEFT, startup=True)
 until('step-7'); wait(12)
 average(NO, startup=True)               # keep the settings? No
+until('step-8'); wait(12)
+click(*LEFT, 10)                        # Novice, a stale marker: AHI's device stays
+click(*FINAL)
+until('step-9'); wait(12)
+click(*LEFT, 10)
+click(*FINAL)
+until('step-10'); wait(12)
+click(*LEFT, 10)                        # Novice, no AHI: no questions
+click(*FINAL)
+until('step-11'); wait(12)
+click(*LEFT, 10)
+click(*FINAL)
 until('done')
 EOF
 
@@ -219,19 +271,33 @@ if 'rc=0' not in section('unpacked'):
 s = section('installed')
 if 'rc=0' not in s or 'missing' in s:
     fail.append('the NOVICE install did not install every file')
+import re
+def ours(s):
+    return re.search(r'ahi\.device 4\.1(?!\d)', s) is not None
+def stock(s):
+    return re.search(r'ahi\.device 4\.\d{2,}', s) is not None
+if not stock(s) or 'have aside' in s or 'have OwnDevice' in s or 'have ari.audio' not in s:
+    fail.append('the NOVICE install on a machine with AHI did not leave AHI\'s device and add ari.audio')
 s = section('play')
 if s.count('rc=0') != 2 or 'paula (default): ' not in s:
     fail.append('AriPlay or SimplePlay did not play through the installed files')
 s = section('boot yes')
 if 'rc=0' not in s or "the user's own line" not in s:
     fail.append('installing again did not keep the settings file')
+if not ours(s) or 'have aside' not in s or 'have OwnDevice' not in s or 'have ari.audio' in s:
+    fail.append('choosing ARI\'s own ahi.device did not set AHI\'s aside and install ARI\'s')
 if 'Run >NIL: C:ARI' not in s:
     fail.append('the AVERAGE install did not add the server to S:User-Startup')
 if 'Run >NIL: C:ARI' not in section('novice again'):
     fail.append('a NOVICE install took out the line the user had chosen')
+s = section('novice again')
+if not ours(s) or 'have aside' not in s or 'have OwnDevice' not in s:
+    fail.append('a NOVICE install changed which ahi.device is in')
 s = section('boot no')
 if 'Run >NIL: C:ARI' in s or 'still marked' in s:
     fail.append('answering No did not take the server out of S:User-Startup')
+if not stock(s) or 'have aside' in s or 'have OwnDevice' in s or 'have ari.audio' not in s:
+    fail.append('answering No to ARI\'s own ahi.device did not put AHI\'s back and install ari.audio')
 def left(s):
     return [f for f in s.split() if f.startswith(('C:', 'LIBS:', 'SYS:', 'DEVS:'))
             and f'have {f}' in s]
@@ -240,14 +306,34 @@ if 'rc=0' not in s or left(s):
     fail.append(f'the deinstall left {", ".join(left(s)) or "an error"}')
 if 'have ENVARC:ARI/Settings' not in s or 'have ENVARC:ARI/Installed' in s:
     fail.append('the NOVICE deinstall did not keep the settings, or kept its own record')
+if not stock(s) or 'have aside' in s or 'have OwnDevice' in s or 'have ari.audio' in s:
+    fail.append('the NOVICE deinstall did not leave AHI\'s device alone and remove ari.audio')
 if 'rc=0' in section('server'):
     fail.append('the server still runs after the deinstall')
 s = section('all removed')
 if 'rc=0' not in s or left(s) or 'have ENVARC:ARI' in s or 'have ENV:ARI' in s:
     fail.append('the deinstall without keeping the settings left '
                 + (", ".join(left(s)) or "ENVARC:ARI or ENV:ARI"))
+if not stock(s) or 'have aside' in s or 'have OwnDevice' in s:
+    fail.append('the deinstall of ARI\'s own ahi.device did not put AHI\'s back')
 if 'C:ARI' in section('startup'):
     fail.append('the deinstall left the server in S:User-Startup')
+s = section('stale marker')
+if 'rc=0' not in s or not stock(s) or 'have aside' in s or 'have OwnDevice' in s:
+    fail.append('a stale OwnDevice marker was believed: AHI\'s ahi.device was touched')
+if 'have ari.audio' not in s:
+    fail.append('with a stale marker the install did not keep AHI and add ari.audio')
+s = section('stale removed')
+if 'rc=0' not in s or not stock(s) or 'have OwnDevice' in s:
+    fail.append('the deinstall with a stale marker touched AHI\'s ahi.device')
+s = section('no ahi')
+if 'rc=0' not in s:
+    fail.append('the install with no AHI failed')
+if not ours(s) or 'have OwnDevice' not in s or 'have aside' in s or 'have ari.audio' in s:
+    fail.append('with no AHI, ARI\'s own ahi.device was not installed without a question')
+s = section('no ahi removed')
+if 'rc=0' not in s or ours(s) or 'have OwnDevice' in s or 'no ahi.device' not in s:
+    fail.append('the deinstall with no AHI left ARI\'s ahi.device')
 for f in fail:
     print(f'installtest: FAIL: {f}')
 print(f'installtest: {len(fail)} failures' if fail else

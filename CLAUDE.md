@@ -44,8 +44,10 @@ game and an SDL port in the corpus; record in `docs/phase4.md`. Phase 5
 (tools, prefs, installer, docs, release archive, failure cases, soak) is
 done under emulation, the memory target open; record in `docs/phase5.md`.
 Phase 6, ARI's own `ahi.device` so AHI programs need no AHI installed,
-is next and is part of 1.0 (`docs/proposal.md`, "`ahi.device`"); it is
-written from AHI's autodocs and SDK headers, never from AHI's source. `docs/api.md` is the API
+is part of 1.0 (`docs/proposal.md`, "`ahi.device`"; record in
+`docs/phase6.md`): built, with the installer's replace-or-keep choice,
+and the application corpus run on a machine with no AHI still to do. It
+is written from AHI's autodocs and SDK headers, never from AHI's source. `docs/api.md` is the API
 reference: anything it marks frozen changes only by appending, and the
 function order in `sfd/ari_lib.sfd` must match the table in
 `library/library.c`, which is built without startup code (no libinit.o).

@@ -11,9 +11,19 @@
 ; removes what it installed. A NOVICE run asks nothing.
 ;
 ; Installs C:ARI, C:AriCtl, C:AriPlay, LIBS:ari.library, AriMixer and
-; ARI.guide (SYS:Tools unless an expert chooses), ENVARC:ARI/Settings if
-; there is none, and with AHI DEVS:AHI/ari.audio and DEVS:AudioModes/ARI.
-; It never changes AHI prefs. Where AriMixer went is kept in
+; ARI.guide (SYS:Tools unless an expert chooses), and ENVARC:ARI/Settings
+; and Units if there are none.
+;
+; AHI programs play through ARI by one of two ways. ARI's own
+; DEVS:ahi.device, which needs no AHI: with none on the machine it is
+; simply installed; with AHI there, an AVERAGE or EXPERT user is asked
+; whether to use it in place of AHI's, which is set aside as
+; DEVS:ahi.device.stock (and put back by Deinstall). Or AHI stays and
+; DEVS:AHI/ari.audio with DEVS:AudioModes/ARI are installed, for an "ARI:"
+; mode chosen in AHI prefs. A NOVICE run changes nothing about which it is:
+; AHI stays if it was there; ARI's device stays if it was installed.
+; ENVARC:ARI/OwnDevice marks that DEVS:ahi.device is ARI's. It never
+; changes AHI prefs. Where AriMixer went is kept in
 ; ENVARC:ARI/Installed for the deinstall, and ENVARC:ARI/Boot is there
 ; while S:User-Startup starts the server: a later install keeps that
 ; choice (or asks, with it as the answer offered), and takes the line out
@@ -26,7 +36,23 @@
 (set #src (pathonly @icon))
 (set #deinstall (patmatch "#?[Dd]einstall#?" (fileonly @icon)))
 
-(set #ahi (AND (exists "DEVS:ahi.device" (noreq)) (= (exists "DEVS:AHI" (noreq)) 2)))
+; What is there. ARI's own device is marked; any other DEVS:ahi.device is
+; AHI's; AHI's set aside by an earlier install is DEVS:ahi.device.stock.
+(set #hasown (= (exists "ENVARC:ARI/OwnDevice" (noreq)) 1))
+; The marker is only believed while the device looks like ARI's: version 4
+; with a small revision (AHI 4's are in the hundreds). Someone may have
+; installed AHI over ARI's device since.
+(if #hasown
+(
+    (set #v (getversion "DEVS:ahi.device"))
+    (if (OR (NOT (= (shiftright #v 16) 4)) (> (BITAND #v 65535) 99))
+        (set #hasown 0)
+    )
+))
+(set #stock (AND (= (exists "DEVS:ahi.device" (noreq)) 1) (NOT #hasown)))
+(set #stashed (= (exists "DEVS:ahi.device.stock" (noreq)) 1))
+(set #haveahi (OR #stock #stashed))
+(set #infos 0)
 
 ; Delete #f if it is there; with #infos set, its icon too.
 (procedure P_DELETE
@@ -70,6 +96,20 @@
 
     (P_STOP_SERVER)
     (set #infos 0)
+    (set #hadown #hasown)
+    (if #hasown
+    (
+        (set #f "DEVS:ahi.device") (P_DELETE)
+        (if #stashed
+            (rename "DEVS:ahi.device.stock" "DEVS:ahi.device"
+                (prompt "Putting AHI's own ahi.device back.")
+                (help "ARI's ahi.device was installed in place of AHI's, "
+                      "which was set aside as DEVS:ahi.device.stock.")
+            )
+        )
+        (run "C:Avail >NIL: FLUSH")
+    ))
+    (set #f "ENVARC:ARI/OwnDevice") (P_DELETE)
     (set #f "C:ARI") (P_DELETE)
     (set #f "C:AriCtl") (P_DELETE)
     (set #f "C:AriPlay") (P_DELETE)
@@ -106,8 +146,13 @@
     )
 
     (exit "ARI has been removed.\n\n"
-          "If any AHI unit was set to an \"ARI:\" mode, choose another "
-          "mode for it in AHI prefs.\n\n"
+          (if #hadown
+              (if #stashed
+                  "AHI's own ahi.device is back; restart the Amiga so that AHI programs use it.\n\n"
+                  "ARI's ahi.device is removed and there was no AHI to put back: AHI programs "
+                  "need AHI installed again.\n\n")
+              "If any AHI unit was set to an \"ARI:\" mode, choose another mode for it in AHI "
+              "prefs.\n\n")
           "A server that was still running stops when you restart."
           (quiet))
 )
@@ -128,6 +173,9 @@
     (set #mixdir "SYS:Tools")
     (set #wasboot (= (exists "ENVARC:ARI/Boot" (noreq)) 1))
     (set #boot #wasboot)
+    ; ARI's own device where there is no AHI, or it is there already; the
+    ; AVERAGE and EXPERT user is asked when there is AHI.
+    (set #own (OR #hasown (NOT #haveahi)))
     (if (> @user-level 0)
     (
         (if (= @user-level 2)
@@ -153,16 +201,20 @@
                 (default #wasboot)
             )
         )
-        (if #ahi
-            (set #ahi
+        (if #haveahi
+            (set #own
                 (askbool
-                    (prompt "Install ari.audio, so that AHI programs can play "
-                            "through ARI?")
-                    (help "ari.audio is an AHI driver. After installing, "
-                          "choose an \"ARI:\" mode for an AHI unit in AHI "
-                          "prefs and that unit's programs play through ARI. "
-                          "This installer does not change AHI prefs.")
-                    (default 1)
+                    (prompt "Use ARI's own ahi.device, in place of AHI's?")
+                    (help "Yes: AHI programs play through ARI with no setup "
+                          "and each gets its own volume. AHI's ahi.device is "
+                          "set aside as DEVS:ahi.device.stock and put back "
+                          "when ARI is removed. AHI's drivers stay: ARI uses "
+                          "them for sound cards. AHI prefs and its "
+                          "\"AUDIO:\" handler are not used.\n\n"
+                          "No: AHI stays as it is, and ari.audio is "
+                          "installed so that an \"ARI:\" mode chosen in AHI "
+                          "prefs plays through ARI.")
+                    (default #own)
                 )
             )
         )
@@ -212,8 +264,53 @@
     )
     (complete 60)
 
-    (if #ahi
+    (if #own
     (
+        ; ARI's ahi.device. AHI's, if it is there, is set aside first.
+        (if #stock
+        (
+            ; An earlier set-aside copy is kept until the new one is made.
+            (if #stashed (rename "DEVS:ahi.device.stock" "DEVS:ahi.device.stock.old"))
+            (rename "DEVS:ahi.device" "DEVS:ahi.device.stock"
+                (prompt "Setting AHI's ahi.device aside as DEVS:ahi.device.stock.")
+                (help "ARI's ahi.device takes its place. Deinstall-ARI puts "
+                      "AHI's back.")
+            )
+            (set #f "DEVS:ahi.device.stock.old") (P_DELETE)
+        ))
+        (copyfiles
+            (prompt "Copying ARI's ahi.device to DEVS:")
+            (help @copyfiles-help)
+            (source (tackon #src "Devs"))
+            (dest "DEVS:")
+            (choices "ahi.device")
+            (optional force)
+        )
+        ; Marked as soon as it is there, so that an install that stops here
+        ; is not taken for AHI's on the next run.
+        (if (NOT (exists "ENVARC:ARI" (noreq))) (makedir "ENVARC:ARI"))
+        (if (NOT (exists "ENVARC:ARI/OwnDevice" (noreq)))
+            (textfile (dest "ENVARC:ARI/OwnDevice") (append "DEVS:ahi.device is ARI's\n"))
+        )
+        ; ari.audio is for AHI's device, which is not in use now.
+        (set #f "DEVS:AHI/ari.audio") (P_DELETE)
+        (set #f "DEVS:AudioModes/ARI") (P_DELETE)
+        (run "C:Avail >NIL: FLUSH")
+    )
+    (
+        ; AHI stays. If ARI's device was in, AHI's goes back.
+        (if #hasown
+        (
+            (set #f "DEVS:ahi.device") (P_DELETE)
+            (if #stashed
+                (rename "DEVS:ahi.device.stock" "DEVS:ahi.device"
+                    (prompt "Putting AHI's own ahi.device back.")
+                    (help "It was set aside as DEVS:ahi.device.stock.")
+                )
+            )
+            (run "C:Avail >NIL: FLUSH")
+        ))
+        (set #f "ENVARC:ARI/OwnDevice") (P_DELETE)
         (copylib
             (prompt "Copying ari.audio to DEVS:AHI")
             (help @copylib-help)
@@ -254,6 +351,24 @@
             (choices "Settings")
         )
     )
+    (if (NOT (exists "ENVARC:ARI/Units" (noreq)))
+        (copyfiles
+            (prompt "Writing the default unit settings, ENVARC:ARI/Units")
+            (help @copyfiles-help)
+            (source (tackon #src "Prefs"))
+            (dest "ENVARC:ARI")
+            (choices "Units")
+        )
+    )
+    (if (NOT (exists "ENV:ARI/Units" (noreq)))
+        (copyfiles
+            (prompt "Writing the default unit settings, ENV:ARI/Units")
+            (help @copyfiles-help)
+            (source "ENVARC:ARI")
+            (dest "ENV:ARI")
+            (choices "Units")
+        )
+    )
     (textfile (dest "ENVARC:ARI/Installed") (append #mixdir))
     (textfile (dest "ENV:ARI/Installed") (append #mixdir))
     (complete 90)
@@ -281,9 +396,9 @@
     (exit "ARI is installed.\n\n"
           "Programs start the server when they need it; it plays through "
           "Paula until you choose other outputs in ENVARC:ARI/Settings.\n\n"
-          (if #ahi
-              "For AHI programs, choose an \"ARI:\" mode in AHI prefs.\n\n"
-              "")
+          (if #own
+              "AHI programs play through ARI's own ahi.device; restart the Amiga so that they use it.\n\n"
+              "For AHI programs, choose an \"ARI:\" mode in AHI prefs.\n\n")
           "The guide, ARI.guide, is in " #mixdir "."
           (quiet))
 )

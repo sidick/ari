@@ -589,7 +589,13 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
         }
     }
     read_unit_prefs(ARI_UNIT_LOWLEVEL, &lp);
-    mode = id == AHI_DEFAULT_ID ? mode_by_id(lp.mode) : mode_by_id(id);
+    /* A mode ID of ours, or the default; any other (one saved for a sound
+     * card under real AHI, say) plays as the default rather than failing. */
+    if (id == AHI_INVALID_ID)
+        return NULL;
+    mode = id == AHI_DEFAULT_ID ? NULL : mode_by_id(id);
+    if (!mode)
+        mode = mode_by_id(lp.mode);
     if (!mode || !have_ch || !have_snd || !channels || channels > MAX_CHANNELS ||
         sounds > MAX_SOUNDS)
         return NULL;

@@ -8,8 +8,9 @@ has every call, tag, state and rule. The example client, `simpleplay.c`
 (in `Developer/Examples` in the archive, `examples/` in the source), is
 the code this guide describes.
 
-A program that already plays through AHI needs no change: with
-`ari.audio` chosen in AHI prefs it plays through ARI as it is. Use the
+A program that already plays through AHI needs no change: through ARI's
+own `ahi.device` (or `ari.audio` chosen in AHI prefs) it plays through
+ARI as it is. Use the
 native interface when you want what AHI does not give: your own stream
 with a name the user sees in AriCtl and AriMixer, its gain kept by name
 across runs, its state (playing, silenced because another program has

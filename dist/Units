@@ -1,0 +1,20 @@
+# ARI's ahi.device: how each AHI unit plays. ahi.device reads
+# ENV:ARI/Units each time a unit is opened or a program allocates audio;
+# ENVARC:ARI/Units is the copy that survives a restart, so change both.
+# One unit per line, '#' starts a comment. See ARI.guide, "Settings
+# Reference". Without a line, a unit plays at 22050 Hz in the 16-bit
+# stereo mode on the default output, each write scaled by 1/4.
+#
+#   MODE      an audio mode ID as AHI's mode requester shows it:
+#               00480001  16 bit stereo++       00480002  16 bit mono
+#               00480003  HiFi 16 bit stereo++  00480004  HiFi 16 bit mono
+#             The HiFi modes interpolate and cost more CPU.
+#   RATE      8000 to 48000 Hz
+#   CHANNELS  1 to 32: AHI plays a unit's writes at one over this (units only)
+#   OUTPUT    an output's name as "AriCtl LIST" shows it ("paula", ...)
+#
+# Units 0 to 3, and LOWLEVEL for programs that mix their own sounds (it
+# gives the default mode and rate, and the output).
+#UNIT 0 MODE=00480003 RATE=44100
+#UNIT 1 CHANNELS=2 OUTPUT=paula
+#UNIT LOWLEVEL MODE=00480001 RATE=22050

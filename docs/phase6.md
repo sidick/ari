@@ -242,6 +242,33 @@ mono modes asked for the list holds two and Return with none selected
 does nothing; Escape cancels; a filter that passes nothing opens no window.
 Screenshots (`build/run/req-[123].png`) are for review by eye.
 
+### M6.6: the installer, and the user documentation
+
+`dist/Install-ARI` installs ARI's `ahi.device` where there is no AHI, and
+where there is, asks (AVERAGE and EXPERT; NOVICE keeps what is there)
+whether to use it in place of AHI's. Yes sets AHI's aside as
+`DEVS:ahi.device.stock`, copies ARI's, marks it with
+`ENVARC:ARI/OwnDevice` and removes `ari.audio`; No keeps AHI's and
+installs `ari.audio`, putting AHI's back first if ARI's had replaced it.
+`Deinstall-ARI` removes ARI's device and puts AHI's back. A default
+`ENVARC:ARI/Units` (all comments) is installed where there is none.
+`scripts/release` ships `Devs/ahi.device` and `Prefs/Units`.
+`scripts/installtest` on `install-030` (AHI 4.18) goes through every
+path: NOVICE keeping AHI, AVERAGE replacing it, NOVICE keeping that,
+AVERAGE switching back, the NOVICE and AVERAGE deinstalls restoring
+AHI's device, and, with AHI's device renamed away, a NOVICE install and
+deinstall on a machine with no AHI.
+
+Found on the way: a mode ID ARI does not know (one saved for a sound card
+under AHI) made `AHI_AllocAudio()` fail; it now plays as the default
+mode, as the proposal said. `scripts/devtest` checks it.
+
+The user documentation (`userdocs/`) now describes ARI's own device as
+the way AHI programs play, and `ari.audio` as the way for a machine that
+keeps AHI: `AHI-Programs.md` is rewritten, with what the device does not
+do; `Installation.md`, `Settings-Reference.md` (Units), the index, the
+FAQ and the Shell and Outputs pages follow.
+
 ## AHI comparison
 
 The behaviours the documents do not give, measured against stock AHI 4.18
@@ -460,6 +487,6 @@ Left as ARI has them, with the reason:
 
 ## Next
 
-1. The installer's replace-or-keep choice, the user documentation, the
-   corpus on a machine with no AHI, the differential, the Phase 6
-   success criteria.
+1. The application corpus on a machine with no AHI (AmigaAMP,
+   DeliTracker, HippoPlayer, an AHI game, an SDL port), the differential
+   against stock AHI for it, and the Phase 6 success criteria.
