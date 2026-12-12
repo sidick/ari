@@ -29,8 +29,8 @@ Measured since:
 
 - **Memory** (Phase 5, `../phase5.md`, "Memory"): 95 KB at `-O3` (server
   89.4 KB, `ari.library` 5.6 KB), against 64 KB; 62.8 KB with all but the
-  mixing code built `-Os`, CPU cost not measured. The target is neither
-  met nor changed: Simon will decide at tuning, after ARI is complete.
+  mixing code built `-Os`, CPU cost not measured. Decided at tuning (Dec
+  2026): the target is raised to 128 KB, see "Changed since" below.
 
 ## Facts Phase 0 had to settle
 
@@ -143,4 +143,31 @@ machine for them, and they are measured on the 68030/50 reference.
 Copperline's 68020 and chip-RAM timing have to be checked as the 68030's
 were (`copperline-timing.md`), and the result passes only with the error
 band applied in the unfavourable direction.
+
+## Changed since: the memory target is raised (Dec 2026)
+
+| Item | Was | Now |
+| --- | --- | --- |
+| Memory | Server and `ari.library` code and static data 64 KB or less, rings excluded | **128 KB or less**, the same scope |
+
+Why: the server grew with what came after the target was set (prefs files,
+hosted AHI drivers, several outputs, the module report, the AHI host), and
+stands at 98.9 KB at `-O3` (`C:ARI` 93.3 KB, `ari.library` 5.6 KB; `phase7.md`
+"E. Sizes"). Meeting 64 KB meant building most of the code `-Os` (62.8 KB at
+Phase 5, CPU cost never measured) for a saving that matters only on a
+chip-RAM-only machine: most people using AHI today have fast RAM, and 99 KB
+is about 5% of a stock A1200's 2 MB. Simon's decision, taken at tuning as
+Phase 5 left it. 128 KB leaves 29 KB of headroom for 1.x. Not counted, as
+before: rings, `ahi.device` (54 KB) and `ari.audio` (7 KB), which load only
+when an AHI program uses them. The build stays at `-O3`.
+
+## Floor target: result (Dec 2026)
+
+Measured in Phase 7 (`../phase7.md`, "Result"): one stream 30.6% and two
+streams 51.1% of the server's time with `RATESNAP YES`, met within the
+measurement's error band; with the default, exact resampling, one stream is
+52.3% and two cannot get under half the CPU on a 68EC020/14. The target's
+wording "so nothing is resampled" does not hold on Paula, whose period gives
+22,030 Hz for a 22,050 Hz request; `RATESNAP` is what makes that so. The
+target is not changed.
 

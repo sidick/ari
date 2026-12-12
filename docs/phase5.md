@@ -135,8 +135,8 @@ set: prefs files, hosted AHI drivers, several outputs at once, the
 module report. Built `-Os` but for the mixing code (`engine.c`, `mix.c`
 and `ring.c` kept at `-O3`), the two come to 62.8 KB; what that costs in
 CPU was not measured. Simon's decision: record it, and decide at
-tuning, not trade speed for size now. The target stays open
-(`phase0/verdict.md`); the lead is in `optimisation.md`.
+tuning, not trade speed for size now. Decided at tuning (Dec 2026): the
+target is raised to 128 KB (`phase0/verdict.md`, "Changed since").
 
 ## Success criteria for 1.0
 

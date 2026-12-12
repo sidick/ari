@@ -231,8 +231,8 @@ The 68030 figures are Phase 6's (12.4% and 5.1%).
 | `ari.audio` | 7,200 | 0 | 12 | 7,212 |
 
 The server has grown 3.1 KB of code since Phase 5 (78,916 then); server
-and library together are 98.9 KB against the 64 KB target, which stays
-open (`phase5.md`, "Memory").
+and library together are 98.9 KB; the 64 KB target was raised to 128 KB
+after tuning (`phase0/verdict.md`, "Changed since").
 
 ### B. Server CPU (Copperline)
 
