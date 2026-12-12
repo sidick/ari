@@ -516,3 +516,87 @@ Open questions, with the recommended answer:
 3. Should "Save stream gains" also save the master gains (they are
    server settings, `ENV:ARI/Settings`, not stream lines)? Recommend no:
    the menu says stream gains, and the config tool will own the rest.
+
+## 9. As built
+
+The window of `tools/arimixer.c` follows sections 1–6; where OS 3.2.2's
+classes (the test machine, `scripts/mixertest` on bench-030) would not do
+what the design assumed, this is what was built instead, and why.
+
+- **Meter class.** `fuelgauge.gadget`'s minimum width is 48 px (six
+  characters, for its percentage figure) in either orientation, with or
+  without text, and `CHILD_MinWidth`/`CHILD_MaxWidth` do not go below a
+  class's own minimum (measured with `GM_DOMAIN`). The design's fallback,
+  horizontal gauges under the value, costs 2 × 18 px of travel. So the
+  meters are a private subclass of `fuelgauge.gadget` that overrides
+  `GM_DOMAIN` alone (`meter_dispatch`, 20 lines; the rendering is the
+  stock class's): the one custom class in the tool. A meter is 8 px wide
+  (a 6 px fill inside the gauge's bevel), not 6.
+- **Chooser.** `CHOOSER_PopUp`, not `CHOOSER_DropDown`: a drop-down shows
+  a title, a pop-up shows the choice. Its label is "Output" without the
+  underscore: window.class dispatches the O key to the chooser, which
+  opens the list; the window handles O and Shift-O itself (next, previous
+  output), as section 4.1 wants.
+- **Strip Mute** is the check box without the word (risk 0 came true: with
+  "Mute" the pan row is 84 px inside a 78 px strip at Topaz 8); the hint
+  says "Mutes this stream". The pan row has no trailing space either.
+- **Owner and state** are two read-only text buttons, 12 px each, not a
+  two-line label of 8 px lines: a label image is not cleared when its text
+  changes (the old text shows through, on scrolling and on a state
+  change), and `button.gadget` draws "\n" as a box. The gain slider has
+  about 60 px of travel at 640x256, against the design's 64.
+- **Strip width.** A group's bevel takes 12 px of the strip's 96, so the
+  name and owner are cut to 10 characters at Topaz 8, not 12. The group's
+  `LAYOUT_InnerSpacing` 4 is 8 px between strips on 3.2; the pitch is
+  measured from the laid-out strips after the first open and the window
+  built again once if the estimate held too many (`measure_strips`).
+- **Nothing is disposed while the window is open.** window.class keeps
+  pointers to the gadgets for its keyboard handling: a key after
+  `LAYOUT_RemoveChild` or `CHILD_ReplaceObject` in an open window crashed
+  (80000004, 80000008). So the strips area is a `page.gadget` (page 0 the
+  strips, page 1 the text of 3.2/3.3), strips are only ever added
+  (`LAYOUT_AddChild` on OM_SET, layout.gadget 47; before 47 a new stream
+  builds the window again), a stream that has gone leaves a blank, ghosted
+  strip until the window is next opened, the scroller row is always there
+  and ghosted when every strip is shown (not hidden), and a resize that
+  changes the strip count builds the window again at its new size rather
+  than creating or disposing strips in place.
+- **The strips area's text** (no streams, failed, refused) is one line,
+  not wrapped: a text button, for the same clearing reason as above.
+- **`LAYOUT_DeferLayout`** is not used: with it, a child replaced from the
+  input loop showed one relayout late. Resizes go through a rebuild, so
+  nothing heavy runs in input.device's context.
+- **Stack.** ReAction's layout overflowed a Shell's 4 KB stack (a double
+  fault); the tool declares libnix's `__stack` of 32 KB.
+- **Server gone.** `AriCtl QUIT FORCE` ended the server without an
+  `ARINF_QUIT` reaching the tool; the 3.7 defence (`ARIERR_NOSERVER` from a
+  call) returns the window to the Start state.
+- **Live drag.** Sliders use `ICA_TARGET ICTARGET_IDCMP`, which window.class
+  reports as `WMHI_GADGETUP` for every movement; a level is sent at most
+  once per 100 ms tick and the last one at the next tick, and the server's
+  notifications for that gadget are ignored for 300 ms after a send
+  (section 4.4). Not exercised by the gate.
+- **`scripts/mixertest`.** Markers are acknowledged both ways (the host
+  writes `ack-N` when its actions for marker N are done; the guest waits
+  for it): under seven players the 50 MHz 030 runs the window well below
+  real time and fixed waits were not enough. Players four to seven play a
+  22030 Hz tone (no resampling) and the server still reports degraded, so
+  mixer-4's status line is also the overload case of 3.5 (mixer-9 is not
+  taken separately). mixer-7 resizes the window smaller (a 256-line screen
+  has no room to grow). mixer-8b needs the server in `C:`, which the
+  script copies. The strips' keyboard is checked too (cursor right twice
+  and space mute the third stream).
+- **The scroller** is kept to the proportional gadget's contract
+  (1 <= visible <= total, top <= total - visible): outside it (total 6,
+  visible 6, or a text page's 0) a click on its arrow hung input.device.
+- **Outputs changing** while the window is open (3.7 says they do not): a
+  different count rebuilds the window; a changed label (failed, say) is
+  edited with the list detached from the chooser, as the class requires.
+- **"Moved ... to ..."** holds the status line for 3 s, since the move's
+  own notification refreshes the line at once.
+- The gate also checks Stream > Move to output (by mouse, `mixer-menu.png`
+  and `mixer-3b.png`), the wheel (`mixer-4c.png`) and a live drag of the
+  master knob (`AriCtl paula` shows the new gain).
+- **Not tested here:** the 3.5/3.9 branch (horizontal meters, hints
+  absent, the rebuild on a new stream), the Topaz 8 fallback of 1.2, and
+  Help (amigaguide, `PROGDIR:ARI.guide` node `AriMixer`).

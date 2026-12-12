@@ -13,5 +13,5 @@ add_executable(AriCtl arictl.c keep.c)
 target_link_libraries(AriCtl PRIVATE ari_core ari_api)
 
 # The mixer window, a ReAction commodity (OS 3.2, or 3.5/3.9).
-add_executable(AriMixer arimixer.c keep.c)
+add_executable(AriMixer arimixer.c keep.c meter.c)
 target_link_libraries(AriMixer PRIVATE ari_core ari_api)

@@ -22,6 +22,13 @@ ari_add_test(paula)
 ari_add_test(ahimode)
 ari_add_test(prefs)
 
+# AriMixer's meter mapping, a pure function beside the tool.
+add_executable(test_meter test_meter.c ${CMAKE_CURRENT_SOURCE_DIR}/../tools/meter.c)
+if(NOT AMIGA)
+    target_link_libraries(test_meter PRIVATE m)
+endif()
+add_test(NAME meter COMMAND test_meter)
+
 # The 68020 assembler against the C, on the m68k only.
 if(AMIGA)
     ari_add_test(mix_m68020)

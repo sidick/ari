@@ -4,16 +4,26 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # AriMixer on a Copperline machine (default bench-030, OS 3.2.2), driven
-# through Copperline's control server:
+# through Copperline's control server (docs/arimixer-design.md, section 7):
 # - without the ReAction classes it says so and fails cleanly;
 # - with the server on Paula, null and an output that fails, two players
-#   and the window open, screenshots are taken as it opens (mixer-1.png),
-#   after AriCtl changes a stream and the master gain (mixer-2.png) and
-#   after a third player starts (mixer-3.png): they are for review by eye;
+#   and the window open, screenshots are taken for review by eye:
+#     mixer-1   opened with two streams on Paula
+#     mixer-2   after AriCtl sets a stream to 50%, pans another, and the
+#               master to 80%
+#     mixer-3   a third player
+#     mixer-4   seven players: six strips and the scroller; mixer-4b after
+#               a click on the scroller's right arrow
+#     mixer-5   the chooser moved to "3: nonesuch" with the O key: the
+#               reason in the strips area, the master ghosted
+#     mixer-6   the release hotkey: "released", "Resume", strips "silenced"
+#     mixer-7   the window made smaller by dragging the sizing gadget
+#     mixer-8   the server quit: the Start button; mixer-8b after Start
 # - a click on a stream's Mute box mutes it in the server (at fixed
-#   coordinates: mixer-1.png shows where);
+#   coordinates: mixer-1.png shows where); cursor right twice and space
+#   mute the third stream (the keyboard's current strip);
 # - the release hotkey releases Paula;
-# - Right-Amiga-S (Save stream settings) writes ENV: and ENVARC:;
+# - Right-Amiga-S (Save stream gains) writes ENV: and ENVARC:;
 # - Right-Amiga-H hides the window and the popup hotkey brings it back
 #   where it was (a digest of its title bar);
 # - a second AriMixer leaves at once (the first is shown), and Ctrl-C
@@ -32,9 +42,24 @@ mkdir -p "$run"
 [ -f "$run/tone.wav" ] && [ -f "$run/tone.8svx" ] ||
     { echo "mixertest: run scripts/itest first (it makes the tones)" >&2; exit 2; }
 
+# A tone at Paula's own rate: the seven players must not overload the
+# 50 MHz 030 with resampling, or the window (below the server's priority)
+# gets no time while they play.
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22030
+d = b''.join(struct.pack('<hh', int(9000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(-6000 * math.sin(2 * math.pi * 882 * i / r))) for i in range(r))
+open(f'{run}/tone-paula.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+EOF
+
 T=ARI:amiga/tools
 cat > "$run/mixertest" <<EOF
 Copy ARI:amiga/library/ari.library LIBS: QUIET
+Copy ARI:amiga/server/ARI C: QUIET
 Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
 Echo "== no classes"
 Assign LIBS: SYS:Classes REMOVE
@@ -49,23 +74,56 @@ Wait 1
 Run >NIL: $T/AriMixer >ARI:run/mixer.txt "RELEASEKEY=ctrl alt r"
 Wait 6
 Echo >ARI:run/mixer-1 ""
-Wait 3
+Execute ARI:run/ack 1
 Echo "== clicked"
 $T/AriCtl tone.wav
 $T/AriCtl tone.8svx GAIN=-6dB PAN=50 MUTE=YES
 $T/AriCtl MASTER=80
 Wait 3
 Echo >ARI:run/mixer-2 ""
-Wait 1
+Execute ARI:run/ack 2
 Run >NIL: $T/AriPlay >NIL: ARI:run/tone.wav NAME=third LOOP
 Wait 3
 Echo >ARI:run/mixer-3 ""
-Wait 10
+Execute ARI:run/ack 3
+Echo "== keys"
+$T/AriCtl third
+$T/AriCtl paula
+Echo "== moved"
+$T/AriCtl
+$T/AriCtl third OUTPUT=paula
+Wait 2
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone-paula.wav NAME=fourth LOOP GAIN=80
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone-paula.wav NAME=fifth LOOP
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone-paula.wav NAME="a long stream name" LOOP
+Run >NIL: $T/AriPlay >NIL: ARI:run/tone-paula.wav NAME=seventh LOOP
+Wait 3
+$T/AriCtl seventh PAN=-100
+Wait 12
+Echo >ARI:run/mixer-4 ""
+Execute ARI:run/ack 4
+Echo "== scrolled"
+Echo >ARI:run/mixer-5 ""
+Execute ARI:run/ack 5
+Echo >ARI:run/mixer-6 ""
+Execute ARI:run/ack 6
 Echo "== release key"
 $T/AriCtl paula
+Echo >ARI:run/mixer-7 ""
+Execute ARI:run/ack 7
 Echo "== saved"
 Type ENVARC:ARI/Streams
 Type ENV:ARI/Streams
+Echo "== hidden"
+Echo >ARI:run/mixer-8 ""
+Execute ARI:run/ack 8
+$T/AriCtl QUIT FORCE
+Wait 4
+Echo "== quit"
+Echo >ARI:run/mixer-9 ""
+Execute ARI:run/ack 9
+Echo "== started"
+$T/AriCtl
 Echo "== second"
 $T/AriMixer
 Echo "rc=\$RC"
@@ -78,14 +136,24 @@ Echo "rc=\$RC"
 $T/AriCtl QUIT FORCE
 EOF
 
+# ARI:run/ack N: waits until the host has done its part for marker N.
+cat > "$run/ack" <<'ACK'
+.key N
+Lab again
+If NOT EXISTS ARI:run/ack-<N>
+    Wait 1
+    Skip again BACK
+EndIf
+ACK
+
 {
     echo "; Written by scripts/mixertest"
     echo "FailAt 21"
     echo "Execute ARI:run/mixertest >ARI:run/out.txt"
     echo "Echo >ARI:run/done \"rc=\$RC\""
 } > "$run/autorun"
-rm -f "$run/done" "$run/hide.txt" "$run/out.txt" "$run/mixer.txt" "$run/ccp.json" "$run"/mixer-[123] \
-    "$run"/mixer-[123].png
+rm -f "$run/done" "$run/hide.txt" "$run/out.txt" "$run/mixer.txt" "$run/ccp.json" \
+    "$run"/mixer-[1-9] "$run"/mixer-[1-9]*.png "$run"/ack-[1-9]
 
 copperline -c "$config" --cpu-clock 50 --no-jit --noaudio --control :0 \
     --control-info "$run/ccp.json" >"$run/copperline.log" 2>&1 &
@@ -105,68 +173,175 @@ def ctl(method, params=None):
     a = ['copperline-ctl', '--info', info, method]
     if params is not None:
         a.append(json.dumps(params))
-    r = json.loads(subprocess.run(a, capture_output=True, text=True, check=True).stdout)
+    p = subprocess.run(a, capture_output=True, text=True)
+    if p.returncode:
+        if debug and method != 'regs.get':
+            for m in ['regs.get', 'pc_history']:
+                q = subprocess.run(['copperline-ctl', '--info', info, m],
+                                   capture_output=True, text=True)
+                print(f'mixertest: {m}: {q.stdout.strip()[:3000]}')
+        sys.exit(f'mixertest: {method} failed: {p.stderr.strip() or p.stdout.strip()}')
+    r = json.loads(p.stdout)
     if 'error' in r:
         sys.exit(f'mixertest: {method}: {r["error"]}')
+    if debug and method == 'run_until' and r['result'].get('reason') not in (None, 'seconds'):
+        print(f'mixertest: stop: {json.dumps(r["result"])[:600]}')
     return r['result']
 
+# MIXERTEST_DEBUG=1: report where AriMixer is loaded and, on a crash, the
+# registers and the last PCs (compare with m68k-amigaos-objdump of AriMixer).
+debug = bool(os.environ.get('MIXERTEST_DEBUG'))
+if debug:
+    ctl('break.add', {'kind': 'loadseg', 'name': 'AriMixer'})
+
 t = 5.0
-def until(path, limit=120):
-    """Runs the machine on, a second at a time, until the guest makes path."""
+def run_on(secs):
     global t
+    t += secs
+    ctl('run_until', {'seconds': t})
+
+def until(path, limit=200):
+    """Runs the machine on, a second at a time, until the guest makes path."""
     while not os.path.exists(f'{run}/{path}'):
         if t > limit:
             sys.exit(f'mixertest: {path} did not appear by {limit} s')
-        t += 1
-        ctl('run_until', {'seconds': t})
+        run_on(1)
 
-until('mixer-1')
-ctl('capture.screenshot', {'path': f'{run}/mixer-1.png'})
-# tone.wav's Mute box, the second row of output 1, where the window
-# opens on bench-030's Workbench screen (see mixer-1.png).
-ctl('input.mouse_to', {'x': 558, 'y': 98})
-# Intuition reads the button at vertical blank: frames between each step.
-ctl('run_until', {'seconds': t + 0.2})
-ctl('input.mouse', {'left': True})
-ctl('run_until', {'seconds': t + 0.5})
-ctl('input.mouse', {'left': False})
-ctl('run_until', {'seconds': t + 0.8})
-t += 1
-until('mixer-2')
-ctl('capture.screenshot', {'path': f'{run}/mixer-2.png'})
-until('mixer-3')
-ctl('capture.screenshot', {'path': f'{run}/mixer-3.png'})
+def shot(name):
+    ctl('capture.screenshot', {'path': f'{run}/{name}.png'})
+
+def ack(n):
+    """Lets the guest go on from marker n."""
+    open(f'{run}/ack-{n}', 'w').write('ok')
+
+def click(x, y):
+    """Intuition reads the button at vertical blank: frames between each step."""
+    ctl('input.mouse_to', {'x': x, 'y': y})
+    run_on(0.2)
+    ctl('input.mouse', {'left': True})
+    run_on(0.3)
+    ctl('input.mouse', {'left': False})
+    run_on(0.5)
+
+def drag(x, y, x2, y2):
+    ctl('input.mouse_to', {'x': x, 'y': y})
+    run_on(0.2)
+    ctl('input.mouse', {'left': True})
+    run_on(0.3)
+    ctl('input.mouse_to', {'x': x2, 'y': y2})
+    run_on(0.5)
+    ctl('input.mouse', {'left': False})
+    run_on(1.0)
 
 def chord(mods, key):
     """Holds the qualifiers, taps the key, lets go; then runs 0.5 s on."""
-    global t
     for m in mods:
         ctl('input.key', {'rawkey': m, 'action': 'press'})
-    ctl('run_until', {'seconds': t + 0.1})
+    run_on(0.1)
     ctl('input.key', {'rawkey': key, 'action': 'tap'})
-    ctl('run_until', {'seconds': t + 0.3})
+    run_on(0.2)
     for m in reversed(mods):
         ctl('input.key', {'rawkey': m, 'action': 'release'})
-    ctl('run_until', {'seconds': t + 0.5})
-    t += 0.5
+    run_on(0.5)
 
 CTRL, LALT, RAMIGA = 0x63, 0x64, 0x67
+KEY_O, KEY_R, KEY_S, KEY_H, KEY_M = 0x18, 0x13, 0x21, 0x25, 0x37
+KEY_RIGHT, KEY_SPACE, KEY_WHEEL_UP = 0x4e, 0x40, 0x7a
 def title_bar():
     return ctl('capture.region_digest', {'x': 100, 'y': 17, 'w': 400, 'h': 6})['digest']
 
-chord([CTRL, LALT], 0x13)       # Ctrl-Alt-R, the release hotkey
-chord([RAMIGA], 0x21)           # Save stream settings
+# Where the gadgets are on bench-030's 640x256 Workbench (see mixer-1.png
+# and mixer-4.png; the window opens at (0,11), 640x245).
+MUTE_1 = (133, 222)         # tone.wav's Mute box, the first strip
+ARROW_RIGHT = (690, 243)    # the scroller's right arrow
+SIZE = (694, 266)           # the sizing gadget
+MASTER_80 = (291, 53)       # the master knob at 80% (mixer-3)
+START = (337, 143)          # the Start button, no server (the window 540 wide after mixer-7)
+
+AWAY = (400, 20)            # off the gadgets: no hint in the shots
+
+until('mixer-1')
+shot('mixer-1')
+click(*MUTE_1)
+ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+run_on(2)
+ack(1)
+until('mixer-2')
+shot('mixer-2')
+ack(2)
+until('mixer-3')
+shot('mixer-3')
+chord([], KEY_RIGHT)        # the current strip: tone.8svx, then third
+chord([], KEY_RIGHT)
+chord([], KEY_SPACE)        # mutes it
+run_on(2)
+drag(MASTER_80[0], MASTER_80[1], MASTER_80[0] + 110, MASTER_80[1])   # live drag: master up
+ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+run_on(2)
+# Stream > Move to output > 2: null, on the current strip (third).
+ctl('input.mouse_to', {'x': 245, 'y': 16})
+run_on(0.3)
+ctl('input.mouse', {'right': True})
+run_on(0.5)
+ctl('input.mouse_to', {'x': 262, 'y': 50})
+run_on(0.5)
+shot('mixer-menu')
+ctl('input.mouse_to', {'x': 400, 'y': 60})
+run_on(0.5)
+ctl('input.mouse', {'right': False})
+run_on(4)
+shot('mixer-3b')
+ack(3)
+until('mixer-4')
+shot('mixer-4')
+click(*ARROW_RIGHT)
+ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+run_on(4)
+shot('mixer-4b')
+chord([], KEY_WHEEL_UP)     # the wheel: one strip back
+run_on(3)
+shot('mixer-4c')
+ack(4)
+until('mixer-5')
+chord([], KEY_O)            # 2: null
+run_on(2)
+chord([], KEY_O)            # 3: nonesuch
+run_on(3)
+shot('mixer-5')
+chord([], KEY_O)            # back to 1: paula
+run_on(4)
+ack(5)
+until('mixer-6')
+chord([CTRL, LALT], KEY_R)  # Ctrl-Alt-R, the release hotkey
+run_on(3)
+shot('mixer-6')
+ack(6)
+until('mixer-7')
+drag(SIZE[0], SIZE[1], 590, 245)    # smaller: fewer strips, less travel
+run_on(10)                  # the window is built again, under the players' load
+shot('mixer-7')
+chord([RAMIGA], KEY_S)      # Save stream gains
+run_on(4)
+ack(7)
+until('mixer-8')
 shown = title_bar()
-chord([RAMIGA], 0x25)           # Hide
+chord([RAMIGA], KEY_H)      # Hide
 hidden = title_bar()
-chord([CTRL, LALT], 0x37)       # Ctrl-Alt-M, the popup hotkey
+chord([CTRL, LALT], KEY_M)  # Ctrl-Alt-M, the popup hotkey
 # Building the window again takes a few seconds beside the server.
-back = t + 5
+back = t + 15
 while title_bar() != shown and t < back:
-    t += 0.5
-    ctl('run_until', {'seconds': t})
+    run_on(0.5)
 if not (shown != hidden and title_bar() == shown):
     open(f'{run}/hide.txt', 'w').write('fail')
+ack(8)
+until('mixer-9')
+run_on(2)
+shot('mixer-8')
+click(*START)
+run_on(8)
+shot('mixer-8b')
+ack(9)
 until('done')
 EOF
 
@@ -187,22 +362,36 @@ if 'is missing' not in s or 'rc=20' not in s:
 if '"tone.wav" (AriPlay): playing' not in section('clicked') or \
    ' muted' not in section('clicked'):
     fail.append('a click on the Mute box did not mute the stream')
+if '"third" (AriPlay): playing' not in section('keys') or ' muted' not in section('keys'):
+    fail.append('cursor right and space did not mute the third stream')
+m = section('moved')
+i = m.find('output 2 null')
+j = m.find('"third"', i)
+if i < 0 or j < 0 or (m.find('output 3', i) >= 0 and m.find('output 3', i) < j):
+    fail.append('Stream > Move to output did not move the third stream to null')
+if 'gain 80%' in section('keys') or ', gain 1' not in section('keys'):
+    fail.append('dragging the master knob did not raise the master gain above 100%')
 if 'paula (default): released' not in section('release key'):
     fail.append('the release hotkey did not release Paula')
 saved = section('saved')
 if saved.count('"tone.wav" GAIN=') != 2 or saved.count('MUTE=YES') < 4:
-    fail.append('Save stream settings did not write both files')
+    fail.append('Save stream gains did not write both files')
 if os.path.exists(f'{run}/hide.txt'):
     fail.append('Hide and the popup hotkey did not hide and show the window')
+if 'Output 1' not in section('started') and 'paula' not in section('started'):
+    fail.append('Start did not start the server again')
 if 'rc=0' not in section('second'):
     fail.append('a second AriMixer did not leave quietly')
 if 'rc=5' not in section('break') or 'Process' in section('break'):
     fail.append('Ctrl-C did not end AriMixer')
 if open(f'{run}/mixer.txt').read().replace('[CLI 4]', '').strip():
     fail.append('AriMixer said: ' + open(f'{run}/mixer.txt').read().strip())
+for n in ['1', '2', '3', '4', '4b', '4c', '5', '6', '7', '8', '8b']:
+    if not os.path.exists(f'{run}/mixer-{n}.png'):
+        fail.append(f'no screenshot mixer-{n}.png')
 for f in fail:
     print(f'mixertest: FAIL: {f}')
 print(f'mixertest: {len(fail)} failures' if fail else
-      f'mixertest: PASS (screenshots for review: {run}/mixer-[123].png)')
+      f'mixertest: PASS (screenshots for review: {run}/mixer-*.png)')
 sys.exit(1 if fail else 0)
 EOF
