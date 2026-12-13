@@ -125,7 +125,8 @@ Streams cannot be sent to it. Fix the setting and restart the server.
   [Overload and priorities](#overload-and-priorities). Check the underrun
   counts in the list.
 - A program disabled multitasking for longer than ARI had mixed ahead.
-  Raise `AHEAD` (say 4) in `ENV:ARI/Settings` and restart the server.
+  Raise `AHEAD` (say 4) in `ENV:ARI/Settings` and restart the server; see
+  below for how long a pause each setting rides out.
 - Another program is writing to Paula directly at the same time. Release
   Paula while it runs.
 - 14-bit calibration: if the server printed `... is not a calibration
@@ -191,9 +192,17 @@ unit; use Paula's 8-bit mode without dither on a slow machine; run fewer
 programs at once. A longer `QUANTUM` cuts the per-pass costs a little,
 at the price of delay.
 
-A program that disables multitasking for a long time, as some do, causes
-dropouts regardless, as it does under AHI; `AHEAD` is the only defence
-on Paula.
+A program that disables multitasking for a long time, as some do, can
+cause dropouts. ARI mixes in a task, so it copes less well with this than
+AHI's Paula driver, which mixes from an interrupt that multitasking being
+off does not stop. In one set of measurements (a 68030/50, AHI's
+14-bit mode), the default settings rode out about 10 ms with
+multitasking forbidden, `AHEAD 4` about 20 ms, and AHI more than the
+40 ms tried; a program that holds off multitasking for longer than that,
+while loading say, can make ARI's sound break up where AHI's would not.
+`AHEAD` is the defence on Paula: raise it, at the cost of delay. A
+program that disables interrupts (not just multitasking) for 20 ms
+breaks up both ARI and AHI, and `AHEAD` does not help against that.
 
 ## FAQ
 

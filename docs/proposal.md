@@ -353,8 +353,9 @@ written down before any benchmark is run so that Phase 0 can fail.
   degrades in a fixed order (lower resampling quality, then drop the
   lowest-priority streams) and the mixer shows that it has.
 - **Other software disabling multitasking** for long periods will cause
-  dropouts, as it does with AHI; the output ring depth is the only
-  defence and is a prefs setting.
+  dropouts; the output ring depth is the only defence and is a prefs
+  setting. AHI's Paula driver mixes from an interrupt and rides out more
+  than ARI's task does (`docs/optimisation.md`, "Forbid() tolerance").
 
 ### Client and server lifetime
 

@@ -184,3 +184,127 @@ with `mixbench` or `enginebench`, before and after.
   named profiles, not a matrix. Depends on, and best done with, the measured
   admission control above.
 
+
+## Forbid() tolerance, ARI against AHI
+
+The question: does ARI, whose mixer is a separate task, cope worse than
+AHI with programs that stop the OS? `scripts/forbidtest` measures it
+(`bench/forbidspin`: a priority-0 task spins for N ms under `Forbid()` or
+`Disable()`, then sleeps 100 ms, for 4 s, while a steady 1234 Hz tone
+plays; Paula's channels captured per channel, a 1 ms window under 1% of
+the peak counted as a gap and a change of over 45 degrees in the tone's
+phase between 2 ms windows as a jump). ARI: `bench-030`, Paula 14-bit at
+22,030 Hz, 10 ms quanta, `AHEAD` 2 (the default) and 4, AriPlay looping a
+WAV. AHI: `ahi-030`, AHI 4.18's `paula.audio`, mode `00020001` (14 bit
+stereo++) mixing at 22,030 Hz, `ahiclient tone` low-level with AHI's
+default player rate. One configuration only; AHI's other modes, player
+rates and its optional mixing task were not tried, and Forbid() was not
+taken past 40 ms, so "more than 40 ms" is a lower bound for that setup. The jump
+count skips windows next to silence, so it understates ARI's phase jumps
+after a gap relative to AHI's replayed buffers.
+
+**What AHI's Paula driver does** (read from `Drivers/Paula/paula_audio.a`
+in the AHI 6.0 source, to learn the behaviour; nothing copied): the AUD0
+hardware interrupt only writes the next chip buffer's pointers into Paula
+and `Cause()`s a software interrupt (`p_PlaySoftInt`); that soft interrupt
+calls the PlayerFunc, AHI's mixer and the 8/14-bit conversion into the
+other half of a double buffer in chip RAM. The buffer is one player
+period: `ahi.device` defaults `AHIA_PlayerFreq` to 50 Hz, so 20 ms, two
+of them. The env variable `AHIpaulaMixTaskPri` can move the mixing to a
+process instead, but the default is the soft interrupt. Software
+interrupts run whatever any task has `Forbid()`-ed; only `Disable()`
+holds them off.
+
+| Disturbance (every ~100 ms, 4 s) | ARI AHEAD 2 (10 ms x 2) | ARI AHEAD 4 (10 ms x 4) | AHI paula.audio (20 ms x 2) |
+| --- | --- | --- | --- |
+| none | 0 gaps, 0 jumps, 0 underruns | 0 gaps, 0 jumps, 0 underruns | 0 gaps, 0 jumps |
+| Forbid() 5 ms | 0, 0, 0 | 0, 0, 0 | 0, 0 |
+| Forbid() 10 ms | 0, 0, 0 | 0, 0, 0 | 0, 0 |
+| Forbid() 20 ms | 8 gaps (72 ms), 0 jumps, 9 underruns | 0, 0, 0 | 0, 0 |
+| Forbid() 40 ms | 27 gaps (591 ms), 0 jumps, 65 underruns | 4 gaps (36 ms), 0 jumps, 4 underruns | 0, 0 |
+| Disable() 5 ms | 0, 0, 0 | 0, 0, 0 | 0, 0 |
+| Disable() 20 ms | 0 gaps, 36 jumps, 0 underruns | 0 gaps, 39 jumps, 0 underruns | 0 gaps, 2 jumps |
+
+The comparison is not on equal buffering: AHI's 20 ms x 2 holds about
+40 ms of audio, ARI's default 10 ms x 2 (plus the block playing) about
+30 ms and `AHEAD 4` about 50 ms. Even so the result is clear: AHI's
+output is untouched by a 40 ms `Forbid()`, because its mixer runs in a
+software interrupt that `Forbid()` cannot stop; ARI's mixer is a task, so
+a `Forbid()` longer than the audio mixed ahead is a gap, as Phase 0 found
+(`phase0/paula-ring.md`), and `AHEAD 4` still loses 4 blocks to 40 ms. ARI
+queues silence when it is behind (an underrun each); AHI, when it is
+late, has Paula replay the buffer still in its registers (a phase jump,
+no silence). Under `Disable()`, which stops interrupts too, neither
+mixes: the figures there measure the interrupt's slack, one buffer, and
+AHI's 20 ms buffer rides out a 20 ms `Disable()` where ARI's 10 ms block
+is replayed on nearly every spin (36 jumps for 33 spins); `AHEAD` does not
+help, since the interrupt, not the task, is what is held off. Note that
+the client side is not in this test: AriPlay refills its stream from a
+task too, but with a ring of its own, and a program that `Forbid()`s is
+usually the one playing.
+
+**Lead:** mix the Paula output from Paula's interrupt, as AHI's Paula driver does
+and `toccata.audio` does below 128 frames (`phase3.md`; read from their
+behaviour, not copied): the AUD0 handler (or a
+software interrupt it `Cause()`s, so that the hardware interrupt stays
+short) runs the engine's pass for the next block, and the server task is
+left with the clients and the control port. That makes the Paula output
+immune to `Forbid()` at any `AHEAD`, and `AHEAD` could then come down,
+taking latency with it. The costs to weigh: a pass in interrupt context
+cannot `Wait()` or take semaphores (the stream rings are already
+lock-free, so the engine itself is a candidate), it runs above every task
+including the server's own control path, and the mixing time is then
+charged to interrupt time (12–13% of a 68030/50 here, more under load:
+the overload ladder would need another signal than the task falling
+behind). A cheaper half-step is a longer block for the interrupt's slack
+alone (the `Disable()` row), which is what `QUANTUM 20` already gives at
+the cost of latency.
+
+## Hardware mixing cards (post-1.0 lead)
+
+The question (2026-12-13): is there Amiga hardware that mixes voices itself,
+so that ARI could hand it the mixing instead of doing it on the 68k? Web
+survey, behaviour read from public sources only (no code copied). AHI's
+driver ABI already has the shape: a driver that leaves `AHISF_MIXING` and
+`AHISF_TIMING` clear in `AHIsub_AllocAudio` gets every channel call routed
+to it (`AHIsub_LoadSound`/`UnloadSound`/`SetVol`/`SetFreq`/`SetSound`/
+`SetEffect`, `AHIsub_Start`/`Stop`) and calls the client's PlayerFunc and
+SoundFunc itself; `AHIsub_GetAttr(AHIDB_MaxChannels)` gives the voice count
+(https://arp2.sourceforge.net/ahi/docs/ahi_sub.html). ARI's adapter refuses
+exactly those modes today (`server/out_ahi.c`, "the card mixes in hardware").
+
+| Card | Hardware voices | Exposure | Driver, licence | Status, install base |
+| --- | --- | --- | --- | --- |
+| **ZZ9000AX** (MNT; Zorro II/III, 48 kHz fixed) | 32 voices in the card's "voice engine": 8/16-bit mono samples uploaded once to a 16–32 MiB bank on the card; per-voice freq/vol, nearest/linear/cubic interpolation, anticlick ramps, soft limiter; one voice session at a time | AHI non-mixing modes `$CAFE0002`–`0004` ("Hardware mixing, 32 voices"), via `zz9k.library` rev 42+ and firmware 3.0; `AHIST_DYNAMICSAMPLE` refused (Play16, datatypes); PlayerFunc runs 160–320 ms ahead (engine lead ≥160 ms); 32 voices cost 2.6 ms per 20 ms tick on a 68060 (13%). Stereo++ `$CAFE0000/1` stay software | `zz9000ax.audio` 4.35, BlitterStudio fork, GPL-3.0-or-later (https://github.com/BlitterStudio/zz9000-drivers, `ahi/README.md`); v3.0.0-rc1 2026-12-07 with matching RC1 firmware; qualified on Zorro III only (https://github.com/BlitterStudio/zz9000-drivers/pull/223) | Confirmed, pre-release; a few hundred ZZ9000s at most, fewer AX |
+| **AmiGUS** (Alinea, Zorro II 2025; PCMCIA Mini in beta) | 32-voice wavetable, 8/16-bit, 32 MB sample RAM, per-voice pan, loop points, ADSR, mixed at 192 kHz/24-bit (https://amiga.resource.cx/exp/amigus) | Registers (register-map .xlsx in the repo), used by HippoPlayer's "wavetable support" and CAMD; the AHI driver uses the card's *stream* interface, i.e. AHI mixes on the 68k | `AmiGUS.audio` LGPL-3.0, AHI 4.18 (https://github.com/necronomfive/AmiGUS-pub); no AHI hardware-mixing mode | Confirmed hardware, no AHI voice mode; new, small but growing |
+| Delfina / Lite / Plus / 1200 (Petsoff, 1996–2001) | DSP56002 mixes: "infinite number of virtual AHI channels" (https://amiga.resource.cx/exp/delfinaplus) | `delfina.audio` 4.x + `delfina.library`, presumably non-mixing AHI modes (not verified) | Closed, © Petsoff; no source found | Rare, out of production |
+| Vampire V4 / Apollo (SAGA "Arne" core) | Several DMA channels, 16-bit (count unconfirmed) | The AHI driver plays AHI's *mixed* buffer on "Arne channel 7" (SAGADriver readme, https://aminet.net/driver/other/SAGADriver.readme): software mixing | Apollo-Team, binary only | Niche; no AHI voice mode |
+| Toccata, Prelude, Melody, Concierto, ES1370/FM801 (Mediator), MiSTer/MiST Minimig AHI, AudioPi (Emu68) | None: codec plays one stereo stream | Software-mixing AHI modes only | Various; Mediator and Prelude closed, AudioPi GPL-3 | Already covered by ARI's hosted-driver output |
+| Paula, Z3660, PiStorm/Emu68 itself | Paula: 4 voices, 8-bit, no AHI hardware mode shipped; Z3660: no audio found | — | — | Nothing to offload to |
+
+**What it would mean for ARI.** Only the ZZ9000AX has a shipped AHI
+hardware-mixing path today, and it is a *channel* model (sample uploaded
+once, voice retriggered), not a *stream* model: ARI's streams are endless
+rings, which is exactly what those modes refuse (`AHIST_DYNAMICSAMPLE`).
+So the natural fit is not ARI's engine but `ahi.device`'s low-level
+clients (trackers, games): a per-allocation "hardware voice" path that, on
+an output of a new type, forwards `AHI_LoadSound`/`SetSound`/`SetVol`/
+`SetFreq` to the card's voices (through the card's own AHI driver's
+`AHIsub_*` calls, hosted non-mixing, or its library) instead of the channel
+mixer, and falls back to the channel mixer when voices run out or a sound
+is dynamic. Costs: a second allocation path in `ahi.device`; voice
+budgeting across clients (one session per card, so ARI would own it and
+sub-allocate the 32 voices); pan and master gain mapped to the card
+(AmiGUS has per-voice pan, the AX does not advertise it); the AX's 160 ms
+lead against ARI's 40 ms targets; sample uploads over Zorro II; and
+nothing else that plays on that card can be mixed with it except through
+the card's own Paula/line inputs. Gain: HippoPlayer-class programs at a
+few percent of the CPU on the AX (and nothing on AmiGUS, if its wavetable
+registers were driven directly, since it has no AHI voice mode).
+
+**Recommendation.** Not for 1.x. Revisit when (a) the AX modes leave RC
+and are qualified on Zorro II, or (b) AmiGUS gets an AHI hardware-mixing
+mode or a documented voice library. Both are GPL/LGPL: read for behaviour,
+never copy. Decisions for Simon: whether `ahi.device` should ever bypass
+the server's mix (it breaks the "every program through one mixer" rule
+and the meters), and whether a card for testing is worth buying first.

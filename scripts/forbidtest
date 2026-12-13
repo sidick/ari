@@ -1,0 +1,225 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Forbid() tolerance of ARI's Paula output against stock AHI's Paula
+# driver (docs/optimisation.md, "Forbid() tolerance, ARI against AHI").
+# A steady 1234 Hz tone plays while bench/forbidspin, a priority-0 task,
+# spins for N ms under Forbid() or Disable() then sleeps 100 ms, for 4 s:
+# - ari: on bench-030, ARI's server on Paula, requested 22,050 Hz (Paula runs 22,030 Hz), 14-bit, 10 ms
+#   quanta, AHEAD 2 (the default) and AHEAD 4, AriPlay looping a WAV; the
+#   server is quit after each case so it prints that case's underruns;
+# - ahi: on ahi-030, AHI 4.18's paula.audio, mode 00020001 (14 bit
+#   stereo++) at 22,050 Hz, bench/ahiclient playing the tone low-level with
+#   AHI's default player rate (50 Hz: 20 ms buffers, double-buffered).
+# Paula's channels are captured (--audio-stems-mode channel) and the tone
+# in the loud left channel checked: each case is one burst of sound, and in
+# it a 1 ms window quieter than 1% of the peak is silence, and a change of
+# over 45 degrees in the tone's phase between neighbouring 2 ms windows
+# (against a running 1234 Hz reference) is a phase jump: AHI's driver
+# repeats a buffer when it is late (no new pointers), which is only a
+# phase jump, while ARI queues silence.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/forbidtest [ari|ahi|both|analyse]
+#
+# After a run that timed out, scripts/machine build MACHINE first.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+what="${1:-both}"
+run="$root/build/run/forbidtest"
+mkdir -p "$run"
+
+# The disturbance cases, in order: KIND MS.
+cases="forbid 0
+forbid 5
+forbid 10
+forbid 20
+forbid 40
+disable 5
+disable 20"
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(12000 * math.sin(2 * math.pi * 1234 * i / r)),
+                         int(12000 * math.sin(2 * math.pi * 1234 * i / r))) for i in range(r))
+open(f'{run}/tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+EOF
+
+run_ari() {
+    {
+        echo 'Copy ARI:amiga/library/ari.library LIBS: QUIET'
+        echo 'Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:'
+        for ahead in 2 4; do
+            echo "$cases" | while read -r kind ms; do
+                echo "Echo \"== case ahead $ahead $kind $ms\""
+                echo "Run >NIL: ARI:amiga/server/ARI >ARI:run/forbidtest/srv-$ahead-$kind-$ms.txt OUTPUT=paula RATE=22050 QUANTUM=10 MODE=14 AHEAD=$ahead HOLD=30"
+                echo 'Wait 1'
+                echo 'Run >NIL: ARI:amiga/tools/AriPlay >NIL: ARI:run/forbidtest/tone.wav LOOP'
+                echo 'Wait 1'
+                echo "ARI:amiga/bench/forbidspin >NIL: $ms $kind 4"
+                echo 'Status >ENV:pp COMMAND=ARI:amiga/tools/AriPlay'
+                echo 'Break $pp C'
+                echo 'Wait 2'
+                echo 'ARI:amiga/tools/AriCtl QUIT FORCE'
+                echo 'Wait 2'
+                echo "Type ARI:run/forbidtest/srv-$ahead-$kind-$ms.txt"
+            done
+        done
+    } > "$run/ari-script"
+    rm -rf "$run/ari-stems" && mkdir -p "$run/ari-stems"
+    ARI_COPPERLINE_ARGS="--audio-stems $run/ari-stems --audio-stems-mode channel" \
+        "$root/scripts/machine" run bench-030 -t 300 Execute ARI:run/forbidtest/ari-script \
+        | tee "$run/ari.txt"
+}
+
+run_ahi() {
+    C=ARI:amiga/ahi/ahiclient
+    {
+        echo 'Version ahi.device'
+        echo "$C info 00020001"
+        echo "$cases" | while read -r kind ms; do
+            echo "Echo \"== case ahi $kind $ms\""
+            echo "Run >NIL: $C tone 00020001 22050 1 1 10000 8000 1 22050 1234 12000 7 >ARI:run/forbidtest/cl-$kind-$ms.txt"
+            echo 'Wait 1'
+            echo "ARI:amiga/bench/forbidspin >NIL: $ms $kind 4"
+            echo 'Wait 3'
+            echo "Type ARI:run/forbidtest/cl-$kind-$ms.txt"
+        done
+    } > "$run/ahi-script"
+    rm -rf "$run/ahi-stems" && mkdir -p "$run/ahi-stems"
+    ARI_COPPERLINE_ARGS="--audio-stems $run/ahi-stems --audio-stems-mode channel" \
+        "$root/scripts/machine" run ahi-030 -t 200 Execute ARI:run/forbidtest/ahi-script \
+        | tee "$run/ahi.txt"
+}
+
+case "$what" in
+ari) run_ari ;;
+ahi) run_ahi ;;
+both) run_ari; run_ahi ;;
+analyse) ;;
+*) echo "usage: scripts/forbidtest [ari|ahi|both|analyse]" >&2; exit 2 ;;
+esac
+
+python3 - "$run" "$cases" <<'EOF'
+import array, cmath, math, os, re, sys
+run, cases = sys.argv[1], [l.split() for l in sys.argv[2].splitlines()]
+R, F = 44100, 1234.0
+
+def load(stems):
+    # Paula's channels: float32 stereo stems after a 68-byte header; the
+    # loud left channel (0 or 3) carries the coarse 14-bit byte.
+    best = None
+    for ch in (0, 3):
+        p = f'{stems}/paula-{ch}.wav'
+        if not os.path.exists(p):
+            continue
+        b = open(p, 'rb').read()[0x44:]
+        x = array.array('f', b[:len(b) // 8 * 8])[0::2]
+        peak = max(abs(v) for v in x[::7]) if len(x) else 0
+        if best is None or peak > best[0]:
+            best = (peak, x)
+    return best
+
+def bursts(x, peak):
+    # Runs of sound, split by at least 500 ms of quiet.
+    w = R // 1000
+    loud = [max(abs(v) for v in x[i:i + w]) > 0.05 * peak for i in range(0, len(x) - w, w)]
+    out, start, quiet = [], None, 0
+    for i, l in enumerate(loud):
+        if l:
+            if start is None:
+                start = i
+            end, quiet = i, 0
+        elif start is not None:
+            quiet += 1
+            if quiet >= 500:
+                out.append((start * w, (end + 1) * w))
+                start = None
+    if start is not None:
+        out.append((start * w, (end + 1) * w))
+    return out
+
+def dropouts(x, peak):
+    # Within a burst, less its first and last 200 ms: silent 1 ms windows,
+    # grouped into runs, and phase jumps of the tone between 2 ms windows.
+    trim = R // 5
+    x = x[trim:-trim]
+    w = R // 1000
+    silent = [max(abs(v) for v in x[i:i + w]) < 0.01 * peak for i in range(0, len(x) - w, w)]
+    runs, inrun = 0, False
+    for s in silent:
+        if s and not inrun:
+            runs += 1
+        inrun = s
+    silent_ms = sum(silent)
+    w2 = 2 * w
+    phases = []
+    for i in range(0, len(x) - w2, w2):
+        if any(silent[i // w:i // w + 2]):
+            phases.append(None)
+            continue
+        z = sum(x[i + k] * cmath.exp(-2j * math.pi * F * (i + k) / R) for k in range(w2))
+        phases.append(cmath.phase(z))
+    jumps, prev = 0, None
+    for p in phases:
+        if p is not None and prev is not None:
+            d = (p - prev + math.pi) % (2 * math.pi) - math.pi
+            if abs(d) > math.pi / 4:
+                jumps += 1
+        prev = p
+    return runs, silent_ms, jumps
+
+def check(stems, names):
+    got = load(stems)
+    if not got:
+        return None
+    peak, x = got
+    bs = bursts(x, peak)
+    res = {}
+    if len(bs) != len(names):
+        print(f'forbidtest: {stems}: {len(bs)} bursts of sound, expected {len(names)}:',
+              ' '.join(f'{(e - s) / R:.1f}s' for s, e in bs))
+    if len(bs) != len(names):
+        # Labels would be assigned by position, so a split or missing
+        # burst would shift every later case: report none rather than wrong.
+        return {name: None for name in names}
+    for name, (s, e) in zip(names, bs):
+        res[name] = dropouts(x[s:e], peak)
+    return res
+
+ari_names = [f'ARI AHEAD {a} {k} {m}' for a in (2, 4) for k, m in cases]
+ahi_names = [f'AHI {k} {m}' for k, m in cases]
+ari = check(f'{run}/ari-stems', ari_names) if os.path.exists(f'{run}/ari-stems') else None
+ahi = check(f'{run}/ahi-stems', ahi_names) if os.path.exists(f'{run}/ahi-stems') else None
+
+under = {}
+for a in (2, 4):
+    for k, m in cases:
+        p = f'{run}/srv-{a}-{k}-{m}.txt'
+        if os.path.exists(p):
+            u = re.search(r'output \d+, (\d+) underruns', open(p).read())
+            under[f'ARI AHEAD {a} {k} {m}'] = u.group(1) if u else '?'
+
+def cell(res, name):
+    if res is None or res.get(name) is None:
+        return 'not run'
+    runs, ms, jumps = res[name]
+    s = f'{runs} gaps ({ms} ms), {jumps} jumps'
+    if name in under:
+        s += f', {under[name]} underruns'
+    return s
+
+print()
+print('| Disturbance (every ~100 ms, 4 s) | ARI AHEAD 2 (10 ms x 2) | ARI AHEAD 4 (10 ms x 4) | AHI paula.audio (20 ms x 2) |')
+print('| --- | --- | --- | --- |')
+for k, m in cases:
+    label = 'none' if m == '0' else f'{k.capitalize()}() {m} ms'
+    print(f'| {label} | {cell(ari, f"ARI AHEAD 2 {k} {m}")} | {cell(ari, f"ARI AHEAD 4 {k} {m}")} | {cell(ahi, f"AHI {k} {m}")} |')
+EOF

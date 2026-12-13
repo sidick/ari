@@ -32,6 +32,10 @@ target_link_libraries(blockwrite PRIVATE ari_api)
 # samples to functions (scripts/perf profile, docs/phase7.md).
 add_executable(segs segs.c)
 
+# A task that Forbid()s or Disable()s for a while, repeatedly, for
+# scripts/forbidtest (docs/optimisation.md).
+add_executable(forbidspin forbidspin.c)
+
 # A client that exits without closing anything, for scripts/failtest.
 add_executable(leaver leaver.c)
 target_link_libraries(leaver PRIVATE ari_api)
