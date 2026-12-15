@@ -18,6 +18,7 @@ scripts/lattest                         # native output latency on toccata-030
 scripts/corpustest                      # real AHI programs through ari.audio on corpus-060
 scripts/mixertest                       # AriMixer on bench-030
 scripts/failtest                        # the failure cases on bench-030
+scripts/envtest                         # AriCtl SAVE/USE with ENVARC:ARI present at boot
 scripts/devtest                         # ARI's own ahi.device on bench-030 (no AHI installed)
 scripts/reqtest                         # ahi.device's mode requester, keys and screenshots
 scripts/devfail                         # ahi.device's failure cases on bench-030

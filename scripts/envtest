@@ -1,0 +1,100 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# AriCtl SAVE and USE with ENVARC:ARI present at boot, as on an installed
+# system (on OS 3.2 ENV: then holds ENVARC:'s files, and renaming a new file
+# over ENV:ARI/Streams failed with "object already exists"). Two boots of the
+# machine (default bench-030): the first writes ENVARC:ARI/Settings and
+# Streams to the machine disk, the second starts the server, opens a named
+# stream, and runs `AriCtl keeper GAIN=30 SAVE`, then `GAIN=90 USE`. Both
+# must give rc 0, ENV:ARI/Streams must then say 90 and ENVARC:ARI/Streams 30,
+# and `List ENV:ARI` must still work. AriMixer's Use and Save call the same
+# keep_stream() of tools/keep.c.
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/envtest [MACHINE [ARICTL]]     # ARICTL: a path under build/
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+ctl="${2:-amiga/tools/AriCtl}"
+run="$root/build/run"
+mkdir -p "$run"
+
+python3 - "$run" <<'EOF2'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(8000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(8000 * math.sin(2 * math.pi * 441 * i / r))) for i in range(r))
+open(f'{run}/tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+EOF2
+
+cat > "$run/env1" <<'EOF2'
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+MakeDir ENVARC:ARI
+Echo >ENVARC:ARI/Settings "OUTPUT null"
+Echo >ENVARC:ARI/Streams "keeper GAIN=70 MUTE=NO"
+Echo "set up"
+EOF2
+
+cat > "$run/env2" <<EOF2
+Copy ARI:amiga/library/ari.library LIBS: QUIET
+Echo "== at boot"
+List ENVARC:ARI
+List ENV:ARI
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt
+Wait 1
+Run >NIL: ARI:amiga/tools/AriPlay >NIL: ARI:run/tone.wav LOOP NAME=keeper
+Wait 1
+Echo "== save"
+ARI:$ctl keeper GAIN=30 SAVE
+Echo "rc=\$RC"
+Echo "== use"
+ARI:$ctl keeper GAIN=90 USE
+Echo "rc=\$RC"
+Echo "== env"
+Type ENV:ARI/Streams
+Echo "== envarc"
+Type ENVARC:ARI/Streams
+Echo "== list"
+List ENV:ARI
+Echo "rc=\$RC"
+ARI:$ctl QUIT FORCE
+Wait 2
+Delete ENV:ARI ENVARC:ARI ALL QUIET
+EOF2
+
+echo "boot 1: ENVARC:ARI"
+"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/env1 >/dev/null
+echo "boot 2: the test"
+"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/env2 | tee "$run/envtest.txt"
+
+python3 - "$run" <<'EOF2'
+import re, sys
+t = open(f'{sys.argv[1]}/envtest.txt').read()
+def section(a, b=None):
+    s = t.split(a, 1)[1] if a in t else ''
+    return s.split(b, 1)[0] if b else s
+fail = []
+if 'Streams' not in section('== at boot', '== save'):
+    fail.append('ENVARC:ARI was not there at boot')
+for name in ('save', 'use'):
+    nxt = {'save': '== use', 'use': '== env'}[name]
+    if not section(f'== {name}', nxt).strip().endswith('rc=0') or 'object already exists' in t:
+        fail.append(f'AriCtl {name.upper()} did not give rc 0:\n{section(f"== {name}", nxt)}')
+if not re.search(r'keeper.*GAIN=90', section('== env', '== envarc')):
+    fail.append('ENV:ARI/Streams does not say gain 90')
+if not re.search(r'keeper.*GAIN=30', section('== envarc', '== list')):
+    fail.append('ENVARC:ARI/Streams does not say gain 30')
+if 'Streams' not in section('== list') or not section('== list').strip().endswith('rc=0'):
+    fail.append('List ENV:ARI failed afterwards')
+for f in fail:
+    print('envtest: FAIL:', f)
+print('envtest: PASS' if not fail else f'envtest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF2

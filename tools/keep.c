@@ -53,6 +53,20 @@ static LONG read_file(const char *path, char *buf, LONG size)
     return n < 0 ? 0 : n;
 }
 
+/* A path under ENV: is read and written as the global variable it is
+ * ("ARI/Streams"), through dos.library, which knows how ENV: and ENVARC: fit
+ * together on the OS at hand. A binary variable keeps its newlines. */
+static LONG read_var(const char *name, char *buf, LONG size)
+{
+    LONG n = GetVar((STRPTR)name, (STRPTR)buf, size, GVF_GLOBAL_ONLY | GVF_BINARY_VAR);
+
+    if (n >= 0)
+        return n;
+    /* Missing is empty; any other error (too long for the buffer, say) is
+     * reported as a full buffer, which the caller leaves alone. */
+    return IoErr() == ERROR_OBJECT_NOT_FOUND ? 0 : size;
+}
+
 /* True for a path under ENV: (any case). */
 static int ari_in_env(const char *path)
 {
@@ -62,17 +76,12 @@ static int ari_in_env(const char *path)
 
 /* Writes path through path.new, so a failed write leaves the old file. Used
  * everywhere but ENV:. */
-static int write_file_safe(const char *dir, const char *path, const char *buf, LONG len,
-                           char *msg)
+static int write_file_safe(const char *path, const char *buf, LONG len, char *msg)
 {
-    BPTR lock = Lock((STRPTR)dir, SHARED_LOCK), fh;
+    BPTR fh;
     char tmp[32];
     LONG n = -1, err = 0, i;
 
-    if (!lock)
-        lock = CreateDir((STRPTR)dir);
-    if (lock)
-        UnLock(lock);
     for (i = 0; path[i]; i++)
         tmp[i] = path[i];
     CopyMem(".new", tmp + i, 5);
@@ -96,37 +105,32 @@ static int write_file_safe(const char *dir, const char *path, const char *buf, L
     return 0;
 }
 
-/* Writes a path under ENV: in place. It used to go through path.new, a delete and a
- * rename, but on OS 3.2 that fails ("object already exists") in ENV: when
- * ENVARC: was there at boot, where ENV: is a link to it, and can crash
- * 3.2.3. The file is small and rewritten whole from what was just read, and
- * the server holds off a moment on an empty read (a reload during the write). */
+/* Writes the variable name (under ENV:) with SetVar. It used to go through
+ * Streams.new, a delete and a rename, but on OS 3.2 that fails ("object
+ * already exists") in ENV: when ENVARC: was there at boot, where ENV: is a
+ * link to it, and can crash 3.2.3. The server holds off a moment on an empty
+ * read (a reload during the write). */
+static int write_var(const char *path, const char *name, const char *buf, LONG len,
+                     char *msg)
+{
+    if (SetVar((STRPTR)name, (STRPTR)buf, len, GVF_GLOBAL_ONLY | GVF_BINARY_VAR))
+        return 1;
+    Fault(IoErr() ? IoErr() : ERROR_DISK_FULL, (STRPTR)path, (STRPTR)msg, KEEP_MSG_LEN);
+    return 0;
+}
+
 static int write_file(const char *dir, const char *path, const char *buf, LONG len,
                       char *msg)
 {
-    BPTR lock = Lock((STRPTR)dir, SHARED_LOCK), fh;
-    LONG n = -1, err = 0;
+    BPTR lock = Lock((STRPTR)dir, SHARED_LOCK);
 
     if (!lock)
         lock = CreateDir((STRPTR)dir);
     if (lock)
         UnLock(lock);
-    if (!ari_in_env(path))
-        return write_file_safe(dir, path, buf, len, msg);
-    fh = Open((STRPTR)path, MODE_NEWFILE);
-    if (fh) {
-        n = Write(fh, (APTR)buf, len);
-        if (n != len)
-            err = IoErr();
-        if (!Close(fh) && !err)
-            err = IoErr();
-    } else {
-        err = IoErr();
-    }
-    if (n == len && !err)
-        return 1;
-    Fault(err ? err : ERROR_DISK_FULL, (STRPTR)path, (STRPTR)msg, KEEP_MSG_LEN);
-    return 0;
+    if (ari_in_env(path))
+        return write_var(path, path + 4, buf, len, msg);
+    return write_file_safe(path, buf, len, msg);
 }
 
 static int keep_in(const char *dir, const char *path, const ULONG *ids, ULONG n, char *msg)
@@ -135,7 +139,8 @@ static int keep_in(const char *dir, const char *path, const ULONG *ids, ULONG n,
     char line[64];
 
     ari_prefs_init(&prefs);
-    len = (ULONG)read_file(path, text, STREAMS_MAX);
+    len = (ULONG)(ari_in_env(path) ? read_var(path + 4, text, STREAMS_MAX)
+                                   : read_file(path, text, STREAMS_MAX));
     if (len == STREAMS_MAX) {
         keep_fmt(msg, "%s is longer than %ld bytes; it is left alone", (ULONG)path,
             (LONG)STREAMS_MAX - 1);
