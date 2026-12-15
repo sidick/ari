@@ -1,5 +1,69 @@
 # Troubleshooting and FAQ
 
+## Reporting a problem
+
+Two things make a bug report useful. First, the report `AriCtl` writes:
+
+```
+AriCtl REPORT
+```
+
+It prints one block of text: the ARI version, the OS and CPU, free
+memory, the settings in `ENV:ARI/`, every output and stream the server
+has with its counters (underruns, missed buffers, passes and how much of
+the time went on mixing), and the versions of what is installed
+(`C:ARI`, `ari.library`, `ahi.device`, `ari.audio` and the AHI drivers in
+`DEVS:AHI`). Run it while the problem is happening, if you can, and
+paste the whole block into the report. `AriCtl REPORT >RAM:report.txt`
+puts it in a file. It costs nothing to run and needs nothing switched on.
+
+Second, if asked for one (or if the problem is hard to describe), an
+event log. It is off by default. To turn it on, set the environment
+variable `ARIDEBUG` and start the server again:
+
+```
+SetEnv ARIDEBUG 1
+AriCtl QUIT
+AriCtl START
+```
+
+Then reproduce the problem, and attach `T:ARI.log`. `1` means the
+default file `T:ARI.log`; give a path instead (`SetEnv ARIDEBUG
+Work:ari.log`, at most 63 characters; a path without a device or
+assign is taken from the directory the server was started in, which is
+`SYS:` when it was started on demand) to log elsewhere. `SetEnv ARIDEBUG
+NO`, or `UnSetEnv ARIDEBUG`, and a server restart turn it off again. The
+server also takes `DEBUG` on its command line (`ARI DEBUG=Work:ari.log`)
+and in `ENV:ARI/Settings` (`DEBUG YES`), which win over the variable, so
+`DEBUG NO` there keeps the log off whatever the variable says; see the
+[Settings Reference](Settings-Reference.md#settings). The server's
+choice is the one switch: `AriCtl REPORT` shows it as `event log on,
+T:ARI.log` or `event log off`, and ARI's `ahi.device` logs exactly when
+the server does. `T:` is in RAM on most systems, so the log is gone after
+a reboot; copy it first.
+
+The log records what the server does, each line stamped with the
+seconds since it started: its start with the settings in force, outputs
+opening or failing with the reason, Paula or a card taken, freed and
+retaken, streams opening and closing with their name, owner, format and
+rate, every state change (playing, underrun, drained, dropped,
+silenced), overload steps, errors returned to programs, priority
+changes, and every five seconds a line of mixing time per output. While
+the log is on, ARI's `ahi.device` adds a line, marked `ahi.device:`, for
+each unit opened or audio allocated and each error it hands an AHI
+program, on the same clock. No sound data is ever written, only these
+events; stream and program names are in the log, so look it over before
+you send it if that matters to you.
+
+The lines are collected in memory and written by a small process of the
+server's own (`ARI log`, below every other program in priority), in
+whole lines, never by the mixing task itself; if that process cannot
+keep up, lines are dropped and the next one says how many. The file is
+capped at 256 KB: when it fills, it is moved to `T:ARI.log.old` and a
+new one started, so the last quarter megabyte is always there. Logging
+costs the server a little when something happens and nothing in
+between; still, turn it off when you are done.
+
 ## Nothing is heard
 
 - Is the server running? `AriCtl` lists outputs if it is, and says
@@ -254,7 +318,7 @@ Lower `QUANTUM` or `AHEAD` only if sound never breaks up; the figures
 are from the test machines and yours will differ.
 
 **How much memory does the server use?** Little. The program is about
-85 KB on disk. Running, it has the mixing rings for each output (a few
+100 KB on disk (plus 16 KB while the event log is on). Running, it has the mixing rings for each output (a few
 kilobytes of chip RAM for Paula) and a ring for each open stream, freed
 when the stream closes. With a 14-bit calibration file it also builds
 one 128 KB table, or two when the two sides differ, so up to 256 KB,

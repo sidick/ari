@@ -92,11 +92,16 @@
 #define ARIA_State          (ARIA_Dummy + 19)   /* G: ARIS_ */
 #define ARIA_Default        (ARIA_Dummy + 20)   /* G: BOOL, output is the default */
 #define ARIA_Reason         (ARIA_Dummy + 21)   /* G: STRPTR into a buffer, why an output failed or was refused */
-#define ARIA_Underruns      (ARIA_Dummy + 22)   /* G: ULONG */
+#define ARIA_Underruns      (ARIA_Dummy + 22)   /* G: ULONG; outputs: times the hardware found nothing mixed (version 2) */
 #define ARIA_Owner          (ARIA_Dummy + 23)   /* G: STRPTR into a buffer, the opening task's name */
 #define ARIA_Quantum        (ARIA_Dummy + 24)   /* G: ULONG, output's mix quantum in frames */
 #define ARIA_Degraded       (ARIA_Dummy + 25)   /* G: ULONG, overload level, 0 = none */
 #define ARIA_Release        (ARIA_Dummy + 26)   /* GS: BOOL, output: free the hardware and keep it free */
+/* Read-only figures for bug reports (AriCtl REPORT), version 2; outputs only. */
+#define ARIA_Passes         (ARIA_Dummy + 27)   /* G: ULONG, mix passes run for the output */
+#define ARIA_MixMs          (ARIA_Dummy + 28)   /* G: ULONG, ms spent in those passes */
+#define ARIA_Missed         (ARIA_Dummy + 29)   /* G: ULONG, buffers the hardware played that were never filled */
+#define ARIA_Uptime         (ARIA_Dummy + 30)   /* G: ULONG, seconds since the server started */
 
 /* Reserved for later releases. 1.0 accepts the values that mean what 1.0
  * does anyway and refuses the others with ARIERR_BADTAG (docs/api.md). */

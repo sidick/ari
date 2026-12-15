@@ -179,6 +179,12 @@ struct ari_engine {
     struct ari_notify *notifies;    /* in ID order */
     uint8_t *scratch;               /* contiguous copy of a ring's wrapped window */
     uint32_t scratch_size;
+    /* Called for every event posted (the shell's event log), before it is
+     * merged for the notify handles; NULL for none. It may read the engine
+     * but not change it, and it runs inside the mix pass when the event
+     * comes from one: it must not wait or do I/O. */
+    void (*on_event)(void *ctx, uint32_t type, uint32_t id, uint32_t event);
+    void *on_event_ctx;
 };
 
 void ari_engine_init(struct ari_engine *e, const struct ari_core_ops *ops);

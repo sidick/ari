@@ -217,6 +217,8 @@ void ari_engine_post(struct ari_engine *e, uint32_t type, uint32_t id, uint32_t 
 {
     struct ari_notify *n;
 
+    if (e->on_event)
+        e->on_event(e->on_event_ctx, type, id, event);
     for (n = e->notifies; n; n = n->next) {
         if (!(n->events & event) || !(n->types & (1u << type)))
             continue;

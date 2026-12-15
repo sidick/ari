@@ -10,6 +10,9 @@
 #include <proto/exec.h>
 #include <proto/utility.h>
 
+#include <ari/core/fmt.h>
+#include <ari/core/names.h>
+
 #include "server.h"
 
 /* The core keeps its own copies of the public values. */
@@ -91,9 +94,16 @@ static LONG open_stream(struct server *srv, struct AriCommand *cmd)
     p.sigmask = cmd->ac_Arg[0];
     s = ari_engine_open_stream(&srv->engine, &p, &err);
     if (!s) {
+        LOG("open stream \"%s\" by \"%s\" (format %lu, %lu Hz, output %lu): error %ld %s",
+            p.name ? p.name : "", c->name, p.format, p.rate, p.output_id, (LONG)err,
+            server_log_errname(err));
         client_put(srv, c);
         return err;
     }
+    LOG("stream %lu \"%s\" (%s): open, %s %lu Hz, output %lu, gain %lu, pan %ld, mute %lu, "
+        "priority %ld, ring %lu bytes", s->id, s->name, c->name, ari_report_format(s->format),
+        s->rate, s->out->id, (ULONG)s->gain, (LONG)s->pan, (ULONG)s->mute, (LONG)s->priority,
+        s->ring->size);
     cmd->ac_Arg[0] = s->id;
     cmd->ac_Result = s->ring;
     return ARIERR_OK;
@@ -107,6 +117,8 @@ static LONG close_stream(struct server *srv, struct AriCommand *cmd)
     if (!s || !owns(s, cmd->ac_Task))
         return ARIERR_NOOBJECT;
     c = s->owner;
+    LOG("stream %lu \"%s\" (%s): close, %s, %lu underruns, position %lu", s->id, s->name,
+        c->name, ari_report_state(s->state), s->underruns, s->position);
     ari_engine_close_stream(&srv->engine, s, 1);
     client_put(srv, c);
     return ARIERR_OK;
@@ -155,6 +167,43 @@ static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
                 count++;
             }
             break;
+        /* The shell's figures on outputs (version 2; AriCtl REPORT): what
+         * the driver counts, and the passes main.c times. An output that
+         * has no such figure (not running; no hardware to count underruns)
+         * leaves the tag unfilled and uncounted. A stream's ARIA_Underruns
+         * is the engine's, below. */
+        case ARIA_Uptime:
+            if (type == ARI_OBJ_OUTPUT) {
+                *(ULONG *)t->ti_Data = (ULONG)(server_uptime_ms() / 1000);
+                count++;
+            }
+            break;
+        case ARIA_Passes: case ARIA_MixMs:
+            if (type == ARI_OBJ_OUTPUT) {
+                struct server_output *so = server_output_find(srv, id);
+
+                if (so && so->started) {
+                    *(ULONG *)t->ti_Data = t->ti_Tag == ARIA_Passes ? so->passes : so->busy_ms;
+                    count++;
+                }
+            }
+            break;
+        case ARIA_Missed:
+        case ARIA_Underruns:
+            if (type == ARI_OBJ_OUTPUT) {
+                struct server_output *so = server_output_find(srv, id);
+
+                if (so && so->started && so->ops->control) {
+                    *(ULONG *)t->ti_Data = so->ops->control(so->drv,
+                        t->ti_Tag == ARIA_Underruns ? ARI_DRVC_UNDERRUNS : ARI_DRVC_MISSED,
+                        0, NULL);
+                    count++;
+                }
+                break;
+            }
+            if (t->ti_Tag == ARIA_Missed)
+                break;
+            __attribute__((fallthrough));   /* a stream's underruns are the engine's */
         default: {
             uint32_t v;
 
@@ -184,6 +233,35 @@ static LONG set_release(struct server *srv, ULONG id, ULONG on)
     return ARIERR_OK;
 }
 
+/* A set in words: every failure, and a success at most once a second per
+ * object (a slider sends many). */
+static void log_set(struct AriCommand *cmd, ULONG id, ULONG tag, ULONG v, int32_t err)
+{
+    char what[48], g[8];
+    const char *by = cmd->ac_Task->tc_Node.ln_Name;
+
+    switch (tag) {
+    case ARIA_Gain:
+        ari_prefs_format_gain(v > ARI_GAIN_MAX ? ARI_GAIN_MAX : v, g);
+        ari_format(what, sizeof(what), "gain %s%%", g);
+        break;
+    case ARIA_Mute:     ari_format(what, sizeof(what), "mute %s", v ? "on" : "off"); break;
+    case ARIA_Pan:      ari_format(what, sizeof(what), "pan %ld", (LONG)v * 100 / ARI_PAN_MAX); break;
+    case ARIA_Priority: ari_format(what, sizeof(what), "priority %ld", (LONG)v); break;
+    case ARIA_Output:   ari_format(what, sizeof(what), "output %lu", v); break;
+    case ARIA_Release:  ari_format(what, sizeof(what), "release %s", v ? "on" : "off"); break;
+    case ARIA_Name:     ari_format(what, sizeof(what), "name \"%s\"", (const char *)v); break;
+    default:            ari_format(what, sizeof(what), "tag %lu = %lu", tag - ARIA_Dummy, v); break;
+    }
+    if (err) {
+        if (server_log_error_ok())      /* the one line this error gets, within the budget */
+            LOG("set object %lu %s by \"%s\": error %ld %s", id, what, by, (LONG)err,
+                server_log_errname(err));
+    } else {
+        server_log_set(id, tag, what, by);
+    }
+}
+
 static LONG set_attrs(struct server *srv, struct AriCommand *cmd)
 {
     struct TagItem *tags = cmd->ac_Tags, *t;
@@ -203,6 +281,8 @@ static LONG set_attrs(struct server *srv, struct AriCommand *cmd)
             err = ari_engine_set(&srv->engine, id, t->ti_Tag, t->ti_Data);
         if (err && !first)
             first = err;
+        if (server_log_on)
+            log_set(cmd, id, t->ti_Tag, t->ti_Data, err);
     }
     return first;
 }
@@ -263,9 +343,17 @@ void proto_handle(struct server *srv, struct AriCommand *cmd)
             srv->quit = 1;
             err = ARIERR_OK;
         }
+        LOG("quit%s asked by \"%s\": %s", cmd->ac_Arg[0] ? " (forced)" : "",
+            cmd->ac_Task->tc_Node.ln_Name, server_log_errname(err));
         break;
     default:                    /* only from a mismatched library */
         err = ARIERR_VERSION;
     }
+    /* Every error handed to a client, a few a second; the opens log their
+     * own. */
+    if (err && cmd->ac_Command != ARICMD_OPEN_STREAM && cmd->ac_Command != ARICMD_QUIT &&
+        cmd->ac_Command != ARICMD_SET_ATTRS && server_log_on && server_log_error_ok())
+        LOG("command %lu (object %lu) from \"%s\": error %ld %s", (ULONG)cmd->ac_Command,
+            cmd->ac_Arg[0], cmd->ac_Task->tc_Node.ln_Name, err, server_log_errname(err));
     cmd->ac_Error = err;
 }

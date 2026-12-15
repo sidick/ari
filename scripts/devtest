@@ -18,6 +18,9 @@
 #   channel count scales and sums as asked; a unit on another output is
 #   absent from the first output's file; the low-level interface's default
 #   mode is the one the file gives;
+# - the event log: with ENV:ARIDEBUG set when the server starts, each
+#   mode request and each error the device hands a program is a line of
+#   the server's log file;
 # - the device interface (each write at a quarter gain, stock AHI's 1/channels
 #   of its four-channel unit, so an eighth at each side at the centre):
 #   CMD_WRITE of a one-second sound in chained,
@@ -50,6 +53,7 @@ $C info 00480003
 $C info 00480004
 $C info 00480009
 Echo "== on demand"
+SetEnv ARIDEBUG ARI:run/dev.log
 MakeDir ENV:ARI
 Echo "OUTPUT file:ARI:run/devout.wav" >ENV:ARI/Settings
 Echo "OUTPUT null" >>ENV:ARI/Settings
@@ -107,12 +111,17 @@ Echo "rc=\$RC"
 Echo "== unit"
 $C dev 5 22050 1 1
 Echo "rc=\$RC"
+Echo "== report"
+ARI:amiga/tools/AriCtl REPORT
 ARI:amiga/tools/AriCtl QUIT
-Wait 1
+Wait 2
+UnSetEnv ARIDEBUG
+Echo "== log"
+Type ARI:run/dev.log
 Echo "== done"
 EOF
 
-rm -f "$run/devout.wav"
+rm -f "$run/devout.wav" "$run/dev.log"
 "$root/scripts/machine" run "$machine" -t 240 Execute ARI:run/devtest | tee "$run/devtest.txt"
 
 python3 - "$run" <<'EOF'
@@ -174,6 +183,24 @@ expect(ab and ab.group(1) == '-2' and 20000 < int(ab.group(2)) < int(ab.group(3)
 op = t.split('== openers')[1].split('== unit')[0]
 expect(op.count('(ahi.device)') >= 2, 'two openers, two streams')
 expect('== done' in t, 'the machine finished')
+lg = t.split('== log')[1].split('== done')[0] if '== log' in t else ''
+expect(re.search(r'^ *\d+\.\d{3} ahi.device: AllocAudio for "ahiclient": ARI:16 bit stereo\+\+ at '
+                 r'22050 Hz, \d+ channels, \d+ sounds, player (yes|no)$', lg, re.M),
+       'the event log has the mode requests, on the server\'s clock')
+expect('ahi.device: open unit 5, no such unit: refused (IOERR_OPENFAIL)' in lg,
+       'the event log has the refused unit')
+expect(re.search(r'^ *\d+\.\d{3} ahi.device: open unit 0 for "ahiclient": 22050 Hz, stereo$', lg, re.M),
+       'the event log has a unit open')
+expect(' ARI 0.' in lg and 'quit asked by' in lg, 'the server logged to the same file')
+expect('event log on, ARI:run/dev.log' in t.split('== report')[1].split('== log')[0],
+       'REPORT states the effective log file')
+try:
+    dl = open(f'{run}/dev.log', encoding='latin-1').read().splitlines()
+except FileNotFoundError:
+    dl = []
+stamps = [float(l[:10]) for l in dl if re.match(r'^ *\d+\.\d{3} ', l)]
+expect(dl and len(stamps) == len([l for l in dl if l]) and stamps == sorted(stamps),
+       'the log\'s lines, the server\'s and ahi.device\'s, are all stamped and in time order')
 
 d = open(f'{run}/devout.wav', 'rb').read()
 if d[:4] != b'RIFF':

@@ -291,6 +291,11 @@ static int setting(struct ari_prefs *p, char w[MAX_WORDS][WORD_LEN], int n, char
         copy(p->output[p->n_outputs++], w[1], ARI_PREFS_SPEC_LEN);
         return 1;
     }
+    if (same(w[0], "DEBUG")) {          /* a path, or YES / NO: the shell decides */
+        copy(p->debug, w[1], ARI_PREFS_SPEC_LEN);
+        p->have |= ARI_PREF_DEBUG;
+        return 1;
+    }
     if (same(w[0], "DITHER")) {
         if (!ari_prefs_parse_bool(w[1], &b)) {
             set_err(err, "DITHER is YES or NO");

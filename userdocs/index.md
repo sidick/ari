@@ -31,7 +31,7 @@ ARI is not yet released. These pages describe what is being built.
   through a sound card, ARI drives the card through the card's own AHI
   driver in `DEVS:AHI`, which must be installed as for AHI.
 - No FPU.
-- Little memory: the server is about 85 KB on disk, plus a ring buffer
+- Little memory: the server is about 100 KB on disk, plus a ring buffer
   for each open stream and, with a 14-bit calibration file, up to 256 KB
   for the calibration tables.
 

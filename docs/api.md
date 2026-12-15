@@ -65,7 +65,17 @@ owner of that name, gets them unless it gave its own `ARIA_Gain` or
 `ARIA_Mute`. Names match ignoring case, by their first 31 characters. The format is in
 `core/include/ari/core/prefs.h` and the user guide. The server watches
 both files: stream settings apply to streams opened afterwards, `HOLD`,
-`DITHER` and `RATESNAP` at once, the rest at the next start.
+`DITHER`, `RATESNAP` and `DEBUG` at once, the rest at the next start.
+
+**The event log** (`DEBUG`, or the environment variable `ARIDEBUG`; user
+guide, "Reporting a problem") is the server's and `ahi.device`'s, not
+the library's: a client logs nothing and sees nothing of it. The server
+decides whether it is on and, while it is, publishes a ring in memory
+(`core/src/log.c`) as the public semaphore `ARI log`
+(`include/ari/private/logfile.h`, private); the server and `ahi.device`
+put lines into it under `Forbid()`, and a logger process of the server's
+alone writes the file. Off, it costs one flag test where an event would
+be logged; the mixing task never does I/O for it.
 
 **Outputs that fail.** An `OUTPUT` that cannot be opened stays listed as
 an output in `ARIS_FAILED` or `ARIS_REFUSED` with `ARIA_Reason`, and the
@@ -149,11 +159,26 @@ output, name, release) and fails with `ARIERR_READONLY` on others.
 | `ARIA_PeakLeft`, `ARIA_PeakRight` | after gain | after master gain |
 | `ARIA_Output` | get, set (moves the stream) | — |
 | `ARIA_Priority` | get, set | — |
-| `ARIA_Latency`, `ARIA_Position`, `ARIA_Underruns` | get | latency of the output |
+| `ARIA_Latency`, `ARIA_Position` | get | latency of the output |
+| `ARIA_Underruns` | get: passes that found the ring empty | get (version 2): times the hardware found nothing mixed |
 | `ARIA_State` | `ARIS_WAITING` … `ARIS_SILENCED` | `ARIS_ACTIVE`, `FAILED`, `REFUSED`, `STANDBY`, `RELEASED`, `TAKEN` |
 | `ARIA_Release` | — | get, set |
 | `ARIA_Default`, `ARIA_Reason`, `ARIA_Quantum`, `ARIA_Degraded` | — | get |
+| `ARIA_Passes`, `ARIA_MixMs`, `ARIA_Missed`, `ARIA_Uptime` | — | get (version 2) |
 | `ARIA_Owner` | the opening task's name; for a Shell command, the command's | — |
+
+**Report figures** (version 2, appended for `AriCtl REPORT`; read-only,
+outputs only, a server before version 2 leaves them unfilled and
+`AriGetAttrsA` does not count them). `ARIA_Passes` is the mix passes run
+for the output and `ARIA_MixMs` the milliseconds they took together, so
+`MixMs / (Passes × quantum / rate)` is the share of real time spent
+mixing. `ARIA_Underruns` on an output counts the times the hardware
+played a block nothing had been mixed into, `ARIA_Missed` the buffers a
+hosted AHI driver played that the server never filled; an output with no
+hardware to count (the null and file outputs), or one that is not
+running, leaves both unfilled and uncounted, and `ARIA_Passes` and
+`ARIA_MixMs` are unfilled for an output that is not running. `ARIA_Uptime`
+is the seconds since the server started, the same on every output.
 
 Peak meters run from 0 to 32767 with a release of about 20 dB per second.
 

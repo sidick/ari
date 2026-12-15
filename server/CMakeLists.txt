@@ -6,6 +6,7 @@
 
 add_executable(ARI
     clients.c
+    log.c
     main.c
     output.c
     out_paula.c

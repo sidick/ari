@@ -47,6 +47,7 @@ LAYOUT(offsetof(struct ari_driver_ops, latency_us) == 32);
 
 /* Tag ranges do not overlap. */
 LAYOUT(ARIA_Hook == ARIA_Dummy + 70);
+LAYOUT(ARIA_Passes == ARIA_Dummy + 27 && ARIA_Uptime == ARIA_Dummy + 30);
 LAYOUT(ARIN_Dummy == ARIA_Dummy + 0x1000);
 
 /* Reference every function so a typo in the SFD fails here. */

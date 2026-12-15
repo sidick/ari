@@ -7,7 +7,7 @@ controls everything; and `AriPlay`, a player for sound files.
 
 ```
 ARI OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,
-    PRECEDENCE/N,DITHER/S,RATESNAP/S
+    PRECEDENCE/N,DITHER/S,RATESNAP/S,DEBUG/K
 ```
 
 The server is one program; a second copy says `ARI: already running`
@@ -15,7 +15,9 @@ and quits. Its keywords are those of the `Settings` file in the
 [Settings Reference](Settings-Reference.md), and a keyword on the command
 line overrides the file. `FILE` names the file output's file; `DITHER` and
 `RATESNAP` are switches. `OUTPUT` may be given several times, one output each; see
-[Outputs](Outputs.md).
+[Outputs](Outputs.md). `DEBUG` turns the event log on (`DEBUG=YES` for
+`T:ARI.log`, or a path) or off (`DEBUG=NO`); see
+[Reporting a problem](Troubleshooting-and-FAQ.md#reporting-a-problem).
 
 ### Starting
 
@@ -72,11 +74,12 @@ programs win when the CPU runs short, as they do under AHI itself.
 
 `AriCtl` lists outputs and streams, sets their gain, pan and mute, moves
 streams between outputs, saves stream settings, frees and retakes the
-hardware, and starts and stops the server.
+hardware, starts and stops the server, and writes the bug report.
 
 ```
 AriCtl NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,
-       USE/S,START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K
+       USE/S,START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K,
+       REPORT/S
 ```
 
 ### Naming what to control
@@ -257,10 +260,35 @@ When the server quits, `WATCH` prints a line with `quit` and ends.
 `START`, `QUIT`, `WATCH`, `RELEASE` and `RESUME` each go alone, with at
 most a name or ID.
 
+### The bug report
+
+```
+AriCtl REPORT
+AriCtl REPORT >RAM:report.txt
+```
+
+`REPORT` prints, as one block to paste into a bug report: the ARI
+version and build date; `exec.library` and `graphics.library` versions,
+the CPU and FPU, and chip and fast RAM free and in all; `ENV:ARIDEBUG`'s
+value and whether the server's event log is on, and to which file; the
+server's running time; the lines of `ENV:ARI/Settings`, `Streams` and
+`Units` (comments left out; a file over 8 KB is cut, and says so); every
+output with its state and reason, rate, quantum, latency, gain, degraded
+level, underruns, missed buffers, passes and the time spent mixing them
+as a percentage of the time they played for (`n/a` where an output has no
+such count: the null and file outputs have no hardware to run dry); every stream with its name,
+owner, state, format, gain, pan, priority, buffer, underruns and
+latency; and the version strings of `C:ARI`, `LIBS:ari.library`,
+`DEVS:ahi.device` (and `ahi.device.stock`, AHI's own set aside by the
+installer), `DEVS:AHI/ari.audio` and every `.audio` driver in
+`DEVS:AHI`. Without a server it says so and prints the rest, returning
+5. It goes alone. See
+[Reporting a problem](Troubleshooting-and-FAQ.md#reporting-a-problem).
+
 ### Return codes
 
 `AriCtl` returns 0 when it did what was asked, 5 (warn) when `QUIT` was
-refused or `WATCH` was interrupted, 10 (error) for a bad argument, and
+refused, `WATCH` was interrupted or `REPORT` found no server, 10 (error) for a bad argument, and
 20 (fail) when the server could not be reached or `ari.library` is
 missing. Its messages begin with `AriCtl:`; the common ones are in
 [Troubleshooting and FAQ](Troubleshooting-and-FAQ.md#messages-from-the-tools).

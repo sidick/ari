@@ -155,9 +155,12 @@ void clients_scan(struct server *srv)
             continue;
         /* Taking the last handle frees c, so hold one while closing. */
         c->handles++;
+        LOG("client \"%s\" has gone: closing its %lu handles", c->name, c->handles - 1);
         for (s = srv->engine.streams; s; s = snext) {
             snext = s->next;
             if (s->owner == c) {
+                LOG("stream %lu \"%s\" (%s): closed, owner gone, %lu underruns", s->id,
+                    s->name, c->name, s->underruns);
                 ari_engine_close_stream(&srv->engine, s, 1);
                 client_put(srv, c);
             }

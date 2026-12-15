@@ -44,8 +44,12 @@
 #include <proto/exec.h>
 #include <proto/utility.h>
 
+#include <stdarg.h>
+
 #include <ari/core/chmix.h>
 #include <ari/core/clip.h>
+#include <ari/core/fmt.h>
+#include <ari/core/log.h>
 #include <ari/core/prefs.h>
 #include <ari/core/version.h>
 
@@ -83,11 +87,92 @@ struct ExecBase *SysBase;
 struct DosLibrary *DOSBase;
 struct Library *UtilityBase;
 struct Library *AriBase;        /* opened by each puller; the same base for all */
+struct Device *TimerBase;       /* for the event log's clock (ReadEClock) */
+static struct timerequest timer_io;
 
 static const char dev_name[] = "ahi.device";
 static const char dev_id[] = "ahi.device " DEV_VERSTR " (" ARI_BUILD_DATE ")";
 static const char dev_ver[] __attribute__((used)) =
     "$VER: ahi.device " DEV_VERSTR " (" ARI_BUILD_DATE ")";
+
+/* ---- the event log --------------------------------------------------------
+ * While the server's log is on (include/ari/private/logfile.h: one switch
+ * for both), a line into its shared ring, on its clock, from whatever
+ * context the call comes in; the server's logger process writes the
+ * file. Nothing here does I/O, so a caller under a semaphore or in an
+ * interrupt is fine. The lines are prefixed "ahi.device:". */
+
+#include <ari/private/logfile.h>
+
+/* Errors handed to programs are logged three a second, then counted; the
+ * count goes out with the next line of any kind, or at a close. The
+ * counters are kept under Forbid(), as any task may come here. */
+static ULONG err_sec, err_count;
+
+/* The count over the budget of a past second, if any, under Forbid(). */
+static ULONG errors_over(struct ari_logshare *s)
+{
+    ULONG now = (ULONG)(ari_logshare_now_ms(s) / 1000), over = 0;
+
+    if (now != err_sec) {
+        over = err_count > 3 ? err_count - 3 : 0;
+        err_sec = now;
+        err_count = 0;
+    }
+    return over;
+}
+
+static void dev_log_flush(void)
+{
+    struct ari_logshare *s;
+    ULONG over;
+
+    if (!TimerBase)
+        return;
+    Forbid();
+    s = ari_logshare_find();
+    over = s ? errors_over(s) : 0;
+    Permit();
+    if (over)
+        ari_logshare_line("ahi.device: (%lu similar errors in that second not logged)", over);
+}
+
+static void dev_log(const char *fmt, ...)
+{
+    va_list ap;
+
+    dev_log_flush();
+    va_start(ap, fmt);
+    ari_logshare_vlinep("ahi.device: ", fmt, ap);
+    va_end(ap);
+}
+
+static void dev_log_error(const char *fmt, ...)
+{
+    struct ari_logshare *s;
+    ULONG over = 0;
+    int ok;
+    va_list ap;
+
+    if (!TimerBase)
+        return;
+    Forbid();
+    s = ari_logshare_find();
+    if (!s) {
+        Permit();
+        return;
+    }
+    over = errors_over(s);
+    ok = ++err_count <= 3;
+    Permit();
+    if (over)
+        ari_logshare_line("ahi.device: (%lu similar errors in that second not logged)", over);
+    if (!ok)
+        return;
+    va_start(ap, fmt);
+    ari_logshare_vlinep("ahi.device: ", fmt, ap);
+    va_end(ap);
+}
 
 /* ---- the modes ---------------------------------------------------------- */
 
@@ -707,16 +792,27 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
     read_unit_prefs(ARI_UNIT_LOWLEVEL, &lp);
     /* A mode ID of ours, or the default; any other (one saved for a sound
      * card under real AHI, say) plays as the default rather than failing. */
-    if (id == AHI_INVALID_ID)
+    if (id == AHI_INVALID_ID) {
+        dev_log("AllocAudio: AHI_INVALID_ID refused");
         return NULL;
+    }
     mode = id == AHI_DEFAULT_ID ? NULL : mode_by_id(id);
     if (!mode)
         mode = mode_by_id(lp.mode);
-    if (!mode || !have_ch || !have_snd || !channels || channels > MAX_CHANNELS ||
-        sounds > MAX_SOUNDS)
-        return NULL;
-    if (player_func && !pfreq)
-        return NULL;            /* AHIA_PlayerFreq must go with the hook */
+    {
+        const char *why = !mode ? "no such mode"
+                        : !have_ch || !have_snd ? "AHIA_Channels and AHIA_Sounds are needed"
+                        : !channels || channels > MAX_CHANNELS ? "too many channels, or none"
+                        : sounds > MAX_SOUNDS ? "too many sounds"
+                        : player_func && !pfreq ? "AHIA_PlayerFreq must go with the hook"
+                        : NULL;
+
+        if (why) {
+            dev_log("AllocAudio: mode %08lx, %lu Hz, %lu channels, %lu sounds, player %s: "
+                    "refused, %s", id, freq, channels, sounds, player_func ? "yes" : "no", why);
+            return NULL;
+        }
+    }
 
     size = sizeof(struct alloc) + channels * sizeof(struct ari_channel) +
            sounds * sizeof(struct ari_ch_sound);
@@ -755,9 +851,13 @@ static struct AHIAudioCtrl *DevAllocAudioA(REG(a1, struct TagItem *tags),
         CloseLibrary(ari);
     }
     if (err) {
+        dev_log("AllocAudio: no server (error %ld)", err);
         FreeVec(a);
         return NULL;
     }
+    /* Said once the server is up, so the line has somewhere to go. */
+    dev_log("AllocAudio for \"%s\": %s at %lu Hz, %lu channels, %lu sounds, player %s",
+            a->name, mode->name, a->mixfreq, channels, sounds, player_func ? "yes" : "no");
     return &a->pub;
 }
 
@@ -785,9 +885,11 @@ static ULONG DevControlAudioA(REG(a2, struct AHIAudioCtrl *ctrl), REG(a1, struct
     for (ti = tags; (ti = NextTagItem(&tags)) != NULL;) {
         switch (ti->ti_Tag) {
         case AHIC_Play:
-            if (ti->ti_Data)
+            if (ti->ti_Data) {
                 err = start_puller(a);
-            else
+                if (err)
+                    dev_log("ControlAudio AHIC_Play for \"%s\": error %lu", a->name, err);
+            } else
                 stop_puller(a);
             break;
         case AHIC_MixFreq_Query:
@@ -931,11 +1033,17 @@ static ULONG DevLoadSound(REG(d0, ULONG sound), REG(d1, ULONG type), REG(a0, APT
     ULONG st, err = AHIE_OK;
 
     (void)base;
-    if (type != AHIST_SAMPLE && type != AHIST_DYNAMICSAMPLE)
+    if (type != AHIST_SAMPLE && type != AHIST_DYNAMICSAMPLE) {
+        dev_log("LoadSound %lu type %lu for \"%s\": error %lu", sound, type, a->name,
+                (ULONG)AHIE_BADSOUNDTYPE);
         return AHIE_BADSOUNDTYPE;
+    }
     st = sample_type(si->ahisi_Type);
-    if (st == ~0UL)
+    if (st == ~0UL) {
+        dev_log("LoadSound %lu sample type %lu for \"%s\": error %lu", sound,
+                (ULONG)si->ahisi_Type, a->name, (ULONG)AHIE_BADSAMPLETYPE);
         return AHIE_BADSAMPLETYPE;
+    }
     ObtainSemaphore(&a->lock);
     if (type == AHIST_DYNAMICSAMPLE && !si->ahisi_Address && si->ahisi_Length == 0xffffffffUL) {
         /* A dynamic sample with no address: each SetSound() gives the
@@ -949,6 +1057,9 @@ static ULONG DevLoadSound(REG(d0, ULONG sound), REG(d1, ULONG type), REG(a0, APT
         err = AHIE_BADSOUNDTYPE;
     }
     ReleaseSemaphore(&a->lock);
+    if (err)
+        dev_log("LoadSound %lu type %lu sample type %lu for \"%s\": error %lu", sound, type,
+                (ULONG)si->ahisi_Type, a->name, err);
     return err;
 }
 
@@ -1351,6 +1462,8 @@ static void new_list(struct List *l)
 static void io_done(struct IORequest *io, BYTE err)
 {
     io->io_Error = err;
+    if (err && err != IOERR_ABORTED)
+        dev_log_error("command %lu: error %ld", (ULONG)io->io_Command, (LONG)err);
     if (!(io->io_Flags & IOF_QUICK))
         ReplyMsg(&io->io_Message);
 }
@@ -1363,6 +1476,9 @@ static void req_finish(struct req *r, BYTE err, ULONG bytes)
     Remove(&r->node);
     STD(io)->io_Actual = bytes;
     io->io_Error = err;
+    if (err && err != IOERR_ABORTED)    /* an abort is the program's own doing */
+        dev_log_error("write of %lu bytes: error %ld after %lu bytes",
+                      (ULONG)STD(io)->io_Length, (LONG)err, bytes);
     ReplyMsg(&io->io_Message);
     FreeVec(r);
 }
@@ -1920,7 +2036,7 @@ static LONG DevAbortIO(REG(a1, struct IORequest *io), REG(a6, struct DevBase *ba
 }
 
 /* OpenDevice() on a unit: an opener, its puller, its place in the unit. */
-static int unit_open(struct IORequest *io, ULONG unit)
+static int unit_open(struct IORequest *io, ULONG unit, const char **why)
 {
     struct unit *u;
     struct opener *o;
@@ -1934,8 +2050,11 @@ static int unit_open(struct IORequest *io, ULONG unit)
         err = AriStartServer();
         CloseLibrary(ari);
     }
-    if (err)
+    if (err) {
+        *why = ari ? "the server could not be started" : "no ari.library";
         return 0;
+    }
+    *why = "out of memory";
     o = AllocVec(sizeof(*o), MEMF_PUBLIC | MEMF_CLEAR);
     if (!o)
         return 0;
@@ -1957,6 +2076,7 @@ static int unit_open(struct IORequest *io, ULONG unit)
         /* Each write is scaled by 1/channels of the unit, as stock AHI does. */
         if (ari_chmix_init(&o->cm, ARI_MIX_OPS_BEST, o->rate, 4096 / up.channels, o->ch, VOICES,
                            o->snd, 2 * VOICES)) {
+            *why = "the channel mixer could not be set up";
             FreeVec(o);
             return 0;
         }
@@ -1968,11 +2088,13 @@ static int unit_open(struct IORequest *io, ULONG unit)
                                   NP_Priority, PULLER_PRI, NP_StackSize, PULLER_STACK_IO,
                                   TAG_DONE);
     if (!o->puller) {
+        *why = "the unit's process could not be started";
         FreeVec(o);
         return 0;
     }
     ask_process(o->puller, &o->start);
     if (!o->started) {
+        *why = "the unit's process could not open ari.library, the timer or a signal";
         o->puller = NULL;
         FreeVec(o);
         return 0;
@@ -2066,6 +2188,8 @@ static BPTR DevExpunge(REG(a6, struct DevBase *base))
     seglist = base->seglist;
     Remove(&base->lib.lib_Node);
     ahi_req_exit();
+    if (TimerBase)
+        CloseDevice(&timer_io.tr_node);
     CloseLibrary(UtilityBase);
     CloseLibrary((struct Library *)DOSBase);
     FreeMem((UBYTE *)base - base->lib.lib_NegSize,
@@ -2089,23 +2213,37 @@ static void DevOpen(REG(d0, ULONG unit), REG(a1, struct IORequest *io), REG(d1, 
         return;
     }
     if (version_ok && unit < UNITS) {
+        const char *why = "";
+
         /* unit_open waits for its puller, and exec may expunge the device
          * meanwhile: count the opener first. */
         base->lib.lib_OpenCnt++;
         base->lib.lib_Flags &= ~LIBF_DELEXP;
-        if (unit_open(io, unit)) {
+        if (unit_open(io, unit, &why)) {
+            struct opener *o = (struct opener *)io->io_Unit;
+
+            dev_log("open unit %lu for \"%s\": %lu Hz, %s", unit, o->name, o->rate,
+                    o->stereo ? "stereo" : "mono");
             io->io_Device = (struct Device *)base;
             io->io_Error = 0;
             return;
         }
         base->lib.lib_OpenCnt--;
+        dev_log("open unit %lu: refused (IOERR_OPENFAIL), %s", unit, why);
+        io->io_Error = IOERR_OPENFAIL;
+        io->io_Device = NULL;
+        return;
     }
+    dev_log("open unit %lu%s: refused (IOERR_OPENFAIL)", unit,
+            !version_ok ? ", a newer version asked for" : unit >= UNITS && unit != AHI_NO_UNIT
+                                                              ? ", no such unit" : "");
     io->io_Error = IOERR_OPENFAIL;
     io->io_Device = NULL;
 }
 
 static BPTR DevClose(REG(a1, struct IORequest *io), REG(a6, struct DevBase *base))
 {
+    dev_log_flush();                    /* an error count still owed */
     if (io->io_Unit)
         unit_close((struct opener *)io->io_Unit);
     io->io_Unit = NULL;
@@ -2134,8 +2272,14 @@ static struct DevBase *DevInit(REG(d0, struct DevBase *base), REG(a0, BPTR segli
     InitSemaphore(&unit_lock);
     DOSBase = (struct DosLibrary *)OpenLibrary((STRPTR)"dos.library", 37);
     UtilityBase = OpenLibrary((STRPTR)"utility.library", 37);
+    /* The timer, for the event log's clock alone (ReadEClock; a bare
+     * request is enough): without it the device runs and only logs nothing. */
+    if (OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &timer_io.tr_node, 0) == 0)
+        TimerBase = timer_io.tr_node.io_Device;
     ahi_req_init();             /* the requester says so if one is missing */
     if (!DOSBase || !UtilityBase) {
+        if (TimerBase)
+            CloseDevice(&timer_io.tr_node);
         ahi_req_exit();
         if (UtilityBase)
             CloseLibrary(UtilityBase);

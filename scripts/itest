@@ -15,7 +15,11 @@
 # output name and ID, START. IDs are fixed by the order objects are made
 # in: each AriPlay makes a stream and a notify handle. Checks the
 # transcript, and that the WAV played alone comes out of the file output
-# byte for byte.
+# byte for byte. The bug-report facility: the first server runs with
+# DEBUG=ARI:run/ari.log over a log file filled to just under the 256 KB
+# cap, so its first write rotates it to ari.log.old and the log holds the
+# expected events; AriCtl REPORT against the second server with two
+# streams playing, and with no server.
 #
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/itest [MACHINE]
@@ -44,13 +48,22 @@ open(f'{run}/p5-settings', 'w').write(
     '# itest\nOUTPUT file:ARI:run/out2.wav\nOUTPUT nonesuch\nOUTPUT=null\nHOLD 2\nBOGUS 1\n')
 open(f'{run}/p5-streams', 'w').write('"tone.wav" GAIN=25\n')
 open(f'{run}/p5-streams2', 'w').write('"tone.wav" GAIN=25\n"tone.8svx" GAIN=-6dB MUTE=YES\n')
+# The event log, filled to 100 bytes under the cap: the server's first
+# flush must move it aside.
+import os
+for f in ('ari.log', 'ari.log.old', 'fail.log'):
+    try:
+        os.remove(f'{run}/{f}')
+    except FileNotFoundError:
+        pass
+open(f'{run}/ari.log', 'wb').write(b'old line\n' * ((256 * 1024 - 100) // 9))
 EOF
 
 rm -f "$run/out.wav"
 cat > "$run/itest" <<'EOF'
 Copy ARI:amiga/library/ari.library LIBS: QUIET
 Delete ENV:ARI ENVARC:ARI C:ARI ALL QUIET >NIL:
-Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=file FILE=ARI:run/out.wav
+Run >NIL: ARI:amiga/server/ARI >ARI:run/srv.txt OUTPUT=file FILE=ARI:run/out.wav DEBUG=ARI:run/ari.log
 Wait 1
 Run >NIL: ARI:amiga/tools/AriCtl >ARI:run/watch.txt WATCH
 Wait 1
@@ -63,7 +76,17 @@ Echo "== list"
 ARI:amiga/tools/AriCtl LIST
 Echo "== set"
 ARI:amiga/tools/AriCtl SET ID=5 GAIN=25 PAN=-50
+ARI:amiga/tools/AriCtl ID=5 GAIN=20
+ARI:amiga/tools/AriCtl ID=5 GAIN=25
 ARI:amiga/tools/AriCtl LIST
+Echo "== error burst"
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+ARI:amiga/tools/AriCtl ID=99 GAIN=10 >NIL:
+Wait 2
 Echo "== quit refused"
 ARI:amiga/tools/AriCtl QUIT
 Echo "rc=$RC"
@@ -101,6 +124,9 @@ Wait 1
 Run >NIL: ARI:amiga/tools/AriPlay >NIL: ARI:run/tone.8svx LOOP
 Wait 2
 ARI:amiga/tools/AriCtl LIST
+Echo "== report"
+ARI:amiga/tools/AriCtl REPORT
+Echo "rc=$RC"
 Echo "== break"
 Run >NIL: ARI:amiga/bench/blockwrite >ARI:run/p5-block.txt
 Wait 2
@@ -148,6 +174,15 @@ Echo "== quit 2"
 ARI:amiga/tools/AriCtl QUIT FORCE
 Echo "rc=$RC"
 Wait 2
+Echo "== report none"
+MakeDir DEVS:AHI >NIL:
+Echo NOLINE >DEVS:AHI/empty.audio ""
+ARI:amiga/tools/AriCtl REPORT
+Echo "rc=$RC"
+Delete DEVS:AHI/empty.audio QUIET
+Echo "== failed start"
+ARI:amiga/server/ARI OUTPUT=nonesuch DEBUG=ARI:run/fail.log
+Echo "rc=$RC"
 Echo "== start"
 ARI:amiga/tools/AriCtl START
 Echo "rc=$RC"
@@ -238,8 +273,80 @@ if '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- env\n')[1] or \
    '"tone.wav" GAIN=50.1 MUTE=NO' not in s.split('-- envarc')[1].split('-- env')[0] or \
    '"tone.8svx" GAIN=50.1 MUTE=YES' not in s.split('-- env\n')[-1]:
     fail.append('AriCtl SAVE did not keep the stream in ENVARC: and ENV: (and the rest in ENV:)')
-if 'rc=0' not in section('== quit 2', '== start'):
+if 'rc=0' not in section('== quit 2', '== report none'):
     fail.append('the server started on demand did not quit')
+
+# The bug report: against the second server with two streams, then with none.
+rp = section('== report', '== break')
+for want in ('=== ARI report ===', 'ARI 0.', 'exec.library ', 'CPU 68030, FPU ', 'chip RAM ',
+             'ENV:ARIDEBUG not set', 'event log off', 'server: running for ', 'ENV:ARI/Settings:',
+             '  OUTPUT file:ARI:run/out2.wav', '  HOLD 2', 'ENV:ARI/Streams:',
+             '  "tone.8svx" GAIN=-6dB MUTE=YES', 'ENV:ARI/Units: missing',
+             'output 1 file (default): active, 22050 Hz, 441-frame quantum, latency ',
+             'output 2 nonesuch: failed: unknown output', 'output 3 null: active',
+             '(AriPlay): playing, 16-bit stereo 22050 Hz, gain 25%, pan 0, priority 0, buffer ',
+             '(AriPlay): playing, 8-bit mono 11025 Hz, gain 50.1% muted, pan 0,',
+             'installed:', '  C:ARI: ARI 0.', '  LIBS:ari.library: ari.library 2.',
+             '  DEVS:AHI/ari.audio: missing', 'DEVS:AHI drivers:', '=== end of report ===',
+             '\nrc=0'):
+    if want not in rp:
+        fail.append(f'REPORT: lacks {want!r}')
+if not re.search(r'  underruns n/a, buffers missed n/a, passes [1-9]\d*, mixing \d+ ms \(\d+\.\d%\)', rp):
+    fail.append('REPORT: no mixing figures for the file output')
+rn = section('== report none', '== failed start')
+if 'server: not running (the ARI server is not running)' not in rn or '=== end of report ===' not in rn \
+   or 'rc=5' not in rn:
+    fail.append('REPORT without a server did not say so and return 5')
+if '  DEVS:AHI/empty.audio: no version string' not in rn:
+    fail.append('REPORT: an empty driver file is not reported as having no version string')
+# A server whose only output fails still gets its start-up lines into the file.
+try:
+    fl = open(f'{run}/fail.log', encoding='latin-1').read()
+except FileNotFoundError:
+    fl = ''
+for want in ('output nonesuch failed: unknown output', 'no output could be opened: quitting'):
+    if want not in fl:
+        fail.append(f'failed start: the log lacks {want!r}')
+
+# The event log of the first server.
+import os
+try:
+    log = open(f'{run}/ari.log', encoding='latin-1').read()
+    old = os.path.getsize(f'{run}/ari.log.old')
+except FileNotFoundError as e:
+    log, old = '', -1
+    fail.append(f'event log: {e}')
+if old != (256 * 1024 - 100) // 9 * 9:
+    fail.append(f'event log: the full file was not moved to ari.log.old whole ({old} bytes)')
+if 'old line' in log or len(log) > 65536:
+    fail.append('event log: the capped file was not started afresh')
+for want in ('     0.0', ' ARI 0.', ') start at ', '; rate 22050, quantum 0 ms, hold 3 s, mode 14, ahead 2, '
+             'precedence -90, dither 0, ratesnap 0; outputs from the command line',
+             'output 1 file (file): open, 22050 Hz, 441-frame quantum, latency ',
+             'stream 3 "tone.wav" (AriPlay): open, 16-bit stereo 22050 Hz, output 1, gain 4096, '
+             'pan 0, mute 0, priority 0, ring ',
+             'stream 3: playing', 'stream 3: drained', 'stream 3 "tone.wav" (AriPlay): close, drained',
+             'stream 5 "tone.8svx" (AriPlay): open, 8-bit mono 11025 Hz',
+             'set object 5 gain 25% by ', 'set object 5 pan -50 by ',
+             'set object 5 gain 25% by "', '" (last of a run)',
+             'quit asked by "', '": BUSY', 'mix: output 1, ', ' streams, degraded 0, priority ',
+             'quit (forced) asked by ', 'quit (forced, streams open): ', 'passes in ',
+             'output 1: ', ' passes, '):
+    if want not in log:
+        fail.append(f'event log: lacks {want!r}')
+if not all(re.match(r'^ *\d+\.\d{3} ', l) for l in log.splitlines() if l):
+    fail.append('event log: a line is cut or not stamped')
+stamps = [float(l[:10]) for l in log.splitlines() if re.match(r'^ *\d+\.\d{3} ', l)]
+if stamps != sorted(stamps):
+    fail.append('event log: the times are not in order')
+if 'gain 20%' in log:
+    fail.append('event log: a set inside a run was logged instead of coalesced')
+# Six errors in a row: at most three a second are logged and the rest counted
+# on the tick after (if the Shell took over a second for them, every one is logged).
+errs = len(re.findall(r'command 4 \(object 99\).*error 5 NOOBJECT', log))
+if errs < 3 or (errs < 6 and 'similar errors in that second not logged)' not in log):
+    fail.append(f'event log: the error burst was not logged within its budget ({errs} lines)')
+
 st = t.split('== start')[-1]
 if not st.startswith('\nrc=0') or 'output 1 file (default): active' not in st or \
    st.count('rc=0') < 2:

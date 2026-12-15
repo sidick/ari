@@ -161,6 +161,11 @@ Phase 5 left it. 128 KB leaves 29 KB of headroom for 1.x. Not counted, as
 before: rings, `ahi.device` (54 KB) and `ari.audio` (7 KB), which load only
 when an AHI program uses them. The build stays at `-O3`.
 
+Dec 2026, after the bug-report facility took the total to about 120 KB:
+Simon: the 128 KB is a guideline, not a hard ceiling. Go over it when a
+feature earns its size, and say so here with the figure; do not shrink
+features or drop to `-Os` to stay under it.
+
 ## Floor target: result (Dec 2026)
 
 Measured in Phase 7 (`../phase7.md`, "Result"): one stream 30.6% and two

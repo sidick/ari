@@ -4,7 +4,7 @@
 
 /*
  * AriCtl NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,USE/S,
- *        START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K
+ *        START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K,REPORT/S
  *
  *   AriCtl [LIST]                outputs, each with its streams
  *   AriCtl AmigaAMP GAIN=-6dB    set the streams of that name (or that output)
@@ -19,6 +19,7 @@
  *   AriCtl RELEASE [paula]       free an output's hardware (default output)
  *   AriCtl RESUME [paula]        take it back when wanted
  *   AriCtl QUIT [FORCE]          stop the server
+ *   AriCtl REPORT                everything a bug report needs, to paste
  *
  * NAME is a stream's name (or its owner's, if it has none) or an output's;
  * every stream of that name is set, and NAME alone lists them. Names match
@@ -30,6 +31,9 @@
  */
 
 #include <dos/dos.h>
+#include <dos/dosasl.h>
+#include <dos/var.h>
+#include <exec/execbase.h>
 #include <exec/memory.h>
 #include <exec/types.h>
 #include <proto/ari.h>
@@ -39,7 +43,9 @@
 #include <string.h>
 
 #include <ari/core/prefs.h>
+#include <ari/core/report.h>
 #include <ari/core/version.h>
+#include <ari/private/logfile.h>
 #include <ari/private/protocol.h>
 
 #include "keep.h"
@@ -48,10 +54,10 @@ static const char version[] __attribute__((used)) =
     "$VER: AriCtl " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
 #define TEMPLATE "NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,USE/S," \
-                 "START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K"
+                 "START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K,REPORT/S"
 enum { ARG_NAME, ARG_ID, ARG_GAIN, ARG_MASTER, ARG_MUTE, ARG_PAN, ARG_SET, ARG_LIST,
        ARG_SAVE, ARG_USE, ARG_START, ARG_WATCH, ARG_RELEASE, ARG_RESUME, ARG_QUIT,
-       ARG_FORCE, ARG_OUTPUT, ARG_COUNT };
+       ARG_FORCE, ARG_OUTPUT, ARG_REPORT, ARG_COUNT };
 
 #define MAX_OBJECTS    128
 
@@ -62,35 +68,10 @@ static void fault(LONG err)
     Printf((STRPTR)"AriCtl: %s\n", (ULONG)AriErrorText(err));
 }
 
-static const char *state_name(ULONG state)
-{
-    switch (state) {
-    case ARIS_WAITING:  return "waiting";
-    case ARIS_PLAYING:  return "playing";
-    case ARIS_UNDERRUN: return "underrun";
-    case ARIS_DRAINED:  return "drained";
-    case ARIS_DROPPED:  return "dropped";
-    case ARIS_SILENCED: return "silenced";
-    case ARIS_ACTIVE:   return "active";
-    case ARIS_FAILED:   return "failed";
-    case ARIS_REFUSED:  return "refused";
-    case ARIS_STANDBY:  return "standby";
-    case ARIS_RELEASED: return "released";
-    case ARIS_TAKEN:    return "taken";
-    default:            return "?";
-    }
-}
-
-static const char *format_name(ULONG fmt)
-{
-    switch (fmt) {
-    case ARIFMT_S8_MONO:    return "8-bit mono";
-    case ARIFMT_S8_STEREO:  return "8-bit stereo";
-    case ARIFMT_S16_MONO:   return "16-bit mono";
-    case ARIFMT_S16_STEREO: return "16-bit stereo";
-    default:                return "?";
-    }
-}
+/* The state and format names are the core's (ari/core/report.h), shared
+ * with the report. */
+#define state_name(st)  ari_report_state(st)
+#define format_name(f)  ari_report_format(f)
 
 /* A peak, 0..32767, as a whole percentage of full scale. */
 static ULONG peak_pc(ULONG p)
@@ -570,6 +551,244 @@ static int quit(BOOL force)
     return RETURN_OK;
 }
 
+/* ---- REPORT ------------------------------------------------------------ */
+
+/* Everything a bug report needs, as one block to paste: the machine, the
+ * settings in force, every output and stream with its counters, and what
+ * is installed. The wording is core/src/report.c's, tested on the host;
+ * this gathers the facts. */
+
+_Static_assert(ARI_ATTN_68020 == AFF_68020 && ARI_ATTN_68060 == AFF_68060 &&
+               ARI_ATTN_68882 == AFF_68882 && ARI_ATTN_FPU40 == AFF_FPU40, "AttnFlags");
+
+static char filebuf[8192];
+
+static void report_line(void *ctx, const char *text)
+{
+    (void)ctx;
+    Printf((STRPTR)"%s\n", (ULONG)text);
+}
+
+static const struct ari_report_sink sink = { report_line, NULL };
+
+/* The file's first bytes into filebuf; -1 if it cannot be opened.
+ * *truncated: there was more. */
+static LONG read_file(const char *path, int *truncated)
+{
+    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
+    LONG n;
+
+    *truncated = 0;
+    if (!fh)
+        return -1;
+    n = Read(fh, filebuf, sizeof(filebuf));
+    if (n == (LONG)sizeof(filebuf)) {
+        char more;
+
+        *truncated = Read(fh, &more, 1) == 1;
+    }
+    Close(fh);
+    return n < 0 ? 0 : n;
+}
+
+/* The file's $VER string: 1 and the text, 0 if it has none, -1 if it is
+ * missing. Read in pieces; a tag a piece cuts short is carried over in
+ * front of the next, so it is only taken whole. */
+static int ver_of(const char *path, char *out, ULONG outsize)
+{
+    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
+    LONG n, carry = 0;
+    int found = 0;
+
+    out[0] = 0;                         /* an empty file reads nothing */
+    if (!fh)
+        return -1;
+    while (!found && (n = Read(fh, filebuf + carry, (LONG)sizeof(filebuf) - carry)) > 0) {
+        LONG total = carry + n;
+        uint32_t at;
+
+        found = ari_report_find_ver(filebuf, (uint32_t)total, out, outsize, &at) != 0;
+        carry = total - (LONG)at;
+        if (carry > 512)                /* a "$VER" with no end in 512 bytes is not one */
+            carry = 0;
+        memmove(filebuf, filebuf + total - carry, (size_t)carry);
+    }
+    Close(fh);
+    return found;
+}
+
+static void report_installed(const char *path)
+{
+    char ver[80];
+    int r = ver_of(path, ver, sizeof(ver));
+
+    ari_report_installed(&sink, path, r < 0 ? NULL : ver);
+}
+
+static void report_file(const char *path)
+{
+    int truncated;
+    LONG n = read_file(path, &truncated);
+
+    ari_report_file(&sink, path, n < 0 ? NULL : filebuf, n < 0 ? 0 : (uint32_t)n, truncated);
+}
+
+static void report_stream(ULONG id)
+{
+    char name[ARI_NAME_LEN] = "", owner[ARI_NAME_LEN] = "";
+    struct ari_report_stream s;
+
+    memset(&s, 0, sizeof(s));
+    s.id = id;
+    s.name = name;
+    s.owner = owner;
+    AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name,
+                ARIA_Owner, (ULONG)owner, ARIA_Format, (ULONG)&s.format,
+                ARIA_Rate, (ULONG)&s.rate, ARIA_State, (ULONG)&s.state,
+                ARIA_Gain, (ULONG)&s.gain, ARIA_Pan, (ULONG)&s.pan, ARIA_Mute, (ULONG)&s.mute,
+                ARIA_Priority, (ULONG)&s.priority, ARIA_Underruns, (ULONG)&s.underruns,
+                ARIA_Latency, (ULONG)&s.latency_us, ARIA_BufferMs, (ULONG)&s.buffer_ms,
+                TAG_DONE);
+    ari_report_stream(&sink, &s);
+}
+
+static void report_output(ULONG id)
+{
+    char name[ARI_NAME_LEN] = "", reason[64] = "";
+    struct ari_report_output o;
+
+    memset(&o, 0, sizeof(o));
+    o.id = id;
+    o.name = name;
+    o.reason = reason;
+    AriGetAttrs(id, ARIA_BufferLen, sizeof(reason), ARIA_Reason, (ULONG)reason,
+                    ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name,
+                    ARIA_Rate, (ULONG)&o.rate, ARIA_State, (ULONG)&o.state,
+                    ARIA_Gain, (ULONG)&o.gain, ARIA_Mute, (ULONG)&o.mute,
+                    ARIA_Quantum, (ULONG)&o.quantum, ARIA_Degraded, (ULONG)&o.degraded,
+                    ARIA_Default, (ULONG)&o.is_default, ARIA_Latency, (ULONG)&o.latency_us,
+                    TAG_DONE);
+    /* The counters the server may not have (an output with no hardware
+     * count, or an older server): "n/a" when it does not fill them. */
+    o.underruns = o.missed = o.passes = o.mix_ms = ARI_REPORT_NA;
+    AriGetAttrs(id, ARIA_Underruns, (ULONG)&o.underruns, ARIA_Missed, (ULONG)&o.missed,
+                ARIA_Passes, (ULONG)&o.passes, ARIA_MixMs, (ULONG)&o.mix_ms, TAG_DONE);
+    ari_report_output(&sink, &o);
+}
+
+static int report(void)
+{
+    static ULONG sid[MAX_OBJECTS], sout[MAX_OBJECTS];
+    static struct { struct AnchorPath ap; char path[256]; } anchor;
+    struct ari_report_system sys;
+    struct Library *gfx = OpenLibrary((STRPTR)"graphics.library", 0);
+    struct ari_logshare *share;
+    char debug[256], path[ARI_LOGFILE_PATH_MAX], logpath[ARI_LOGFILE_PATH_MAX];
+    ULONG n = 0, id = 0, i, uptime = 0;
+    LONG err = 0;
+    int rc = RETURN_OK;
+
+    memset(&sys, 0, sizeof(sys));
+    sys.version = ARI_VERSION_STRING;
+    sys.build = ARI_BUILD_DATE;
+    sys.exec_ver = SysBase->LibNode.lib_Version;
+    sys.exec_rev = SysBase->LibNode.lib_Revision;
+    if (gfx) {
+        sys.gfx_ver = gfx->lib_Version;
+        sys.gfx_rev = gfx->lib_Revision;
+        CloseLibrary(gfx);
+    }
+    sys.attn = SysBase->AttnFlags;
+    sys.chip_free = AvailMem(MEMF_CHIP);
+    sys.chip_total = AvailMem(MEMF_CHIP | MEMF_TOTAL);
+    sys.fast_free = AvailMem(MEMF_FAST);
+    sys.fast_total = AvailMem(MEMF_FAST | MEMF_TOTAL);
+    if (GetVar((STRPTR)"ARIDEBUG", (STRPTR)debug, sizeof(debug), GVF_GLOBAL_ONLY) >= 0) {
+        int r = ari_logfile_resolve(debug, path, sizeof(path));
+
+        sys.debug = debug;
+        sys.debug_note = r < 0 ? "too long: ignored" : r ? NULL : "off";
+    }
+    /* The log's state is the server's: what it publishes while logging. */
+    Forbid();
+    share = ari_logshare_find();
+    if (share) {
+        strcpy(logpath, share->path);
+        sys.log = logpath;
+    }
+    Permit();
+    PutStr((STRPTR)"=== ARI report ===\n");
+    ari_report_system(&sink, &sys);
+
+    /* The server, its outputs and streams. */
+    id = AriNextObject(ARIOT_OUTPUT, 0, &err);
+    if (err) {
+        ari_report_no_server(&sink, (const char *)AriErrorText(err));
+        rc = RETURN_WARN;
+    } else if (!id) {
+        ari_report_emit(&sink, "server: running, no outputs");
+    } else {
+        AriGetAttrs(id, ARIA_Uptime, (ULONG)&uptime, TAG_DONE);
+        ari_report_emit(&sink, "server: running for %lu s", uptime);
+    }
+    report_file("ENV:ARI/Settings");
+    report_file("ENV:ARI/Streams");
+    report_file("ENV:ARI/Units");
+    if (!err) {
+        ULONG more = 0;
+
+        id = 0;
+        while ((id = AriNextObject(ARIOT_STREAM, id, &err)) != 0) {
+            if (n == MAX_OBJECTS) {
+                more++;
+                continue;
+            }
+            sid[n] = id;
+            sout[n] = 0;
+            AriGetAttrs(id, ARIA_Output, (ULONG)&sout[n], TAG_DONE);
+            n++;
+        }
+        id = 0;
+        while (!err && (id = AriNextObject(ARIOT_OUTPUT, id, &err))) {
+            report_output(id);
+            for (i = 0; i < n; i++)
+                if (sout[i] == id) {
+                    report_stream(sid[i]);
+                    sid[i] = 0;
+                }
+        }
+        for (i = 0; !err && i < n; i++)
+            if (sid[i])
+                report_stream(sid[i]);
+        if (more)
+            ari_report_emit(&sink, "  (%lu more streams not listed)", more);
+        if (err)
+            fault(err);
+    }
+
+    /* What is installed. */
+    PutStr((STRPTR)"installed:\n");
+    report_installed("C:ARI");
+    report_installed("LIBS:ari.library");
+    report_installed("DEVS:ahi.device");
+    report_installed("DEVS:ahi.device.stock");
+    report_installed("DEVS:AHI/ari.audio");
+    PutStr((STRPTR)"DEVS:AHI drivers:\n");
+    memset(&anchor, 0, sizeof(anchor));
+    anchor.ap.ap_Strlen = sizeof(anchor.path);
+    if (MatchFirst((STRPTR)"DEVS:AHI/#?.audio", &anchor.ap) == 0) {
+        do {
+            if (!ari_prefs_same_name((const char *)anchor.ap.ap_Info.fib_FileName, "ari.audio"))
+                report_installed((const char *)anchor.ap.ap_Buf);    /* listed above */
+        } while (MatchNext(&anchor.ap) == 0);
+    } else {
+        PutStr((STRPTR)"  (none)\n");
+    }
+    MatchEnd(&anchor.ap);
+    PutStr((STRPTR)"=== end of report ===\n");
+    return rc;
+}
+
 static int run(LONG *args)
 {
     static ULONG ids[MAX_OBJECTS];
@@ -577,16 +796,18 @@ static int run(LONG *args)
     int outputs = 0, rc = RETURN_OK, did = 0;
 
     int alone = (args[ARG_START] != 0) + (args[ARG_QUIT] != 0) + (args[ARG_WATCH] != 0) +
-                (args[ARG_RELEASE] != 0) + (args[ARG_RESUME] != 0);
+                (args[ARG_RELEASE] != 0) + (args[ARG_RESUME] != 0) + (args[ARG_REPORT] != 0);
     int sets = args[ARG_GAIN] || args[ARG_MUTE] || args[ARG_PAN] || args[ARG_MASTER] ||
                args[ARG_OUTPUT] || args[ARG_SAVE] || args[ARG_USE];
 
-    if (alone > 1 || (alone && sets)) {
-        PutStr((STRPTR)"AriCtl: START, QUIT, WATCH, RELEASE and RESUME go alone\n");
+    if (alone > 1 || (alone && sets) || (args[ARG_REPORT] && (args[ARG_NAME] || args[ARG_ID]))) {
+        PutStr((STRPTR)"AriCtl: START, QUIT, WATCH, RELEASE, RESUME and REPORT go alone\n");
         return RETURN_ERROR;
     }
     if (args[ARG_START])
         return start();
+    if (args[ARG_REPORT])
+        return report();
     if (args[ARG_QUIT])
         return quit(args[ARG_FORCE] != 0);
     if (args[ARG_WATCH])

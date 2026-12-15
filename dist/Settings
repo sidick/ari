@@ -31,3 +31,8 @@ OUTPUT paula
 # no resampling (Paula's 22,030 Hz for a 22,050 Hz stream): cheaper, and
 # 0.09% slow.
 #RATESNAP NO
+
+# The event log for bug reports (ARI.guide, "Reporting a problem"): a
+# file, YES for T:ARI.log, NO for none. Normally left off and switched on
+# with SetEnv ARIDEBUG 1 instead.
+#DEBUG NO

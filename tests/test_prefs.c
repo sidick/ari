@@ -84,6 +84,18 @@ static void test_ratesnap_pref(void)
     CHECK(settings("") == 0 && p.have == 0);
 }
 
+static void test_debug_pref(void)
+{
+    ari_prefs_init(&p);
+    CHECK(settings("DEBUG T:ARI.log\n") == 0 && p.have == ARI_PREF_DEBUG &&
+          strcmp(p.debug, "T:ARI.log") == 0);
+    CHECK(settings("debug=\"Work:ARI logs/ari.log\"\nHOLD 2\n") == 0 &&
+          strcmp(p.debug, "Work:ARI logs/ari.log") == 0 && p.have == (ARI_PREF_DEBUG | ARI_PREF_HOLD));
+    CHECK(settings("DEBUG YES\n") == 0 && strcmp(p.debug, "YES") == 0);
+    CHECK(settings("DEBUG\n") == 1 && strcmp(err, "no value") == 0 && p.have == 0);
+    CHECK(settings("DEBUG a b\n") == 1 && strcmp(err, "one value only") == 0);
+}
+
 static void test_settings(void)
 {
     ari_prefs_init(&p);
@@ -280,6 +292,7 @@ int main(void)
 {
     test_settings();
     test_ratesnap_pref();
+    test_debug_pref();
     test_units();
     test_bool();
     test_gain();

@@ -42,6 +42,7 @@ overrides the file.
 | `PRECEDENCE n` | `-90` | ARI's `audio.device` precedence, -128 to 127 |
 | `DITHER YES` or `NO` | `NO` | Dither Paula's 8-bit output |
 | `RATESNAP YES` or `NO` | `NO` | Play a stream within 0.2% of an output's rate at exactly that rate (see below) |
+| `DEBUG path`, `YES` or `NO` | off | The event log, for bug reports: a file to write it to (at most 63 characters), `YES` for `T:ARI.log`, `NO` for none (see below) |
 
 `RATESNAP` exists because Paula cannot make exactly 22,050 Hz: its period
 rounds to 22,030 Hz, so a stream at 22,050 Hz is resampled, which costs
@@ -50,6 +51,14 @@ stream whose rate is within 0.2% of its output's plays at the output's
 rate, with no resampling: it is 0.09% slow on Paula (under 2 cents, below
 what anyone hears), and much cheaper on a slow machine. It is the same
 choice as AHI's `AHIpaulaFakeMixFreq`. Off, every rate is exact.
+
+`DEBUG` is the event log described under
+[Reporting a problem](Troubleshooting-and-FAQ.md#reporting-a-problem).
+It is normally switched on with the environment variable `ARIDEBUG`
+instead; `DEBUG` here, or on the server's command line, wins over the
+variable, so `DEBUG NO` keeps the log off whatever the variable says.
+Off by default. The file is capped at 256 KB with one older copy kept
+(`.old`).
 
 `OUTPUT` lines are taken in order and the first is the default output;
 up to eight. The output specs are those described in
@@ -164,12 +173,18 @@ The server watches both files and reads them again when they change:
   a program allocates audio, not by the server.
 - `Streams` applies to streams opened from then on. Streams already
   playing keep their settings.
-- `HOLD`, `DITHER` and `RATESNAP` apply at once, unless they were given on the
+- `HOLD`, `DITHER`, `RATESNAP` and `DEBUG` apply at once, unless they were given on the
   server's command line, which always wins.
 - `OUTPUT`, `RATE`, `QUANTUM`, `MODE`, `AHEAD` and `PRECEDENCE` shape
   the outputs, which are opened once. They apply at the next start; the
   server prints `outputs, RATE, QUANTUM, MODE, AHEAD and PRECEDENCE
   change at the next start` when they change. Quit and restart the
   server for them to take effect.
+
+A file that is missing or empty at the moment it changes (an editor or
+`AriCtl SAVE` rewriting it) is left as it was for a second and then read
+again, so nothing flips off and on while it is written; a file that is
+still empty or missing then counts as empty, so deleting a line, or the
+file, does take effect, a second late.
 
 Remember that the server watches `ENV:ARI/`, not `ENVARC:ARI/`.

@@ -21,6 +21,8 @@ ari_add_test(audiofile)
 ari_add_test(paula)
 ari_add_test(ahimode)
 ari_add_test(prefs)
+ari_add_test(log)
+ari_add_test(report)
 
 # AriMixer's meter mapping, a pure function beside the tool.
 add_executable(test_meter test_meter.c ${CMAKE_CURRENT_SOURCE_DIR}/../tools/meter.c)

@@ -39,6 +39,9 @@ struct server_output {
     struct ari_output *out;
     ULONG streams;              /* on this output, as last counted */
     ULONG underruns;            /* the driver's count, as last seen */
+    ULONG passes;               /* mix passes, and the time they took (ARIA_Passes, _MixMs) */
+    ULONG busy_ms, busy_us;     /* ms, and us below 1 ms */
+    ULONG log_passes, log_ms;   /* as of the event log's last summary */
     UBYTE started;
     UBYTE was_active;           /* active at the end of the last wake */
 };
@@ -74,8 +77,6 @@ struct server {
     ULONG n_outputs;
     ULONG last_scan_us;
     ULONG seconds;              /* run time, for the exit report */
-    ULONG busy_ms, busy_us;     /* time spent mixing: ms, and us below 1 ms */
-    ULONG passes;
     ULONG wake_mask;            /* the driver's wake signal */
     struct Task *task;
     LONG pri;                   /* the server task's, as last read or set */
@@ -107,6 +108,24 @@ void proto_handle(struct server *srv, struct AriCommand *cmd);
 /* main.c */
 ULONG server_now_us(void);
 ULONG server_eclock_freq(void);
+/* Milliseconds since the server started (the event log's clock; 64-bit,
+ * so it never wraps), with the E-clock reading it was taken at. */
+uint64_t server_uptime_ms(void);
+uint64_t server_uptime_at(ULONG *eclock_lo);
+/* The engine's event hook follows the log's state (main.c). */
+void server_log_hook(void);
+/* Add a pass's microseconds to a ms count with its carry below 1 ms. */
+static inline void server_account_us(ULONG *ms, ULONG *us, ULONG add)
+{
+    *us += add;
+    *ms += *us / 1000;
+    *us %= 1000;
+}
+/* The server's passes and mixing ms over every output (the exit report). */
+void server_totals(const struct server *s, ULONG *passes, ULONG *busy_ms);
+
+#define PREFS_SETTINGS  "ENV:ARI/Settings"
+#define PREFS_STREAMS   "ENV:ARI/Streams"
 /* ARIA_Release on the output. */
 void server_release(struct server *s, struct server_output *so, int release);
 /* The server output behind an engine output ID (0: the default), or NULL. */
@@ -125,6 +144,35 @@ extern struct paula_config server_paula;
 
 /* Seconds with no streams before an output frees its hardware (HOLD). */
 extern ULONG server_hold_s;
+
+/* log.c: the event log (userdocs/Troubleshooting-and-FAQ.md, "Reporting a
+ * problem"; include/ari/private/logfile.h). Off, it costs the one flag
+ * check in LOG(). Lines go into a shared ring in memory; a logger process
+ * of its own writes the file, so this task never does DOS I/O for it. */
+extern UBYTE server_log_on;
+#define LOG(...) do { if (server_log_on) server_log_line(__VA_ARGS__); } while (0)
+/* DEBUG from the command line (NULL if not given), else the Settings file,
+ * else ENV:ARIDEBUG as it was at the server's start (read once). Turns the
+ * log on or off accordingly; called again when the settings change. */
+void server_log_apply(const char *arg, const struct ari_prefs *p);
+/* An output's hardware underruns: a line for the first in a second, a
+ * count for the rest on the tick after. */
+void server_log_underrun(ULONG output_id, ULONG total, ULONG more);
+void server_log_line(const char *fmt, ...);
+/* A successful set, in words: the first of an attribute of an object in a
+ * second is logged at once, the last of a run on the next tick after that
+ * second. */
+void server_log_set(ULONG id, ULONG tag, const char *what, const char *by);
+/* Errors handed to clients: 1 for the first few in a second, then 0 until
+ * the next second, when a line says how many were left out. */
+int server_log_error_ok(void);
+void server_log_exit(void);
+/* The engine's event hook, set while the log is on: queues the event. */
+void server_log_event(void *ctx, uint32_t type, uint32_t id, uint32_t event);
+/* Once a wake, between passes: the shared clock and the queued events. */
+void server_log_tick(struct server *s);
+/* A library error's name, for the log. */
+const char *server_log_errname(LONG err);
 
 /* Built-in output drivers. */
 extern const struct ari_driver_ops out_null_ops;

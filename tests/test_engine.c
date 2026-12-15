@@ -419,6 +419,56 @@ static void test_engine_notify(void)
     CHECK(allocs == 0);
 }
 
+/* The event hook sees every event as it is posted, whether or not a
+ * notify handle wants it, with the engine already changed. */
+static uint32_t hook_calls, hook_type, hook_id, hook_event, hook_state;
+static struct ari_engine *hook_engine;
+
+static void hook(void *ctx, uint32_t type, uint32_t id, uint32_t event)
+{
+    CHECK(ctx == (void *)&hook_calls);
+    hook_calls++;
+    hook_type = type;
+    hook_id = id;
+    hook_event = event;
+    ari_engine_get(hook_engine, id, ARI_A_STATE, &hook_state);
+}
+
+static void test_engine_event_hook(void)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *s;
+    struct ari_stream_params p = params(ARI_FMT_S16_STEREO, 22050);
+    int32_t err;
+
+    ari_engine_init(&e, &ops);
+    CHECK(e.on_event == NULL);
+    hook_engine = &e;
+    e.on_event = hook;
+    e.on_event_ctx = &hook_calls;
+    hook_calls = 0;
+    o = add_out(&e, 22050, 441);
+    CHECK(hook_calls == 1 && hook_type == ARI_OBJ_OUTPUT && hook_id == o->id &&
+          hook_event == ARI_EV_ADDED && hook_state == ARI_ST_ACTIVE);
+    s = ari_engine_open_stream(&e, &p, &err);
+    CHECK(hook_calls == 2 && hook_type == ARI_OBJ_STREAM && hook_id == s->id &&
+          hook_event == ARI_EV_ADDED);
+    ari_engine_set_output_state(&e, o, ARI_ST_TAKEN, "gone");
+    CHECK(hook_calls == 3 && hook_event == ARI_EV_STATE && hook_id == o->id &&
+          hook_state == ARI_ST_TAKEN);
+    ari_engine_set(&e, s->id, ARI_A_GAIN, 100);
+    CHECK(hook_calls == 4 && hook_event == ARI_EV_CHANGED && hook_id == s->id);
+    ari_engine_close_stream(&e, s, 1);
+    CHECK(hook_calls == 5 && hook_event == ARI_EV_REMOVED && hook_type == ARI_OBJ_STREAM);
+    /* Without a hook nothing is called; the notifies still work. */
+    e.on_event = NULL;
+    ari_engine_set(&e, o->id, ARI_A_GAIN, 100);
+    CHECK(hook_calls == 5);
+    ari_engine_free(&e, 1);
+    CHECK(allocs == 0);
+}
+
 /* Slow passes switch to nearest-sample, then drop the lowest priority;
  * fast passes recover, step by step. */
 static void test_engine_overload(void)
@@ -834,6 +884,7 @@ int main(void)
     test_engine_underrun();
     test_engine_attrs();
     test_engine_notify();
+    test_engine_event_hook();
     test_engine_overload();
     test_engine_fast_step();
     test_engine_silence();

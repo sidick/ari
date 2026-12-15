@@ -7,7 +7,7 @@
  *
  *   ARI [OUTPUT=paula|null|file|ahi:MODEID ...] [RATE=hz] [QUANTUM=ms]
  *       [FILE=path] [MODE=8|14] [AHEAD=blocks] [HOLD=s] [PRECEDENCE=n] [DITHER]
- *       [RATESNAP]
+ *       [RATESNAP] [DEBUG=path|YES|NO]
  *
  * One output for each OUTPUT given, the first being the default (Paula
  * alone if none is), all at RATE (default 22050 Hz). A hosted AHI driver
@@ -19,7 +19,8 @@
  * (default 2; each block is QUANTUM, default 10 ms), the audio.device
  * PRECEDENCE (default -90), DITHER for 8-bit output. RATESNAP: a stream within
  * 0.2% of its output's rate plays at the output's rate (Paula cannot make
- * 22,050 Hz, only 22,030), without resampling.
+ * 22,050 Hz, only 22,030), without resampling. DEBUG: the event log
+ * (server.h, log.c), else the Settings file's DEBUG, else ENV:ARIDEBUG.
  *
  * Owns the public port "ARI", mixes its clients' streams for its outputs,
  * and runs until Ctrl-C (refused while streams are open) or a QUIT
@@ -41,6 +42,7 @@
 #include <clib/alib_protos.h>
 
 #include <ari/core/paula.h>
+#include <ari/core/names.h>
 #include <ari/core/version.h>
 
 #include "server.h"
@@ -48,9 +50,10 @@
 static const char version[] __attribute__((used)) =
     "$VER: ARI " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
-#define TEMPLATE "OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N,DITHER/S,RATESNAP/S"
+#define TEMPLATE "OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N," \
+                 "DITHER/S,RATESNAP/S,DEBUG/K"
 enum { ARG_OUTPUT, ARG_RATE, ARG_QUANTUM, ARG_FILE, ARG_MODE, ARG_AHEAD, ARG_HOLD,
-       ARG_PRECEDENCE, ARG_DITHER, ARG_RATESNAP, ARG_COUNT };
+       ARG_PRECEDENCE, ARG_DITHER, ARG_RATESNAP, ARG_DEBUG, ARG_COUNT };
 
 
 struct Device *TimerBase;
@@ -70,8 +73,6 @@ static struct {
     UBYTE dither, snap;
 } cfg = { 22050, 0, NULL, 0, 0 };
 
-#define PREFS_SETTINGS  "ENV:ARI/Settings"
-#define PREFS_STREAMS   "ENV:ARI/Streams"
 #define PREFS_MAX       4096
 
 static char prefs_text[PREFS_MAX];
@@ -80,6 +81,7 @@ static struct ari_prefs prefs_shown;        /* as last reported changed */
 static struct NotifyRequest prefs_nr[2];
 static BYTE prefs_bit = -1;
 static UBYTE prefs_watching[2];
+static ULONG prefs_retry, prefs_retry_at;   /* files that read empty, and when to look again */
 
 /* Microseconds from the E-clock: GetSysTime() does not advance within a
  * mix pass on every system, and the overload policy times passes. Each
@@ -90,6 +92,7 @@ static UBYTE prefs_watching[2];
 static ULONG eclock_last, eclock_us, eclock_frac, eclock_mult;
 
 static ULONG eclock_freq;
+static struct EClockVal eclock_start;   /* the event log's zero */
 
 ULONG server_eclock_freq(void)
 {
@@ -103,6 +106,13 @@ static void eclock_init(void)
 
     eclock_mult = (ULONG)((1000000ULL << 31) / freq);
     eclock_last = ev.ev_lo;
+    eclock_start = ev;
+}
+
+void server_eclock_base(ULONG *hi, ULONG *lo)
+{
+    *hi = eclock_start.ev_hi;
+    *lo = eclock_start.ev_lo;
 }
 
 ULONG server_now_us(void)
@@ -116,6 +126,55 @@ ULONG server_now_us(void)
     eclock_us += (ULONG)(p >> 31);
     eclock_frac = (ULONG)p & 0x7fffffff;
     return eclock_us;
+}
+
+/* From the E-clock since eclock_init(), in 64 bits so it does not wrap:
+ * the same reading ahi.device's lines use (include/ari/private/logfile.h). */
+uint64_t server_uptime_at(ULONG *eclock_lo)
+{
+    struct EClockVal ev;
+    uint64_t now, base;
+
+    ReadEClock(&ev);
+    *eclock_lo = ev.ev_lo;
+    now = ((uint64_t)ev.ev_hi << 32) | ev.ev_lo;
+    base = ((uint64_t)eclock_start.ev_hi << 32) | eclock_start.ev_lo;
+    return (now - base) * 1000 / eclock_freq;
+}
+
+uint64_t server_uptime_ms(void)
+{
+    ULONG lo;
+
+    return server_uptime_at(&lo);
+}
+
+/* The event log takes state changes from the engine while it is on, and
+ * its summaries count from when it came on. */
+void server_log_hook(void)
+{
+    static UBYTE was_on;
+    ULONG i;
+
+    srv.engine.on_event = server_log_on ? server_log_event : NULL;
+    srv.engine.on_event_ctx = &srv;
+    if (server_log_on && !was_on)
+        for (i = 0; i < srv.n_outputs; i++) {
+            srv.outputs[i].log_passes = srv.outputs[i].passes;
+            srv.outputs[i].log_ms = srv.outputs[i].busy_ms;
+        }
+    was_on = server_log_on;
+}
+
+void server_totals(const struct server *s, ULONG *passes, ULONG *busy_ms)
+{
+    ULONG i;
+
+    *passes = *busy_ms = 0;
+    for (i = 0; i < s->n_outputs; i++) {
+        *passes += s->outputs[i].passes;
+        *busy_ms += s->outputs[i].busy_ms;
+    }
 }
 
 /* The 14-bit calibration file, if there is one: the tables for each side
@@ -256,10 +315,12 @@ static void adjust_pri(struct server *s, int behind)
     if (top) {
         s->pri = pri + 1;
         Printf((STRPTR)"ARI: priority %ld, above \"%s\" at %ld\n", s->pri, name, pri);
+        LOG("priority %ld, above \"%s\" at %ld", s->pri, name, pri);
     } else if (behind && s->seconds != s->raised_at) {
         s->raised_at = s->seconds;
         s->pri++;
         Printf((STRPTR)"ARI: priority %ld, behind\n", s->pri);
+        LOG("priority %ld, behind", s->pri);
     } else {
         return;
     }
@@ -376,8 +437,11 @@ static void send_quit(struct timerequest *tr, struct MsgPort *tport)
     WaitIO(&tr->tr_node);
 }
 
-/* Reads and parses one prefs file; a missing file is an empty one. */
-static void load_prefs(int streams)
+/* Reads and parses one prefs file. At start a missing file is an empty
+ * one; on a reload a file that cannot be read, or reads empty, is taken as
+ * unchanged (an editor or AriCtl SAVE rewriting it leaves it so for a
+ * moment, and a live setting must not flip and flip back on that). */
+static void load_prefs(int streams, int reload)
 {
     const char *path = streams ? PREFS_STREAMS : PREFS_SETTINGS;
     BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
@@ -393,6 +457,13 @@ static void load_prefs(int streams)
         else if (n == PREFS_MAX)
             Printf((STRPTR)"ARI: %s: only the first %ld bytes are read\n", (ULONG)path,
                    (LONG)PREFS_MAX);
+    }
+    if (reload && n == 0) {
+        /* Taken as unchanged for now; read again on the next second's
+         * tick, and whatever is there then, empty included, applies. */
+        prefs_retry |= 1u << streams;
+        prefs_retry_at = srv.seconds + 1;
+        return;
     }
     line = streams ? ari_prefs_parse_streams(&srv.prefs, prefs_text, (ULONG)n, err)
                    : ari_prefs_parse_settings(&srv.prefs, prefs_text, (ULONG)n, err);
@@ -467,12 +538,15 @@ static int outputs_differ(const struct ari_prefs *a, const struct ari_prefs *b, 
 /* A prefs file changed: streams' settings apply to streams opened from
  * now on, HOLD, DITHER and RATESNAP at once (unless given on the command line), the
  * rest at the next start. */
-static void prefs_changed(LONG *args)
+static void prefs_changed(LONG *args, int retry)
 {
     ULONG i;
 
-    load_prefs(1);
-    load_prefs(0);
+    /* On the retry, a file that is still empty is empty. */
+    load_prefs(1, !(retry && (prefs_retry & 2)));
+    load_prefs(0, !(retry && (prefs_retry & 1)));
+    if (retry)
+        prefs_retry = 0;
     if (!args[ARG_HOLD])
         server_hold_s = srv.prefs.have & ARI_PREF_HOLD ? srv.prefs.hold_s : 3;
     if (!args[ARG_DITHER])
@@ -483,6 +557,11 @@ static void prefs_changed(LONG *args)
         for (i = 0; i < srv.n_outputs; i++)
             ari_output_set_ratesnap(&srv.engine, srv.outputs[i].out,
                                     srv.prefs.have & ARI_PREF_RATESNAP && srv.prefs.ratesnap);
+    LOG("settings changed: hold %lu s, dither %lu, ratesnap %lu, %lu stream entries",
+        server_hold_s, (ULONG)(srv.prefs.have & ARI_PREF_DITHER && srv.prefs.dither),
+        (ULONG)(srv.prefs.have & ARI_PREF_RATESNAP && srv.prefs.ratesnap), srv.prefs.n_streams);
+    server_log_apply((const char *)args[ARG_DEBUG], &srv.prefs);
+    server_log_hook();
     if (outputs_differ(&srv.prefs, &prefs_shown, args)) {
         if (outputs_differ(&srv.prefs, &prefs_started, args))
             PutStr((STRPTR)"ARI: " PREFS_SETTINGS ": outputs, RATE, QUANTUM, MODE, AHEAD "
@@ -561,6 +640,7 @@ static void list_failed(const char *spec, ULONG state, const char *reason)
     ari_engine_add_output(&srv.engine, spec, state, &info);
     Printf((STRPTR)"ARI: %s output %s: %s\n", (ULONG)spec,
            (ULONG)(state == ARI_ST_REFUSED ? "refused" : "failed"), (ULONG)reason);
+    LOG("output %s %s: %s", spec, state == ARI_ST_REFUSED ? "refused" : "failed", reason);
 }
 
 /* Open, add and start one output. 0 if it could not be: it is listed as
@@ -613,6 +693,8 @@ static int open_output(const char *spec)
         so->ops->close(so->drv);
         memset(so, 0, sizeof(*so));
         Printf((STRPTR)"ARI: cannot start the %s output\n", (ULONG)spec);
+        LOG("output %s (%s): cannot start: %s", spec, info.name[0] ? info.name : so->ops->name,
+            so->out ? "the driver's start failed" : "out of memory");
         return 0;
     }
     srv.n_outputs++;
@@ -624,6 +706,9 @@ static int open_output(const char *spec)
     driver_state(&srv, so);
     Printf((STRPTR)"ARI: output %lu, %s, at %lu Hz, %lu-frame quantum\n", so->out->id,
            (ULONG)so->out->name, info.rate, info.quantum);
+    LOG("output %lu %s (%s): open, %lu Hz, %lu-frame quantum, latency %lu us, %s", so->out->id,
+        so->out->name, spec, info.rate, info.quantum, info.latency_us,
+        ari_report_state(so->out->state));
     return 1;
 }
 
@@ -636,7 +721,7 @@ int main(void)
     struct ari_out_block blk;
     int rc = RETURN_FAIL, timer_open = 0, timer_out = 0, forced = 0;
     BYTE old_pri = 0, pri_set = 0, wake_bit = -1;
-    ULONG i;
+    ULONG i, run_from_ms = 0;
 
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
     if (!rda) {
@@ -659,8 +744,8 @@ int main(void)
     TimerBase = tr->tr_node.io_Device;
     eclock_init();
 
-    load_prefs(0);
-    load_prefs(1);
+    load_prefs(0, 0);
+    load_prefs(1, 0);
     prefs_started = prefs_shown = srv.prefs;
     if (!apply_settings(args))
         goto done;
@@ -688,6 +773,21 @@ int main(void)
     srv.ops.signal = op_signal;
     srv.ops.notify = notify_deliver;
     ari_engine_init(&srv.engine, &srv.ops);
+    server_log_apply((const char *)args[ARG_DEBUG], &srv.prefs);
+    server_log_hook();
+    if (server_log_on) {
+        struct DateStamp ds;
+
+        DateStamp(&ds);
+        LOG("ARI " ARI_VERSION_STRING " (" ARI_BUILD_DATE ") start at %02lu:%02lu:%02lu; "
+            "rate %lu, quantum %lu ms, hold %lu s, mode %lu, ahead %lu, precedence %ld, "
+            "dither %lu, ratesnap %lu; outputs from the %s",
+            (ULONG)(ds.ds_Minute / 60), (ULONG)(ds.ds_Minute % 60),
+            (ULONG)(ds.ds_Tick / TICKS_PER_SECOND), cfg.rate, cfg.quantum_ms, server_hold_s,
+            server_paula.mode, server_paula.ahead, server_paula.precedence, (ULONG)cfg.dither,
+            (ULONG)cfg.snap, args[ARG_OUTPUT] ? "command line"
+                              : srv.prefs.n_outputs ? "Settings file" : "default (paula)");
+    }
 
     /* OUTPUT on the command line, else in the prefs, else Paula. */
     {
@@ -706,6 +806,7 @@ int main(void)
         }
         if (!opened) {
             PutStr((STRPTR)"ARI: no output could be opened\n");
+            LOG("no output could be opened: quitting");
             goto done;
         }
     }
@@ -715,6 +816,7 @@ int main(void)
     pri_set = 1;
     Flush(Output());
     srv.last_scan_us = server_now_us();
+    run_from_ms = (ULONG)server_uptime_ms();    /* the exit report's run time starts here */
 
     while (!srv.quit) {
         ULONG sigs, now;
@@ -767,10 +869,8 @@ int main(void)
                 blocks++;
                 ari_engine_mix(&srv.engine, so->out, &blk);
                 so->ops->commit(so->drv);
-                srv.busy_us += so->out->last_pass_us;
-                srv.busy_ms += srv.busy_us / 1000;
-                srv.busy_us %= 1000;
-                srv.passes++;
+                server_account_us(&so->busy_ms, &so->busy_us, so->out->last_pass_us);
+                so->passes++;
             }
             driver_state(&srv, so);
             /* Hardware outputs only: they have a deadline. More than one
@@ -782,10 +882,13 @@ int main(void)
 
                 if ((active && so->was_active && blocks > 1) || u != so->underruns)
                     behind = 1;
+                if (u != so->underruns && server_log_on)
+                    server_log_underrun(so->out->id, u, u - so->underruns);
                 so->underruns = u;
                 so->was_active = active;
             }
         }
+        server_log_tick(&srv);          /* after the passes, before anything waits */
         srv.pri = srv.task->tc_Node.ln_Pri;
         if (srv.engine.streams) {
             if (!srv.had_streams) {             /* the first stream opened */
@@ -812,29 +915,52 @@ int main(void)
                 srv.last_scan_us = now;
             srv.seconds++;
             clients_scan(&srv);
+            if (prefs_retry && srv.seconds >= prefs_retry_at)
+                prefs_changed(args, 1);
+            /* The event log's summary: each output's passes and mixing time
+             * over the last five seconds, against the time they played. */
+            if (server_log_on && srv.seconds % 5 == 0)
+                for (i = 0; i < srv.n_outputs; i++) {
+                    struct server_output *so = &srv.outputs[i];
+                    ULONG passes = so->passes - so->log_passes, ms = so->busy_ms - so->log_ms;
+                    ULONG play_ms = (ULONG)((uint64_t)passes * so->out->quantum_us / 1000);
+                    ULONG pct = play_ms ? (ULONG)((uint64_t)ms * 1000 / play_ms) : 0;
+
+                    so->log_passes = so->passes;
+                    so->log_ms = so->busy_ms;
+                    if (passes || so->streams)
+                        LOG("mix: output %lu, %lu passes, %lu ms (%lu.%lu%%), %lu streams, "
+                            "degraded %lu, priority %ld", so->out->id, passes, ms, pct / 10,
+                            pct % 10, so->streams, (ULONG)so->out->overload.level, srv.pri);
+                }
         }
         ari_engine_flush(&srv.engine);
 
         if (prefs_bit >= 0 && (sigs & (1UL << prefs_bit)))
-            prefs_changed(args);
+            prefs_changed(args, 0);
         if (sigs & SIGBREAKF_CTRL_C) {
-            if (srv.engine.streams)
+            if (srv.engine.streams) {
                 PutStr((STRPTR)"ARI: streams are open; not quitting "
                        "(AriCtl QUIT FORCE quits anyway)\n");
-            else
+                LOG("Ctrl-C with streams open: not quitting");
+            } else {
                 srv.quit = 1;
+            }
         }
     }
     forced = srv.engine.streams != NULL;
     rc = RETURN_OK;
     {
-        ULONG ms = srv.seconds * 1000 + (server_now_us() - srv.last_scan_us) / 1000, pct;
+        ULONG ms = (ULONG)server_uptime_ms() - run_from_ms, pct, passes, busy_ms;
 
+        server_totals(&srv, &passes, &busy_ms);
         /* x 0.1%, without overflow on long runs */
-        pct = !ms ? 0 : srv.busy_ms < 4000000 ? srv.busy_ms * 1000 / ms
-                                              : srv.busy_ms / (ms / 1000);
+        pct = !ms ? 0 : busy_ms < 4000000 ? busy_ms * 1000 / ms : busy_ms / (ms / 1000);
         Printf((STRPTR)"ARI: %lu passes in %lu.%lu s, mixing took %lu ms (%lu.%lu%%)\n",
-               srv.passes, ms / 1000, ms % 1000 / 100, srv.busy_ms, pct / 10, pct % 10);
+               passes, ms / 1000, ms % 1000 / 100, busy_ms, pct / 10, pct % 10);
+        LOG("quit%s: %lu passes in %lu.%lu s, mixing took %lu ms (%lu.%lu%%)",
+            forced ? " (forced, streams open)" : "", passes, ms / 1000, ms % 1000 / 100,
+            busy_ms, pct / 10, pct % 10);
     }
 
 done:
@@ -871,14 +997,26 @@ done:
     for (i = 0; i < SERVER_OUTPUTS && rc == RETURN_OK; i++) {
         struct server_output *so = &srv.outputs[i];
 
-        if (so->started && so->ops->control)
-            Printf((STRPTR)"ARI: output %lu, %lu underruns, %lu buffers missed\n", so->out->id,
-                   so->ops->control(so->drv, ARI_DRVC_UNDERRUNS, 0, NULL),
-                   so->ops->control(so->drv, ARI_DRVC_MISSED, 0, NULL));
+        if (so->started) {
+            ULONG u = 0, m = 0;
+
+            if (so->ops->control) {
+                u = so->ops->control(so->drv, ARI_DRVC_UNDERRUNS, 0, NULL);
+                m = so->ops->control(so->drv, ARI_DRVC_MISSED, 0, NULL);
+                Printf((STRPTR)"ARI: output %lu, %lu underruns, %lu buffers missed\n",
+                       so->out->id, u, m);
+            }
+            LOG("output %lu: %lu underruns, %lu buffers missed, %lu passes, %lu ms mixing",
+                so->out->id, u, m, so->passes, so->busy_ms);
+        }
     }
     for (i = 0; i < SERVER_OUTPUTS; i++)
         if (srv.outputs[i].started)
             srv.outputs[i].ops->stop(srv.outputs[i].drv);
+    /* Only now wait for the event log's last write: the hardware is
+     * stopped, so the wait, however long, plays nothing stale. Lines the
+     * freeing below would log are lost, which is acceptable. */
+    server_log_exit();
     if (srv.engine.ops) {
         if (timer_open)
             send_quit(tr, tport);

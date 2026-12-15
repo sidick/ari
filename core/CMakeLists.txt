@@ -11,11 +11,15 @@ add_library(ari_core STATIC
     src/audiofile.c
     src/chmix.c
     src/engine.c
+    src/fmt.c
+    src/log.c
     src/mix.c
     src/mix_m68020.c
+    src/names.c
     src/overload.c
     src/paula.c
     src/prefs.c
+    src/report.c
     src/ring.c
     src/swap.c
 )

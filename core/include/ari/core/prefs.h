@@ -14,7 +14,7 @@
  *                        OUTPUT ahi:0x000A0003,44100
  *                        OUTPUT paula
  *                        RATE 22050   QUANTUM 10   HOLD 3   DITHER YES   RATESNAP YES
- *                        MODE 14      AHEAD 2      PRECEDENCE -90
+ *                        MODE 14      AHEAD 2      PRECEDENCE -90   DEBUG T:ARI.log
  *                      OUTPUT lines in order; the first is the default.
  *   ENV:ARI/Streams    settings kept per stream name:
  *                        "AmigaAMP" GAIN=80 MUTE=NO
@@ -66,6 +66,7 @@
 #define ARI_PREF_PRECEDENCE (1u << 5)
 #define ARI_PREF_DITHER     (1u << 6)
 #define ARI_PREF_RATESNAP   (1u << 7)
+#define ARI_PREF_DEBUG      (1u << 8)
 
 struct ari_prefs_stream {
     char name[ARI_NAME_LEN];
@@ -88,6 +89,7 @@ struct ari_prefs {
     int32_t precedence;
     uint32_t n_outputs;
     char output[ARI_PREFS_OUTPUTS][ARI_PREFS_SPEC_LEN];
+    char debug[ARI_PREFS_SPEC_LEN];     /* the event log: a path, YES or NO */
     /* Streams */
     uint32_t n_streams;
     struct ari_prefs_stream stream[ARI_PREFS_STREAMS];
