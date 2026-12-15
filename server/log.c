@@ -54,6 +54,7 @@
 
 #include <ari/core/names.h>
 #include <ari/private/logfile.h>
+#include <ari/private/stackprobe.h>
 
 #include "server.h"
 
@@ -150,6 +151,7 @@ static void logger_main(void)
     ULONG sigs = 0, gen;
     int published = 0;
 
+    stackprobe_paint();
     me->pr_WindowPtr = (APTR)-1;        /* no requester may hold this process */
     if (!buf || bit < 0) {
         if (buf)
@@ -200,6 +202,7 @@ static void logger_main(void)
     Permit();
     FreeSignal(bit);
     FreeVec(buf);
+    stackprobe_report("ARI-log", "process");
     Forbid();                           /* to the end of the process */
     FreeVec(s);
     loggers_alive--;

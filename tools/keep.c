@@ -53,9 +53,17 @@ static LONG read_file(const char *path, char *buf, LONG size)
     return n < 0 ? 0 : n;
 }
 
-/* Writes path through path.new, so a failed write leaves the old file. */
-static int write_file(const char *dir, const char *path, const char *buf, LONG len,
-                      char *msg)
+/* True for a path under ENV: (any case). */
+static int ari_in_env(const char *path)
+{
+    return (path[0] | 0x20) == 'e' && (path[1] | 0x20) == 'n' && (path[2] | 0x20) == 'v' &&
+           path[3] == ':';
+}
+
+/* Writes path through path.new, so a failed write leaves the old file. Used
+ * everywhere but ENV:. */
+static int write_file_safe(const char *dir, const char *path, const char *buf, LONG len,
+                           char *msg)
 {
     BPTR lock = Lock((STRPTR)dir, SHARED_LOCK), fh;
     char tmp[32];
@@ -84,6 +92,39 @@ static int write_file(const char *dir, const char *path, const char *buf, LONG l
         err = IoErr();
     }
     DeleteFile((STRPTR)tmp);
+    Fault(err ? err : ERROR_DISK_FULL, (STRPTR)path, (STRPTR)msg, KEEP_MSG_LEN);
+    return 0;
+}
+
+/* Writes a path under ENV: in place. It used to go through path.new, a delete and a
+ * rename, but on OS 3.2 that fails ("object already exists") in ENV: when
+ * ENVARC: was there at boot, where ENV: is a link to it, and can crash
+ * 3.2.3. The file is small and rewritten whole from what was just read, and
+ * the server holds off a moment on an empty read (a reload during the write). */
+static int write_file(const char *dir, const char *path, const char *buf, LONG len,
+                      char *msg)
+{
+    BPTR lock = Lock((STRPTR)dir, SHARED_LOCK), fh;
+    LONG n = -1, err = 0;
+
+    if (!lock)
+        lock = CreateDir((STRPTR)dir);
+    if (lock)
+        UnLock(lock);
+    if (!ari_in_env(path))
+        return write_file_safe(dir, path, buf, len, msg);
+    fh = Open((STRPTR)path, MODE_NEWFILE);
+    if (fh) {
+        n = Write(fh, (APTR)buf, len);
+        if (n != len)
+            err = IoErr();
+        if (!Close(fh) && !err)
+            err = IoErr();
+    } else {
+        err = IoErr();
+    }
+    if (n == len && !err)
+        return 1;
     Fault(err ? err : ERROR_DISK_FULL, (STRPTR)path, (STRPTR)msg, KEEP_MSG_LEN);
     return 0;
 }

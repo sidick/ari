@@ -2145,7 +2145,8 @@ static void pick_font(void)
 
 /* ReAction lays a window out recursively on the caller's stack, which from
  * a Shell is 4 KB: libnix's startup swaps to one this big when the given
- * stack is smaller. */
+ * stack is smaller. The variable alone links nothing: tools/CMakeLists.txt
+ * pulls libnix's swap code in (docs/stack.md). */
 unsigned long __stack = STACK_SIZE;
 
 int main(int argc, char **argv)

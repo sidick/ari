@@ -102,6 +102,9 @@
 #define ARIA_MixMs          (ARIA_Dummy + 28)   /* G: ULONG, ms spent in those passes */
 #define ARIA_Missed         (ARIA_Dummy + 29)   /* G: ULONG, buffers the hardware played that were never filled */
 #define ARIA_Uptime         (ARIA_Dummy + 30)   /* G: ULONG, seconds since the server started */
+/* Appended after 0.9.0 (a server without them leaves them unfilled). */
+#define ARIA_StackSize      (ARIA_Dummy + 31)   /* G: ULONG, the server task's stack in bytes */
+#define ARIA_StackUsed      (ARIA_Dummy + 32)   /* G: ULONG, the most of it used so far (high-water mark) */
 
 /* Reserved for later releases. 1.0 accepts the values that mean what 1.0
  * does anyway and refuses the others with ARIERR_BADTAG (docs/api.md). */

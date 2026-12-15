@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+"""Static stack check of the m68k build (docs/stack.md).
+
+The Amiga build writes each function's frame size (-fstack-usage, .su)
+and its call graph (-fcallgraph-info, .ci) beside the objects. This sums
+the frames down the deepest call chain from each task's entry point and
+from each library or device function a caller enters on its own stack,
+and fails if a chain is over its budget. It is the cross-check of
+scripts/stacktest, which measures the same things at run time. The static
+figure leaves out what the OS's own functions use on the task's stack
+(they are reached through inline stubs the graph does not see), so an
+allowance stands in for the OS call at the bottom of each chain: one DOS
+or Intuition call for a task, one Exec call for an entry point (the
+library and the device call DOS only to start the server, which
+scripts/stacktest measures).
+
+A call through a function pointer shows in the graph as one placeholder.
+CALLBACKS names, per program, the functions that are ever called that way
+(the driver ops, the engine's ops table, the mix ops, the hooks): a
+placeholder is taken to be the deepest of them, so the result is an
+over-estimate when the real target is a lighter one. A new function
+pointer target belongs in that table.
+
+    scripts/stackcheck [BUILD_DIR]       default build/amiga
+"""
+
+import glob
+import os
+import re
+import sys
+
+OS_TASK = 1024          # one DOS or Intuition call at the bottom of a task's chain
+OS_ENTRY = 256          # one Exec call at the bottom of an entry point's chain
+
+# Program: its roots, each with the budget for the whole chain. Tasks: half
+# the stack it declares (server/server.h, tools/*.c, the NP_StackSize in
+# server/log.c, server/out_ahi.c and ahi/). Entry points: what docs/api.md
+# promises a caller (ari.library 1 KB; ahi.device 2 KB, and the mode
+# requester, which lays a window out on the caller's stack as stock AHI's
+# does, 4 KB). A pattern ending in * names every function of the program's
+# own files that starts so.
+PROGRAMS = {
+    'ARI': {'main': 16384 // 2, 'logger_main': 8192 // 2, 'task_main': 16384 // 2},
+    'AriCtl': {'main': 8192 // 2},
+    'AriPlay': {'main': 8192 // 2},
+    'AriMixer': {'main': 32768 // 2},
+    'SimplePlay': {'main': 4096 // 2},
+    'ari.library': {'Lib*': 1024},
+    'ari.audio': {'Drv*': 2048, 'puller_main': 16384 // 2},
+    'ahi.device': {'Dev*': 2048, 'ahi_req_run': 4096, 'puller_main': 16384 // 2,
+                   'opener_main': 8192 // 2},
+}
+
+# The mix ops tables (core/src/mix.c, mix_m68020.c), called from the engine
+# and the channel mixer.
+MIX_OPS = ['ari_mix_s16_mono_linear', 'ari_mix_s16_mono', 'ari_mix_s16_stereo_linear',
+           'ari_mix_s16_stereo', 'ari_mix_s8_mono_linear', 'ari_mix_s8_mono',
+           'ari_mix_s8_stereo_linear', 'ari_mix_s8_stereo', 'ari_out_paula14', 'ari_out_s16',
+           'ari_out_s8', 'mix_s16_stereo_linear_m68020', 'mix_s16_stereo_linear_store_m68020',
+           'mix_s16_stereo_m68020', 'mix_s16_stereo_store_m68020', 'out_s16_m68020']
+# The prefs parser's line functions (core/src/prefs.c).
+PREFS_LINES = ['setting', 'stream_line', 'unit_line']
+
+CALLBACKS = {
+    'ARI': MIX_OPS + PREFS_LINES + [
+        # the engine's ops table and event hook (server/main.c, clients.c, log.c)
+        'op_alloc', 'op_free', 'op_now', 'op_signal', 'notify_deliver', 'server_log_event',
+        # the driver ops (server/output.c, out_paula.c, out_ahi.c) and their wake
+        'null_open', 'file_open', 'close_common', 'file_close', 'start', 'stop', 'get_block',
+        'null_commit', 'file_commit', 'latency_us',
+        'paula_open', 'paula_close', 'paula_start', 'paula_stop', 'paula_get_block',
+        'paula_commit', 'paula_latency_us', 'paula_control', 'paula_irq',
+        'ahi_open', 'ahi_close', 'ahi_start', 'ahi_stop', 'ahi_get_block', 'ahi_commit',
+        'ahi_latency_us', 'ahi_control', 'ahi_mixer_entry', 'ahi_nop_entry', 'wake'],
+    'AriCtl': PREFS_LINES + ['report_line'],
+    'AriPlay': ['f_read', 'f_seek'],
+    'AriMixer': PREFS_LINES,
+    'SimplePlay': [],
+    'ari.library': [],
+    'ari.audio': [],
+    'ahi.device': MIX_OPS + PREFS_LINES + ['sound_started', 'opener_started'],
+}
+
+NODE = re.compile(r'node: \{ title: "([^"]*)" label: "([^"]*)"( shape : ellipse)? \}')
+EDGE = re.compile(r'edge: \{ sourcename: "([^"]*)" targetname: "([^"]*)"')
+BYTES = re.compile(r'(\d+) bytes \((static|dynamic|dynamic,bounded)\)')
+
+
+def name_of(title):
+    name = title.rsplit(':', 1)[-1]
+    return re.sub(r'\.(constprop|isra|part|cold)\.\d+$', '', name)
+
+
+class Graph:
+    def __init__(self):
+        self.frame = {}         # title -> bytes
+        self.kind = {}          # title -> static | dynamic,bounded | dynamic
+        self.edges = {}         # title -> set of call targets as written
+        self.indirect = set()   # titles that call through a pointer
+        self.by_name = {}       # bare name -> title
+        self.own = set()        # titles from the program's own files (not the core)
+
+    def load(self, path, own):
+        text = open(path).read()
+        for title, label, ellipse in NODE.findall(text):
+            if ellipse or title == '__indirect_call':
+                continue
+            m = BYTES.search(label)
+            self.frame[title] = int(m.group(1)) if m else 0
+            self.kind[title] = m.group(2) if m else 'static'
+            self.edges.setdefault(title, set())
+            self.by_name.setdefault(name_of(title), title)
+            if own:
+                self.own.add(title)
+        for src, dst in EDGE.findall(text):
+            if dst == '__indirect_call':
+                self.indirect.add(src)
+            else:
+                self.edges.setdefault(src, set()).add(dst)
+
+    def resolve(self, ref):
+        return ref if ref in self.frame else self.by_name.get(name_of(ref))
+
+    def callees(self, title):
+        return {t for t in (self.resolve(r) for r in self.edges.get(title, ())) if t}
+
+    def depth(self, title, callbacks, memo, stack):
+        """The deepest chain of frames from title, and that chain's names."""
+        if title in memo:
+            return memo[title]
+        if title in stack:                      # recursion: counted once
+            return 0, []
+        stack.add(title)
+        best, chain = 0, []
+        targets = [(c, False) for c in self.callees(title)]
+        if title in self.indirect:
+            targets += [(c, True) for c in callbacks]
+        for c, via in targets:
+            d, ch = self.depth(c, callbacks, memo, stack)
+            if d > best:
+                best, chain = d, (['(indirect)'] if via else []) + ch
+        stack.discard(title)
+        memo[title] = (self.frame[title] + best, [name_of(title)] + chain)
+        return memo[title]
+
+
+def check(program, roots, build, core):
+    files = glob.glob(os.path.join(build, '*', 'CMakeFiles', f'{program}.dir', '**', '*.ci'),
+                      recursive=True)
+    if not files:
+        print(f'{program}: no call-graph files')
+        return 1
+    g = Graph()
+    for f in files:
+        g.load(f, own=True)
+    for f in core:
+        g.load(f, own=False)
+    callbacks = {g.by_name[n] for n in CALLBACKS[program] if n in g.by_name}
+    root_titles = {}
+    for pat, budget in roots.items():
+        if pat.endswith('*'):
+            for t in g.own:
+                if name_of(t).startswith(pat[:-1]):
+                    root_titles[t] = budget
+        elif pat in g.by_name:
+            root_titles[g.by_name[pat]] = budget
+        else:
+            print(f'{program}: no function {pat}')
+            return 1
+    failures = 0
+    memo = {}
+    print(f'{program}:')
+    for t, budget in sorted(root_titles.items(), key=lambda x: name_of(x[0])):
+        d, chain = g.depth(t, callbacks, memo, set())
+        allowance = OS_TASK if name_of(t) == 'main' or name_of(t).endswith('_main') else OS_ENTRY
+        total = d + allowance
+        over = total > budget
+        failures += over
+        print(f'  {name_of(t):22} {d:5} + {allowance:4} OS = {total:5} of {budget:5}'
+              f'{"  OVER" if over else ""}')
+        print(f'      {" > ".join(chain)}')
+    unbounded = sorted(name_of(t) for t, k in g.kind.items() if k == 'dynamic')
+    if unbounded:
+        print(f'  unbounded frames (alloca or a variable-length array): {", ".join(unbounded)}')
+        failures += 1
+    return failures
+
+
+def main():
+    build = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'amiga')
+    core = glob.glob(os.path.join(build, 'core', 'CMakeFiles', 'ari_core.dir', 'src', '*.ci'))
+    if not core:
+        print(f'stackcheck: no call-graph files under {build}: build the Amiga tree first')
+        return 2
+    failures = sum(check(p, r, build, core) for p, r in PROGRAMS.items())
+    print('stackcheck: PASS' if not failures else f'stackcheck: {failures} over budget')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

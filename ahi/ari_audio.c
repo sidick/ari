@@ -37,6 +37,7 @@
 #include <proto/exec.h>
 
 #include <ari/core/version.h>
+#include <ari/private/stackprobe.h>
 
 #define REG(r, arg) arg __asm(#r)
 
@@ -245,6 +246,7 @@ static void puller_main(void)
     struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
     int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
 
+    stackprobe_paint();
     WaitPort(&me->pr_MsgPort);
     m = GetMsg(&me->pr_MsgPort);
     a = (struct alloc *)((UBYTE *)m - offsetof(struct alloc, start));
@@ -348,6 +350,7 @@ out:
         FreeSignal(kbit);
     if (ari)
         CloseLibrary(ari);
+    stackprobe_report("ari.audio", "puller");
     Forbid();                   /* gone before the code can be unloaded */
     ReplyMsg(m);
 }

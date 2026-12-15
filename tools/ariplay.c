@@ -19,9 +19,14 @@
 
 #include <ari/core/audiofile.h>
 #include <ari/core/version.h>
+#include <ari/private/stackprobe.h>
 
 static const char version[] __attribute__((used)) =
     "$VER: AriPlay " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
+
+/* The command's own stack, swapped in by libnix if the Shell's is smaller
+ * (tools/CMakeLists.txt pulls the swap code in; docs/stack.md). */
+unsigned long __stack = 8192;
 
 #define TEMPLATE "FILE/A,GAIN/N,NAME/K,OUTPUT/N,LOOP/S"
 enum { ARG_FILE, ARG_GAIN, ARG_NAME, ARG_OUTPUT, ARG_LOOP, ARG_COUNT };
@@ -115,7 +120,7 @@ static int play(struct AriStream *s, const struct ari_reader *rd,
             return RETURN_WARN;
     }
 
-    err = AriDrainStream(s, ARIDF_NOWAIT);
+    STACKPROBE("AriPlay", "AriDrainStream", err = AriDrainStream(s, ARIDF_NOWAIT));
     if (err) {
         ari_fault("drain", err);
         return RETURN_FAIL;
@@ -153,6 +158,7 @@ int main(void)
     APTR notify = NULL;
     BYTE state_bit = -1;
 
+    stackprobe_paint();
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
     if (!rda) {
         PrintFault(IoErr(), (STRPTR)"AriPlay");
@@ -193,6 +199,7 @@ int main(void)
         gain = 32767;
     /* Without GAIN, and at the file's unity gain, the server may apply a
      * gain saved for the stream's name (ENV:ARI/Streams). */
+    STACKPROBE("AriPlay", "AriOpenStream",
     s = AriOpenStream(ARIA_Format, info.format,
                       ARIA_Rate, info.rate,
                       args[ARG_GAIN] || gain != ARI_GAIN_UNITY ? ARIA_Gain : TAG_IGNORE, gain,
@@ -201,7 +208,7 @@ int main(void)
                                                 : (LONG)FilePart((STRPTR)args[ARG_FILE]),
                       ARIA_Output, args[ARG_OUTPUT] ? *(ULONG *)args[ARG_OUTPUT] : 0,
                       ARIA_Error, (ULONG)&err,
-                      TAG_DONE);
+                      TAG_DONE));
     if (!s) {
         ari_fault("cannot open a stream", err);
         goto done;
@@ -209,9 +216,10 @@ int main(void)
     /* Not fatal without it: the player only stays quiet about Paula. */
     state_bit = AllocSignal(-1);
     if (state_bit >= 0)
+        STACKPROBE("AriPlay", "AriAddNotify",
         notify = AriAddNotify(ARIN_Task, (ULONG)FindTask(NULL), ARIN_SignalBit, state_bit,
                               ARIN_Events, ARINF_STATE, ARIN_Types, 1UL << ARIOT_STREAM,
-                              TAG_DONE);
+                              TAG_DONE));
     if (notify) {
         state_mask = 1UL << state_bit;
         check_silenced(s);
@@ -226,11 +234,12 @@ done:
     if (state_bit >= 0)
         FreeSignal(state_bit);
     if (s)
-        AriCloseStream(s);
+        STACKPROBE("AriPlay", "AriCloseStream", AriCloseStream(s));
     if (fh)
         Close(fh);
     if (AriBase)
         CloseLibrary(AriBase);
     FreeArgs(rda);
+    stackprobe_report("AriPlay", "command");
     return rc;
 }

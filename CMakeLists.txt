@@ -23,7 +23,31 @@ if(AMIGA)
             "m68k-amigaos-gcc ${CMAKE_C_COMPILER_VERSION} is older than the "
             "supported 16.2; see scripts/toolchain for the pinned image.")
     endif()
+
+    # Each function's stack frame (.su) and the call graph (.ci) beside the
+    # objects, for scripts/stackcheck (docs/stack.md). Analysis output only:
+    # the binaries are byte for byte the same without these.
+    add_compile_options(-fstack-usage -fcallgraph-info=su,da)
+
+    # The probe build: paints each task's stack and writes the high-water
+    # marks to T:stackprobe.txt (include/ari/private/stackprobe.h;
+    # scripts/stacktest). Never on in a release.
+    option(ARI_STACKPROBE "Measure stack use at run time (not for release)" OFF)
+    if(ARI_STACKPROBE)
+        add_compile_definitions(ARI_STACKPROBE)
+    endif()
 endif()
+
+# A program started from a Shell runs on the Shell's stack, 4 KB by default.
+# One that declares libnix's `__stack` is moved to a stack of that size at
+# start if the Shell's is smaller, but only if libnix's swapstack.o is
+# linked, which nothing references by itself: this pulls it in. Every
+# program a user runs from a Shell takes it (docs/stack.md).
+function(ari_shell_stack target)
+    if(AMIGA)
+        target_link_options(${target} PRIVATE -Wl,-u,___stkinit)
+    endif()
+endfunction()
 
 # The API headers, and the portable core, which is the only part tested on
 # the host.

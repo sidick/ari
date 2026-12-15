@@ -28,3 +28,4 @@ add_custom_target(ari_audio_modes ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/ARI)
 # An AHI program with a known signal, for scripts/ahiaudiotest.
 add_executable(ahiclient ahiclient.c)
 target_include_directories(ahiclient PRIVATE ${PROJECT_SOURCE_DIR}/bench)
+target_link_libraries(ahiclient PRIVATE ari_api)    # the probe header only

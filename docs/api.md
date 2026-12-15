@@ -81,6 +81,22 @@ be logged; the mixing task never does I/O for it.
 an output in `ARIS_FAILED` or `ARIS_REFUSED` with `ARIA_Reason`, and the
 server runs on with the others; it quits only if none opens.
 
+**Stack** (`docs/stack.md`). The server runs on a stack of its own, 16 KB,
+whatever it was started on (it moves at start if the Shell's is smaller),
+and paints it, so `ARIA_StackSize` and `ARIA_StackUsed` give its size and
+the most of it used so far; `AriCtl REPORT` prints them and the server's
+exit line says the same. `ari.library`'s functions run on the caller's
+stack and need little of it: at most 200 bytes, measured, but for
+`AriStartServer()` and an `AriOpenStream()` that finds no server running,
+which start the program through `SystemTagList()` and need about 600. A
+client with the Shell's default 4 KB has room to spare. ARI's `ahi.device`
+likewise runs AHI's calls on the caller's stack: most need under 400
+bytes; `AHI_AllocAudio()` and `OpenDevice()` on a unit read
+`ENV:ARI/Units` and may start the server, and need up to 2 KB; the mode
+requester lays its window out on the caller's stack, as stock AHI's
+does. A program that calls either with a very small stack should give
+itself 4 KB.
+
 ## Streams
 
 ```c
@@ -165,6 +181,7 @@ output, name, release) and fails with `ARIERR_READONLY` on others.
 | `ARIA_Release` | — | get, set |
 | `ARIA_Default`, `ARIA_Reason`, `ARIA_Quantum`, `ARIA_Degraded` | — | get |
 | `ARIA_Passes`, `ARIA_MixMs`, `ARIA_Missed`, `ARIA_Uptime` | — | get (version 2) |
+| `ARIA_StackSize`, `ARIA_StackUsed` | — | get (appended after 0.9.0) |
 | `ARIA_Owner` | the opening task's name; for a Shell command, the command's | — |
 
 **Report figures** (version 2, appended for `AriCtl REPORT`; read-only,
@@ -178,7 +195,10 @@ hosted AHI driver played that the server never filled; an output with no
 hardware to count (the null and file outputs), or one that is not
 running, leaves both unfilled and uncounted, and `ARIA_Passes` and
 `ARIA_MixMs` are unfilled for an output that is not running. `ARIA_Uptime`
-is the seconds since the server started, the same on every output.
+is the seconds since the server started, the same on every output, as are
+`ARIA_StackSize` and `ARIA_StackUsed` (appended after 0.9.0: a 0.9.0
+server leaves them unfilled), the server task's stack in bytes and the
+most of it used since it started ("Stack", above).
 
 Peak meters run from 0 to 32767 with a release of about 20 dB per second.
 

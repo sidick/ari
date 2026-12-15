@@ -293,6 +293,15 @@ for want in ('=== ARI report ===', 'ARI 0.', 'exec.library ', 'CPU 68030, FPU ',
         fail.append(f'REPORT: lacks {want!r}')
 if not re.search(r'  underruns n/a, buffers missed n/a, passes [1-9]\d*, mixing \d+ ms \(\d+\.\d%\)', rp):
     fail.append('REPORT: no mixing figures for the file output')
+# The server's stack (docs/stack.md): the one AriPlay started on demand runs
+# on its own 16 KB, whatever the Shell's was, and has used well under half.
+m = re.search(r'server: running for \d+ s, stack (\d+) bytes used at most of (\d+)', rp)
+if not m:
+    fail.append('REPORT: no stack figures for the server')
+elif int(m.group(2)) < 16384 or int(m.group(1)) * 2 > int(m.group(2)):
+    fail.append(f'REPORT: the server stack is {m.group(2)} bytes with {m.group(1)} used')
+if not re.search(r'^ARI: stack \d+ bytes used at most of 16384$', t, re.M):
+    fail.append("the server's exit line lacks the stack figures")
 rn = section('== report none', '== failed start')
 if 'server: not running (the ARI server is not running)' not in rn or '=== end of report ===' not in rn \
    or 'rc=5' not in rn:

@@ -47,11 +47,16 @@
 #include <ari/core/version.h>
 #include <ari/private/logfile.h>
 #include <ari/private/protocol.h>
+#include <ari/private/stackprobe.h>
 
 #include "keep.h"
 
 static const char version[] __attribute__((used)) =
     "$VER: AriCtl " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
+
+/* The command's own stack, swapped in by libnix if the Shell's is smaller
+ * (tools/CMakeLists.txt pulls the swap code in; docs/stack.md). */
+unsigned long __stack = 8192;
 
 #define TEMPLATE "NAME,ID/K/N,GAIN/K,MASTER/K,MUTE/K,PAN/K/N,SET/S,LIST/S,SAVE/S,USE/S," \
                  "START/S,WATCH/S,RELEASE/S,RESUME/S,QUIT/S,FORCE/S,OUTPUT/K,REPORT/S"
@@ -88,13 +93,14 @@ static void list_stream(ULONG id)
     ULONG under = 0, lat = 0;
     LONG p = 0, pri = 0;
 
+    STACKPROBE("AriCtl", "AriGetAttrs",
     AriGetAttrs(id, ARIA_BufferLen, sizeof(name), ARIA_Name, (ULONG)name,
                 ARIA_Owner, (ULONG)owner, ARIA_Format, (ULONG)&fmt,
                 ARIA_Rate, (ULONG)&rate, ARIA_State, (ULONG)&state,
                 ARIA_Gain, (ULONG)&gain, ARIA_Pan, (ULONG)&p, ARIA_Mute, (ULONG)&mute,
                 ARIA_Priority, (ULONG)&pri, ARIA_PeakLeft, (ULONG)&pl,
                 ARIA_PeakRight, (ULONG)&pr, ARIA_Underruns, (ULONG)&under,
-                ARIA_Latency, (ULONG)&lat, TAG_DONE);
+                ARIA_Latency, (ULONG)&lat, TAG_DONE));
     ari_prefs_format_gain(gain, g);
     if (p == 0) {
         CopyMem("centre", pan, 7);
@@ -154,7 +160,10 @@ static int list(void)
     ULONG n = 0, id = 0, i;
     LONG err = 0;
 
-    while ((id = AriNextObject(ARIOT_STREAM, id, &err))) {
+    for (;;) {
+        STACKPROBE("AriCtl", "AriNextObject", id = AriNextObject(ARIOT_STREAM, id, &err));
+        if (!id)
+            break;
         if (n == MAX_OBJECTS) {
             Printf((STRPTR)"AriCtl: only the first %ld streams are listed\n",
                    (LONG)MAX_OBJECTS);
@@ -382,7 +391,7 @@ static int set(LONG *args, const ULONG *ids, ULONG n, int outputs)
     for (i = 0; (t || move) && i < n; i++) {
         err = move ? AriSetAttrs(ids[i], ARIA_Output, move, TAG_DONE) : ARIERR_OK;
         if (!err && t)
-            err = AriSetAttrsA(ids[i], tags);
+            STACKPROBE("AriCtl", "AriSetAttrsA", err = AriSetAttrsA(ids[i], tags));
         if (err == ARIERR_NOOBJECT && n > 1)
             continue;           /* closed since it was picked */
         if (err) {
@@ -444,8 +453,9 @@ static int keep(LONG *args, const ULONG *ids, ULONG n, int outputs)
 
 static int start(void)
 {
-    LONG err = AriStartServer();
+    LONG err;
 
+    STACKPROBE("AriCtl", "AriStartServer", err = AriStartServer());
     if (err) {
         fault(err);
         return RETURN_FAIL;
@@ -464,7 +474,8 @@ static int watch(void)
         PutStr((STRPTR)"AriCtl: out of memory\n");
         return RETURN_FAIL;
     }
-    handle = AriAddNotify(ARIN_Port, (ULONG)port, ARIN_Error, (ULONG)&err, TAG_DONE);
+    STACKPROBE("AriCtl", "AriAddNotify",
+               handle = AriAddNotify(ARIN_Port, (ULONG)port, ARIN_Error, (ULONG)&err, TAG_DONE));
     if (!handle) {
         fault(err);
         DeleteMsgPort(port);
@@ -498,7 +509,7 @@ static int watch(void)
             break;
         }
     }
-    AriRemNotify(handle);
+    STACKPROBE("AriCtl", "AriRemNotify", AriRemNotify(handle));
     /* Removal takes back a message not yet received; any that arrived
      * before it are replied here. */
     {
@@ -684,7 +695,7 @@ static int report(void)
     struct Library *gfx = OpenLibrary((STRPTR)"graphics.library", 0);
     struct ari_logshare *share;
     char debug[256], path[ARI_LOGFILE_PATH_MAX], logpath[ARI_LOGFILE_PATH_MAX];
-    ULONG n = 0, id = 0, i, uptime = 0;
+    ULONG n = 0, id = 0, i, uptime = 0, stack_size = ARI_REPORT_NA, stack_used = ARI_REPORT_NA;
     LONG err = 0;
     int rc = RETURN_OK;
 
@@ -728,8 +739,9 @@ static int report(void)
     } else if (!id) {
         ari_report_emit(&sink, "server: running, no outputs");
     } else {
-        AriGetAttrs(id, ARIA_Uptime, (ULONG)&uptime, TAG_DONE);
-        ari_report_emit(&sink, "server: running for %lu s", uptime);
+        AriGetAttrs(id, ARIA_Uptime, (ULONG)&uptime, ARIA_StackSize, (ULONG)&stack_size,
+                    ARIA_StackUsed, (ULONG)&stack_used, TAG_DONE);
+        ari_report_server(&sink, uptime, stack_size, stack_used);
     }
     report_file("ENV:ARI/Settings");
     report_file("ENV:ARI/Streams");
@@ -841,12 +853,25 @@ static int run(LONG *args)
     return RETURN_OK;
 }
 
+#ifdef ARI_STACKPROBE
+/* The command's form, for the probe's line. */
+static const char *probe_what(const LONG *args)
+{
+    return args[ARG_REPORT] ? "REPORT" : args[ARG_WATCH] ? "WATCH" : args[ARG_START] ? "START"
+         : args[ARG_QUIT] ? "QUIT" : args[ARG_SAVE] ? "SAVE" : args[ARG_USE] ? "USE"
+         : args[ARG_RELEASE] || args[ARG_RESUME] ? "RELEASE"
+         : args[ARG_GAIN] || args[ARG_MUTE] || args[ARG_PAN] || args[ARG_MASTER] ||
+           args[ARG_OUTPUT] ? "SET" : "LIST";
+}
+#endif
+
 int main(void)
 {
     LONG args[ARG_COUNT] = { 0 };
     struct RDArgs *rda;
     int rc = RETURN_FAIL;
 
+    stackprobe_paint();
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
     if (!rda) {
         PrintFault(IoErr(), (STRPTR)"AriCtl");
@@ -860,5 +885,8 @@ int main(void)
         CloseLibrary(AriBase);
     }
     FreeArgs(rda);
+#ifdef ARI_STACKPROBE
+    stackprobe_report("AriCtl", probe_what(args));
+#endif
     return rc;
 }

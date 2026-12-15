@@ -178,6 +178,13 @@ static LONG get_attrs(struct server *srv, struct AriCommand *cmd)
                 count++;
             }
             break;
+        case ARIA_StackSize: case ARIA_StackUsed:
+            if (type == ARI_OBJ_OUTPUT) {
+                *(ULONG *)t->ti_Data = t->ti_Tag == ARIA_StackSize ? server_stack_size()
+                                                                   : server_stack_used();
+                count++;
+            }
+            break;
         case ARIA_Passes: case ARIA_MixMs:
             if (type == ARI_OBJ_OUTPUT) {
                 struct server_output *so = server_output_find(srv, id);

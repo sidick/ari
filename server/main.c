@@ -50,6 +50,43 @@
 static const char version[] __attribute__((used)) =
     "$VER: ARI " ARI_VERSION_STRING " (" ARI_BUILD_DATE ")";
 
+/* libnix moves the program to a stack of this size when the one it was
+ * started on is smaller (its swapstack.o, pulled in by the link option
+ * in CMakeLists.txt: the variable alone links nothing). */
+unsigned long __stack = SERVER_STACK;
+
+/* The stack is painted once at start; the high-water mark is the lowest
+ * word the paint is gone from, found by a scan when asked for. */
+#define STACK_PAINT 0x5ac3a55aUL
+
+static void stack_paint(void)
+{
+    struct Task *t = FindTask(NULL);
+    ULONG *lo = (ULONG *)t->tc_SPLower, *p;
+
+    __asm__ volatile("move.l %%sp,%0" : "=r"(p));
+    p -= 16;                            /* this frame and its callees' */
+    while (p > lo)
+        *--p = STACK_PAINT;
+}
+
+ULONG server_stack_size(void)
+{
+    struct Task *t = FindTask(NULL);
+
+    return (ULONG)((UBYTE *)t->tc_SPUpper - (UBYTE *)t->tc_SPLower);
+}
+
+ULONG server_stack_used(void)
+{
+    struct Task *t = FindTask(NULL);
+    ULONG *lo = (ULONG *)t->tc_SPLower, *hi = (ULONG *)t->tc_SPUpper, *p = lo;
+
+    while (p < hi && *p == STACK_PAINT)
+        p++;
+    return (ULONG)((UBYTE *)hi - (UBYTE *)p);
+}
+
 #define TEMPLATE "OUTPUT/K/M,RATE/N,QUANTUM/N,FILE/K,MODE/N,AHEAD/N,HOLD/N,PRECEDENCE/N," \
                  "DITHER/S,RATESNAP/S,DEBUG/K"
 enum { ARG_OUTPUT, ARG_RATE, ARG_QUANTUM, ARG_FILE, ARG_MODE, ARG_AHEAD, ARG_HOLD,
@@ -274,7 +311,9 @@ static void driver_state(struct server *s, struct server_output *so)
  *   Forbid() or the server's own passes held it up, which a priority
  *   cannot help. It cannot tell which, so it rises one step, at most once
  *   a second.
- * Never above SERVER_PRI_MAX; back to where it was once no streams are
+ * Never above SERVER_PRI_MAX. After PRI_DECAY_SECS without trouble it steps
+ * back down one at a time, to the level it needed for a task sharing the CPU
+ * at the lowest (the floor); back to where it was once no streams are
  * open. The priority is read back each time, in case something else
  * changed it. ARI's own tasks don't count. */
 static int ours(struct Task *t)
@@ -314,10 +353,13 @@ static void adjust_pri(struct server *s, int behind)
         top = NULL;                                     /* not yet lasting */
     if (top) {
         s->pri = pri + 1;
+        s->floor = s->pri > SERVER_PRI_MAX ? SERVER_PRI_MAX : s->pri;
+        s->trouble_at = s->seconds;
         Printf((STRPTR)"ARI: priority %ld, above \"%s\" at %ld\n", s->pri, name, pri);
         LOG("priority %ld, above \"%s\" at %ld", s->pri, name, pri);
     } else if (behind && s->seconds != s->raised_at) {
         s->raised_at = s->seconds;
+        s->trouble_at = s->seconds;
         s->pri++;
         Printf((STRPTR)"ARI: priority %ld, behind\n", s->pri);
         LOG("priority %ld, behind", s->pri);
@@ -723,6 +765,7 @@ int main(void)
     BYTE old_pri = 0, pri_set = 0, wake_bit = -1;
     ULONG i, run_from_ms = 0;
 
+    stack_paint();
     rda = ReadArgs((STRPTR)TEMPLATE, args, NULL);
     if (!rda) {
         PrintFault(IoErr(), (STRPTR)"ARI");
@@ -895,12 +938,36 @@ int main(void)
                 srv.base = srv.pri;
                 srv.shared = 0;
                 srv.raised_at = srv.seconds - 1;
+                srv.floor = SERVER_PRI + 1;
+                srv.trouble_at = srv.seconds;
+                srv.decay_secs = PRI_DECAY_SECS;
+                srv.decayed_at = 0;
                 if (srv.pri < SERVER_PRI + 1) {
                     srv.pri = SERVER_PRI + 1;
                     SetTaskPri(srv.task, srv.pri);
                 }
             }
+            if (behind) {
+                /* Trouble back soon after a step down: the step was too eager
+                 * for this load (a copy every few minutes), so wait longer. */
+                if (srv.decayed_at && srv.seconds - srv.decayed_at < 5 * PRI_DECAY_SECS &&
+                    srv.decay_secs < 16 * PRI_DECAY_SECS)
+                    srv.decay_secs *= 2;
+                srv.decayed_at = 0;
+                srv.trouble_at = srv.seconds;
+            }
             adjust_pri(&srv, behind);
+            /* A burst (a file copy, say) raised the priority: let it back
+             * down a step at a time once things have been calm for a while,
+             * but never below one raised to clear a task sharing the CPU. */
+            if (srv.pri > srv.floor && srv.seconds - srv.trouble_at >= srv.decay_secs) {
+                srv.decayed_at = srv.seconds;
+                srv.pri--;
+                srv.trouble_at = srv.seconds;
+                SetTaskPri(srv.task, srv.pri);
+                Printf((STRPTR)"ARI: priority %ld, calm\n", srv.pri);
+                LOG("priority %ld, calm", srv.pri);
+            }
             srv.had_streams = 1;
         } else if (srv.had_streams) {           /* the last stream closed */
             srv.had_streams = 0;
@@ -961,6 +1028,9 @@ int main(void)
         LOG("quit%s: %lu passes in %lu.%lu s, mixing took %lu ms (%lu.%lu%%)",
             forced ? " (forced, streams open)" : "", passes, ms / 1000, ms % 1000 / 100,
             busy_ms, pct / 10, pct % 10);
+        Printf((STRPTR)"ARI: stack %lu bytes used at most of %lu\n", server_stack_used(),
+               server_stack_size());
+        LOG("stack %lu bytes used at most of %lu", server_stack_used(), server_stack_size());
     }
 
 done:

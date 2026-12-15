@@ -23,6 +23,8 @@ scripts/reqtest                         # ahi.device's mode requester, keys and 
 scripts/devfail                         # ahi.device's failure cases on bench-030
 scripts/soaktest [ROUNDS]               # half an hour of mixed clients on toccata-030
 scripts/release && scripts/installtest  # the Aminet archive, installed on a fresh install-030
+scripts/stackcheck                      # static stack chains of the Amiga build against their budgets
+scripts/stacktest                       # stack high-water marks on bench-030 (needs the probe build, docs/stack.md)
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
 
@@ -61,7 +63,10 @@ The engine's cost per pass: `volamos --cpu 68030 --clock-mhz 50 --cache
 build/amiga/bench/enginebench PASSES [RATE]`; the running server prints its
 mixing time when it quits.
 `targets.md` there is fixed; changes to a target go in `verdict.md` with the
-reason. `machines/ahi-030` is `bench-030` plus AHI 4.18; `machines/toccata-030`
+reason. Stacks: every program run from a Shell declares libnix's `__stack`
+and takes `ari_shell_stack()` in CMake (the variable alone links nothing; the
+SimplePlay example is the one exception, on 4 KB by design, `docs/stack.md`);
+the measured peaks and budgets are in `docs/stack.md`. `machines/ahi-030` is `bench-030` plus AHI 4.18; `machines/toccata-030`
 adds a Toccata with its libraries (`--audio-stems-mode source` captures it
 as `toccata.wav`); `toccata-060` is the same on a 68060. Machine disks keep
 what a run copies to them; `scripts/machine build` restores them.

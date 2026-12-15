@@ -194,6 +194,17 @@ void ari_report_no_server(const struct ari_report_sink *k, const char *why)
     ari_report_emit(k, "server: not running (%s)", why);
 }
 
+void ari_report_server(const struct ari_report_sink *k, uint32_t uptime_s, uint32_t stack_size,
+                       uint32_t stack_used)
+{
+    if (stack_size == ARI_REPORT_NA || stack_used == ARI_REPORT_NA)
+        ari_report_emit(k, "server: running for %lu s", (unsigned long)uptime_s);
+    else
+        ari_report_emit(k, "server: running for %lu s, stack %lu bytes used at most of %lu",
+                        (unsigned long)uptime_s, (unsigned long)stack_used,
+                        (unsigned long)stack_size);
+}
+
 void ari_report_installed(const struct ari_report_sink *k, const char *path, const char *ver)
 {
     if (ver && ver[0])

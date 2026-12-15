@@ -20,6 +20,8 @@
 #include <proto/dos.h>
 #include <proto/exec.h>
 
+#include <ari/private/stackprobe.h>
+
 #define RATE    22050
 #define SECONDS 10
 
@@ -46,7 +48,7 @@ int main(void)
     }
     PutStr((STRPTR)"blockwrite: writing\n");
     Flush(Output());
-    n = AriWriteStream(s, silence, RATE * SECONDS, ARIWF_WAIT);
+    STACKPROBE("blockwrite", "AriWriteStream", n = AriWriteStream(s, silence, RATE * SECONDS, ARIWF_WAIT));
     if (n < 0)
         Printf((STRPTR)"blockwrite: write: %s\n", (ULONG)AriErrorText(-n));
     else

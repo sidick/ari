@@ -15,3 +15,4 @@ add_executable(ARI
 )
 
 target_link_libraries(ARI PRIVATE ari_core)
+ari_shell_stack(ARI)          # its __stack, server/server.h

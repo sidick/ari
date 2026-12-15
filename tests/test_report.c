@@ -264,6 +264,17 @@ static void test_misc(void)
                  "  DEVS:AHI/toccata.audio: no version string\n"
                  "server: not running (the ARI server is not running)\n") == 0);
 
+    /* The running server's line, with and without the stack figures (a
+     * server older than the tags leaves them unfilled). */
+    reset();
+    ari_report_server(&sink, 125, 16384, 3120);
+    ari_report_server(&sink, 7, ARI_REPORT_NA, ARI_REPORT_NA);
+    ari_report_server(&sink, 7, 16384, ARI_REPORT_NA);
+    CHECK(strcmp(text,
+                 "server: running for 125 s, stack 3120 bytes used at most of 16384\n"
+                 "server: running for 7 s\n"
+                 "server: running for 7 s\n") == 0);
+
     CHECK(strcmp(ari_report_state(ARI_ST_STANDBY), "standby") == 0);
     CHECK(strcmp(ari_report_state(99), "?") == 0);
     CHECK(strcmp(ari_report_format(ARI_FMT_S16_MONO), "16-bit mono") == 0);

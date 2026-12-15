@@ -42,6 +42,7 @@
 #include <ari/core/ahimode.h>
 #include <ari/core/prefs.h>
 #include <ari/core/ring.h>
+#include <ari/private/stackprobe.h>
 
 #include "server.h"
 
@@ -307,6 +308,7 @@ static void task_main(void)
     struct command *c;
     struct ari_driver *d;
 
+    stackprobe_paint();
     WaitPort(&me->pr_MsgPort);
     c = (struct command *)GetMsg(&me->pr_MsgPort);
     d = c->drv;
@@ -354,6 +356,7 @@ static void task_main(void)
                 CloseLibrary(d->base);
             DeleteMsgPort(d->task_port);
             d->task_port = NULL;
+            stackprobe_report("ARI-AHI-driver", "process");
             /* Exit inside Forbid(), so the server cannot unload this code
              * before the task is gone. */
             Forbid();

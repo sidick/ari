@@ -310,3 +310,20 @@ mode or a documented voice library. Both are GPL/LGPL: read for behaviour,
 never copy. Decisions for Simon: whether `ahi.device` should ever bypass
 the server's mix (it breaks the "every program through one mixer" rule
 and the meters), and whether a card for testing is worth buying first.
+
+## From the first outside tester (A1200, A4000, 68060; Dec 2026)
+
+- **Three streams on the stock A1200: even the stream that is never dropped
+  breaks up.** The server's priority starves the clients: AriPlay cannot
+  refill its ring while the server runs flat out. Beyond the two-stream floor
+  target, so not tuned (see "do not shape ARI around the floor machine");
+  worth a look at how an overloaded server yields to its clients (a
+  guaranteed idle slice per second, or degrading earlier), and at the drop
+  order, which should free CPU before the surviving stream underruns.
+- **The server's priority stayed at 19 for the whole session** after a few
+  underruns (some caused by copying files) at about 11% load on a 68060.
+  Done: it steps down one level after 60 s without trouble
+  (`PRI_DECAY_SECS`), never below a level raised to clear a task sharing the
+  CPU. Not measured on real hardware; watch for a raise-and-decay cycle.
+- **RATESNAP is now asked at install time** (default yes on a 68020, no
+  otherwise); the engine default stays exact resampling.

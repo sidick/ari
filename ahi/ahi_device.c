@@ -52,6 +52,7 @@
 #include <ari/core/log.h>
 #include <ari/core/prefs.h>
 #include <ari/core/version.h>
+#include <ari/private/stackprobe.h>
 
 #include "ahi_internal.h"
 
@@ -573,6 +574,7 @@ static void puller_main(void)
     struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
     int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
 
+    stackprobe_paint();
     WaitPort(&me->pr_MsgPort);
     m = GetMsg(&me->pr_MsgPort);
     a = (struct alloc *)((UBYTE *)m - offsetof(struct alloc, start));
@@ -675,6 +677,7 @@ out:
         DeleteMsgPort(tport);
     if (ari)
         CloseLibrary(ari);
+    stackprobe_report("ahi.device", "puller");
     Forbid();                   /* gone before the code can be unloaded */
     if (orphan) {
         struct Message *late;
@@ -1723,6 +1726,8 @@ static void opener_main(void)
     LONG err;
     BYTE wbit = AllocSignal(-1);
     int want = 1, closed = 0, orphan = 0;
+
+    stackprobe_paint();
     struct MsgPort *tport = CreateMsgPort();
     struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(*tr)) : NULL;
     int timer = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, &tr->tr_node, 0) == 0;
@@ -1862,6 +1867,7 @@ out:
         FreeSignal(wbit);
     if (ari)
         CloseLibrary(ari);
+    stackprobe_report("ahi.device", "opener");
     Forbid();                   /* gone before the code can be unloaded */
     if (orphan) {
         struct Message *late;

@@ -82,7 +82,7 @@ static LONG start_server(void)
 {
     struct Library *DOSBase;
     struct Task *me = FindTask(NULL);
-    struct TagItem tags[5];
+    struct TagItem tags[6];
     BPTR in, out, dir;
     LONG err = ARIERR_NOSERVER, i;
 
@@ -106,7 +106,13 @@ static LONG start_server(void)
     dir = Lock((STRPTR)"SYS:", SHARED_LOCK);
     tags[3].ti_Tag = dir ? NP_CurrentDir : TAG_IGNORE;
     tags[3].ti_Data = (ULONG)dir;
-    tags[4].ti_Tag = TAG_DONE;
+    /* A request for the shell that runs the command; whether System()
+     * passes it on is not tested. What protects the server is its own
+     * stack swap (its __stack, server/main.c), which happens anyway if
+     * what it gets is smaller. */
+    tags[4].ti_Tag = NP_StackSize;
+    tags[4].ti_Data = 16384;
+    tags[5].ti_Tag = TAG_DONE;
     if (in && out && SystemTagList((STRPTR)"C:ARI", tags) != -1) {
         in = out = dir = 0;     /* the new process has them */
         for (i = 0; i < 50 && !server_running(); i++)

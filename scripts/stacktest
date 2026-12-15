@@ -1,0 +1,193 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Stack use measured at run time (docs/stack.md), on a Copperline machine
+# (default bench-030) with the probe build: every task's stack is painted
+# at its start and the high-water mark written to T:stackprobe.txt at its
+# end, and ari.library's and ahi.device's entry points are measured from
+# the programs that call them (include/ari/private/stackprobe.h). The
+# server's own figure is the shipped one: its exit line and AriCtl REPORT.
+#
+# The scenario: the Shell's stack at the 4 KB default; the server with
+# Paula, null and file outputs and one that fails, AHEAD 4, the event log
+# on; three players (two on Paula, one on null), AriCtl WATCH, LIST, a
+# set, an error, SAVE, USE, REPORT, RELEASE and RESUME; a Settings reload;
+# a client that exits without closing; a write broken with Ctrl-C; AHI
+# programs through ARI's ahi.device (low level and a device unit, with
+# a query and an abort); a second server refused; a forced quit; then the
+# server started on demand by AriCtl START, and quit.
+#
+# Fails if any task used more than STACK_BUDGET (default 50) percent of its
+# stack, if any painted stack was overrun, or if a library or device entry
+# point needed more than its allowance of the caller's stack (1 KB for
+# ari.library, 1.5 KB for ahi.device: docs/api.md, "Stack").
+#
+#   scripts/toolchain cmake -S . -B build/amiga-probe \
+#       -DCMAKE_TOOLCHAIN_FILE=cmake/m68k-amigaos.cmake -DCMAKE_BUILD_TYPE=Release \
+#       -DARI_STACKPROBE=ON
+#   scripts/toolchain cmake --build build/amiga-probe
+#   scripts/stacktest [MACHINE]
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+machine="${1:-bench-030}"
+run="$root/build/run"
+budget="${STACK_BUDGET:-50}"
+mkdir -p "$run"
+[ -x "$root/build/amiga-probe/server/ARI" ] ||
+    { echo "stacktest: build the probe tree first (see the comment at the top)" >&2; exit 2; }
+
+python3 - "$run" <<'EOF'
+import math, struct, sys
+run = sys.argv[1]
+r = 22050
+d = b''.join(struct.pack('<hh', int(8000 * math.sin(2 * math.pi * 441 * i / r)),
+                         int(-6000 * math.sin(2 * math.pi * 882 * i / r))) for i in range(r))
+open(f'{run}/st-tone.wav', 'wb').write(
+    b'RIFF' + struct.pack('<I', 36 + len(d)) + b'WAVEfmt ' +
+    struct.pack('<IHHIIHH', 16, 1, 2, r, r * 4, 4, 16) + b'data' + struct.pack('<I', len(d)) + d)
+r = 11025
+body = bytes(int(100 * math.sin(2 * math.pi * 300 * i / r)) & 0xff for i in range(r))
+form = (b'8SVXVHDR' + struct.pack('>I', 20) + struct.pack('>IIIHBBI', r, 0, 0, r, 1, 0, 0x10000) +
+        b'BODY' + struct.pack('>I', len(body)) + body)
+open(f'{run}/st-tone.8svx', 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+open(f'{run}/st-settings', 'w').write(
+    '# stacktest\nOUTPUT paula\nOUTPUT null\nOUTPUT file:ARI:run/st-out.wav\nOUTPUT nonesuch\n'
+    'AHEAD 4\nHOLD 2\n')
+open(f'{run}/st-settings2', 'w').write(
+    'OUTPUT paula\nOUTPUT null\nOUTPUT file:ARI:run/st-out.wav\nOUTPUT nonesuch\n'
+    'AHEAD 4\nHOLD 3\nDITHER YES\nRATESNAP YES\n')
+EOF
+
+P=ARI:amiga-probe
+cat > "$run/stacktest" <<EOF
+Copy $P/library/ari.library LIBS: QUIET
+Copy $P/ahi/ahi.device DEVS: QUIET
+Copy $P/server/ARI C: QUIET
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+Delete T:stackprobe.txt QUIET >NIL:
+MakeDir ENV:ARI >NIL:
+Copy ARI:run/st-settings ENV:ARI/Settings QUIET
+Echo >ENV:ARI/Units "UNIT 0 MODE 00480001 RATE 22050 CHANNELS 4*NLOWLEVEL MODE 00480001 RATE 22050"
+SetEnv ARIDEBUG ARI:run/st-ari.log
+Stack 4096
+Echo "== server"
+Run >NIL: C:ARI >ARI:run/st-srv.txt
+Wait 2
+Run >NIL: $P/tools/AriCtl >ARI:run/st-watch.txt WATCH
+Run >NIL: $P/tools/AriPlay >NIL: ARI:run/st-tone.wav LOOP
+Run >NIL: $P/tools/AriPlay >NIL: ARI:run/st-tone.8svx LOOP GAIN=50
+Run >NIL: $P/tools/AriPlay >NIL: ARI:run/st-tone.wav LOOP OUTPUT=2
+Wait 3
+Echo "== arictl"
+$P/tools/AriCtl LIST
+$P/tools/AriCtl st-tone.wav GAIN=50 PAN=-20
+$P/tools/AriCtl ID=99 GAIN=10
+$P/tools/AriCtl st-tone.wav SAVE
+$P/tools/AriCtl USE
+$P/tools/AriCtl REPORT
+Echo "== reload"
+Copy ARI:run/st-settings2 ENV:ARI/Settings QUIET
+Wait 2
+Echo "== second server refused"
+C:ARI OUTPUT=null
+Echo "rc=\$RC"
+Echo "== leaver"
+$P/bench/leaver
+Wait 3
+Echo "== break"
+Run >NIL: $P/bench/blockwrite >ARI:run/st-block.txt
+Wait 2
+Status >ENV:bw COMMAND=$P/bench/blockwrite
+Break \$bw C
+Wait 2
+Echo "== ahi"
+$P/ahi/ahiclient info 00480001
+$P/ahi/ahiclient play 00480001 22050 2 1
+$P/ahi/ahiclient dev 0 22050 2 2
+$P/ahi/ahiclient devquery 0
+$P/ahi/ahiclient devabort 0 22050 3 3
+Echo "== release"
+$P/tools/AriCtl RELEASE
+Wait 1
+$P/tools/AriCtl RESUME
+Wait 1
+Echo "== quit"
+$P/tools/AriCtl QUIT FORCE
+Wait 3
+Echo "== on demand"
+$P/tools/AriCtl START
+Echo "rc=\$RC"
+$P/tools/AriCtl REPORT
+$P/tools/AriCtl QUIT
+Wait 2
+Echo "== srv"
+Type ARI:run/st-srv.txt
+Echo "== probe"
+Type T:stackprobe.txt
+Delete C:ARI ENV:ARI ENVARC:ARI ALL QUIET
+UnSetEnv ARIDEBUG
+EOF
+
+"$root/scripts/machine" run "$machine" -t 150 Execute ARI:run/stacktest | tee "$run/stacktest.txt"
+
+python3 - "$run" "$budget" <<'EOF'
+import re, sys
+run, budget = sys.argv[1], int(sys.argv[2])
+t = open(f'{run}/stacktest.txt', encoding='latin-1').read()
+fail = []
+if '== probe' not in t:
+    print('stacktest: FAIL: no probe output (did the machine finish?)')
+    sys.exit(1)
+probe = t.split('== probe')[1]
+
+# Each task's whole stack: the largest USED per (who, what), against SIZE.
+tasks, calls = {}, {}
+for m in re.finditer(r'^(\S+) (\S+) (\d+) (\d+) (\d+)( OVERFLOW)?$', probe, re.M):
+    who, what, used, size, below, over = m.groups()
+    used, size, below = int(used), int(size), int(below)
+    if over:
+        fail.append(f'{who} {what}: the stack was overrun')
+    key = (who, what)
+    if who in ('ahiclient', 'blockwrite') or what.startswith('Ari'):
+        calls[key] = max(calls.get(key, 0), below)
+    else:
+        u, s = tasks.get(key, (0, size))
+        tasks[key] = (max(u, used), size)
+# The server: AriCtl REPORT's line, once per server (the one started on
+# demand prints its exit line to NIL:), and the first server's exit line.
+servers = [(int(a), int(b)) for a, b in
+           re.findall(r'server: running for \d+ s, stack (\d+) bytes used at most of (\d+)', t)]
+if len(servers) != 2:
+    fail.append(f'expected two REPORT lines with the stack figures, found {len(servers)}')
+for i, (used, size) in enumerate(servers):
+    tasks[('ARI', f'server-{i + 1}')] = (used, size)
+    if size < 16384:
+        fail.append(f'server {i + 1} ran on a {size}-byte stack: the swap did not happen')
+if not re.search(r'^ARI: stack \d+ bytes used at most of 16384$', t, re.M):
+    fail.append("the server's exit line lacks the stack figures")
+
+print('stacktest: tasks (high-water mark of the whole stack)')
+for (who, what), (used, size) in sorted(tasks.items()):
+    pct = used * 100 // size if size else 0
+    flag = '' if pct <= budget else f'  OVER {budget}%'
+    print(f'  {who:16} {what:12} {used:6} of {size:6} ({pct}%){flag}')
+    if pct > budget:
+        fail.append(f'{who} {what}: {used} of {size} bytes, over {budget}%')
+print("stacktest: entry points (the caller's stack they need)")
+for (who, what), below in sorted(calls.items()):
+    limit = 1024 if what.startswith('Ari') else 1536
+    flag = '' if below <= limit else f'  OVER {limit}'
+    print(f'  {who:16} {what:20} {below:6}{flag}')
+    if below > limit:
+        fail.append(f'{who} {what}: needs {below} bytes of the caller\'s stack, over {limit}')
+for want in ('AriCtl', 'AriPlay', 'ARI-log', 'ahi.device'):
+    if not any(k[0] == want for k in tasks):
+        fail.append(f'no measurement for {want}')
+for f in fail:
+    print('stacktest: FAIL:', f)
+print('stacktest: PASS' if not fail else f'stacktest: {len(fail)} failures')
+sys.exit(1 if fail else 0)
+EOF

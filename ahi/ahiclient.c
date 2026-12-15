@@ -95,6 +95,10 @@
 
 #include "mark.h"
 
+/* The device's entry points run on this program's stack: the probe build
+ * measures them here (docs/stack.md). */
+#include <ari/private/stackprobe.h>
+
 #define BURST_LEVEL 16000
 #define REG(r, arg) arg __asm(#r)
 
@@ -130,10 +134,14 @@ static int info(ULONG id)
     char name[64] = "", driver[64] = "";
     ULONG realtime = 0, freqs = 0, bits = 0, record = 1;
 
-    if (!AHI_GetAudioAttrs(id, NULL, AHIDB_BufferLen, sizeof(name), AHIDB_Name, (ULONG)name,
-                           AHIDB_Driver, (ULONG)driver, AHIDB_Realtime, (ULONG)&realtime,
-                           AHIDB_Frequencies, (ULONG)&freqs, AHIDB_Bits, (ULONG)&bits,
-                           AHIDB_Record, (ULONG)&record, TAG_DONE)) {
+    BOOL got;
+
+    STACKPROBE("ahiclient", "AHI_GetAudioAttrs",
+    got = AHI_GetAudioAttrs(id, NULL, AHIDB_BufferLen, sizeof(name), AHIDB_Name, (ULONG)name,
+                            AHIDB_Driver, (ULONG)driver, AHIDB_Realtime, (ULONG)&realtime,
+                            AHIDB_Frequencies, (ULONG)&freqs, AHIDB_Bits, (ULONG)&bits,
+                            AHIDB_Record, (ULONG)&record, TAG_DONE));
+    if (!got) {
         printf("ahiclient: no mode %08lx\n", (unsigned long)id);
         return RETURN_FAIL;
     }
@@ -149,8 +157,9 @@ static struct AHIAudioCtrl *alloc_lowlevel(ULONG id, ULONG freq, WORD *sound, UL
     struct AHISampleInfo si;
     ULONG mix = 0, err;
 
+    STACKPROBE("ahiclient", "AHI_AllocAudio",
     ac = AHI_AllocAudio(AHIA_AudioID, id ? id : AHI_DEFAULT_ID, AHIA_MixFreq, freq,
-                        AHIA_Channels, 1, AHIA_Sounds, 1, TAG_DONE);
+                        AHIA_Channels, 1, AHIA_Sounds, 1, TAG_DONE));
     if (!ac) {
         printf("ahiclient: AHI_AllocAudio failed\n");
         return NULL;
@@ -158,11 +167,12 @@ static struct AHIAudioCtrl *alloc_lowlevel(ULONG id, ULONG freq, WORD *sound, UL
     si.ahisi_Type = AHIST_M16S;
     si.ahisi_Address = sound;
     si.ahisi_Length = frames;
-    err = AHI_LoadSound(0, AHIST_SAMPLE, &si, ac);
+    STACKPROBE("ahiclient", "AHI_LoadSound", err = AHI_LoadSound(0, AHIST_SAMPLE, &si, ac));
     if (err == AHIE_OK) {
-        AHI_SetVol(0, 0x10000, 0x8000, ac, AHISF_IMM);
+        STACKPROBE("ahiclient", "AHI_SetVol", AHI_SetVol(0, 0x10000, 0x8000, ac, AHISF_IMM));
         AHI_SetFreq(0, freq, ac, AHISF_IMM);
-        err = AHI_ControlAudio(ac, AHIC_Play, TRUE, TAG_DONE);
+        STACKPROBE("ahiclient", "AHI_ControlAudio",
+                   err = AHI_ControlAudio(ac, AHIC_Play, TRUE, TAG_DONE));
     }
     if (err != AHIE_OK) {
         printf("ahiclient: cannot play (%lu)\n", (unsigned long)err);
@@ -177,7 +187,7 @@ static struct AHIAudioCtrl *alloc_lowlevel(ULONG id, ULONG freq, WORD *sound, UL
 static void free_lowlevel(struct AHIAudioCtrl *ac)
 {
     AHI_ControlAudio(ac, AHIC_Play, FALSE, TAG_DONE);
-    AHI_FreeAudio(ac);
+    STACKPROBE("ahiclient", "AHI_FreeAudio", AHI_FreeAudio(ac));
 }
 
 static APTR make_tone(ULONG type, ULONG rate, ULONG l, ULONG r, LONG amp);
@@ -252,7 +262,7 @@ static int play_lowlevel(ULONG id, ULONG freq, ULONG secs, WORD *sig)
 
     if (!ac)
         return RETURN_FAIL;
-    AHI_SetSound(0, 0, 0, 0, ac, AHISF_IMM);
+    STACKPROBE("ahiclient", "AHI_SetSound", AHI_SetSound(0, 0, 0, 0, ac, AHISF_IMM));
     Delay(secs * 50);
     free_lowlevel(ac);
     return RETURN_OK;
@@ -313,7 +323,7 @@ static int play_device(struct AHIRequest *io0, ULONG freq, ULONG secs, WORD *sig
         if (i >= 2)
             WaitIO((struct IORequest *)r);
         write_req(r, sig, freq, freq, prev);
-        SendIO((struct IORequest *)r);
+        STACKPROBE("ahiclient", "CMD_WRITE", SendIO((struct IORequest *)r));
         prev = r;
     }
     for (i = secs > 2 ? secs - 2 : 0; i < secs; i++)
@@ -332,7 +342,7 @@ static LONG dev_cmd(const struct AHIRequest *proto, UWORD cmd)
         return -1;
     *r = *proto;
     r->ahir_Std.io_Command = cmd;
-    err = DoIO((struct IORequest *)r);
+    STACKPROBE("ahiclient", "DoIO", err = DoIO((struct IORequest *)r));
     FreeVec(r);
     return err;
 }
@@ -375,7 +385,7 @@ static int abort_device(struct AHIRequest *io, ULONG freq, ULONG secs, WORD *sig
     write_req(io, big, freq * secs, freq, NULL);
     SendIO((struct IORequest *)io);
     Delay(50);
-    AbortIO((struct IORequest *)io);
+    STACKPROBE("ahiclient", "AbortIO", AbortIO((struct IORequest *)io));
     WaitIO((struct IORequest *)io);
     printf("ahiclient: aborted error %ld actual %lu of %lu\n", (long)io->ahir_Std.io_Error,
            (unsigned long)io->ahir_Std.io_Actual, (unsigned long)(freq * secs * 2));
@@ -393,7 +403,7 @@ static int query_device(struct AHIRequest *io)
     io->ahir_Std.io_Command = NSCMD_DEVICEQUERY;
     io->ahir_Std.io_Data = &q;
     io->ahir_Std.io_Length = sizeof(q);
-    err = DoIO((struct IORequest *)io);
+    STACKPROBE("ahiclient", "NSCMD_DEVICEQUERY", err = DoIO((struct IORequest *)io));
     printf("ahiclient: query error %ld size %lu type %lu commands:", (long)err,
            (unsigned long)q.nsdqr_SizeAvailable, (unsigned long)q.nsdqr_DeviceType);
     for (c = q.nsdqr_SupportedCommands; c && *c; c++)
@@ -1222,9 +1232,14 @@ int main(int argc, char **argv)
     if (port)
         io = (struct AHIRequest *)CreateIORequest(port, sizeof(struct AHIRequest));
     if (io) {
+        LONG opened;
+
         io->ahir_Version = 4;
         /* With no unit, ahi.device offers the low-level interface. */
-        if (!OpenDevice((STRPTR)AHINAME, dev ? id : AHI_NO_UNIT, (struct IORequest *)io, 0)) {
+        STACKPROBE("ahiclient", dev ? "OpenDevice-unit" : "OpenDevice-lowlevel",
+                   opened = OpenDevice((STRPTR)AHINAME, dev ? id : AHI_NO_UNIT,
+                                       (struct IORequest *)io, 0));
+        if (!opened) {
             AHIBase = (struct Library *)io->ahir_Std.io_Device;
             if (!strcmp(cmd, "info"))
                 rc = info(id);
@@ -1242,7 +1257,7 @@ int main(int argc, char **argv)
                 rc = query_device(io);
             else
                 rc = mark_device(io, freq, n, sig);
-            CloseDevice((struct IORequest *)io);
+            STACKPROBE("ahiclient", "CloseDevice", CloseDevice((struct IORequest *)io));
         } else
             printf("ahiclient: cannot open ahi.device\n");
         DeleteIORequest((struct IORequest *)io);

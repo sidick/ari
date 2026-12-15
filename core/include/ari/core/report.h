@@ -79,6 +79,12 @@ void ari_report_stream(const struct ari_report_sink *k, const struct ari_report_
 /* The server, when there is none. */
 void ari_report_no_server(const struct ari_report_sink *k, const char *why);
 
+/* The server when it runs: its uptime in seconds and its stack, the size
+ * and the most of it used so far; ARI_REPORT_NA for both when the server
+ * is older than the tags (they are left out). */
+void ari_report_server(const struct ari_report_sink *k, uint32_t uptime_s, uint32_t stack_size,
+                       uint32_t stack_used);
+
 /* A line for an installed file: its $VER text, or that it is missing. */
 void ari_report_installed(const struct ari_report_sink *k, const char *path, const char *ver);
 

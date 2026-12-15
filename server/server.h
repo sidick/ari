@@ -47,11 +47,23 @@ struct server_output {
 };
 
 #define SERVER_PRI 10           /* the server's task */
+#define PRI_DECAY_SECS 60       /* calm this long before the priority steps down one */
 #define SERVER_PRI_MAX 19       /* raised no further: input.device is at 20; hosted
                                  * drivers' tasks, so taking a card waits for none
                                  * the server has risen above */
 
 #define SERVER_OUTPUTS 8
+
+/* The server task's stack (libnix's __stack, main.c; docs/stack.md).
+ * Started from a Shell, `Run` or AriStartServer() it would otherwise run
+ * on the Shell's, 4 KB by default; the measured peak is under 4 KB, so
+ * 16 KB leaves room for the OS's own calls on slower file systems. */
+#define SERVER_STACK 16384
+
+/* main.c: the stack painted at start, so its high-water mark can be read
+ * (ARIA_StackUsed, the exit line) without any cost per pass. */
+ULONG server_stack_size(void);
+ULONG server_stack_used(void);
 
 /* The shell's side of a notify handle; the engine's handle points here. */
 struct notify {
@@ -83,6 +95,10 @@ struct server {
     LONG base;                  /* its priority before streams opened */
     ULONG shared;               /* wakes in a row sharing the CPU at pri */
     ULONG raised_at;            /* seconds, when last raised for falling behind */
+    LONG floor;                 /* lowest priority the decay may reach: raised above a task sharing the CPU */
+    ULONG trouble_at;           /* seconds, when last behind or raised */
+    ULONG decay_secs;           /* calm time before a step down; doubles if trouble returns soon */
+    ULONG decayed_at;           /* seconds, when last stepped down */
     UBYTE had_streams;          /* streams open at the last wake */
     struct ari_prefs prefs;     /* ENV:ARI/Settings and Streams, as last read */
     UBYTE quit;
