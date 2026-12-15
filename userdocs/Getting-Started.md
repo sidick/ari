@@ -78,9 +78,10 @@ The full command is in [Shell Commands](Shell-Commands.md#arictl).
 ## Open the mixer
 
 From Workbench, double-click `AriMixer` in `SYS:Tools`. It shows the
-same output and stream as sliders and meters: a Master slider and Mute
-for the output, with a Release button, and Gain, Pan and Mute for each
-stream, all with left and right meters. Move a slider and `AriCtl`'s
+same output and streams: an Output chooser at the top, with a Master
+slider, Mute and a Release button for the output, and under them a strip
+for each stream with its Gain and Pan sliders, Mute and left and right
+meters. Move a slider and `AriCtl`'s
 list shows the new value; set a gain with `AriCtl` and the slider moves.
 
 Closing the window hides it; the mixer stays running as a commodity and
@@ -106,6 +107,8 @@ AriCtl QUIT
 ## AHI programs
 
 If you have AHI programs, [AHI Programs](AHI-Programs.md) says how to
-send them through the server: choose an "ARI:" mode for an AHI unit in
-AHI prefs. Each program then appears in `AriCtl`'s list and in the mixer
+send them through the server. With ARI's own `ahi.device`, which the
+installer sets up by default, nothing needs choosing and AHI need not be
+installed; only if you keep AHI and use `ari.audio` do you choose an
+"ARI:" mode for an AHI unit in AHI prefs. Each program then appears in `AriCtl`'s list and in the mixer
 as a stream of its own.

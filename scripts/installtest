@@ -12,7 +12,8 @@
 #   through Paula; the archive's SimplePlay plays too;
 # - Install-ARI again, as an AVERAGE user answering Yes to starting the
 #   server at boot and Yes to ARI's own ahi.device, keeps the settings
-#   file the user changed, adds the server to S:User-Startup, sets AHI's
+#   file the user changed (and its RATESNAP NO: the question, for a
+#   fresh settings file only, is not asked), adds the server to S:User-Startup, sets AHI's
 #   ahi.device aside as DEVS:ahi.device.stock, installs ARI's in its place
 #   (marked by ENVARC:ARI/OwnDevice) and takes ari.audio out;
 # - again as a NOVICE, it keeps that line and ARI's device; as an AVERAGE
@@ -30,6 +31,12 @@
 # - on a machine with no AHI (AHI's device renamed away for the run), a
 #   NOVICE install asks nothing and installs ARI's own ahi.device, and
 #   Deinstall-ARI removes it.
+# - the first install, with no settings file, writes RATESNAP NO into it:
+#   install-030 is a 68030, and the default of the question is Yes only on
+#   a 68020; with the settings removed, an AVERAGE install asks it, and
+#   Yes is written as RATESNAP YES (an installed file is then left alone).
+#   Not tested: the Yes default on a 68020, since install-030 is a 68030
+#   and there is no 68020 install machine.
 # ARI.guide is not opened: on install-030 MultiView shows every guide,
 # even a four-line one, as plain text, so the AmigaGuide datatype is not
 # being chosen there. scripts/docs2guide.py checks the guide as it writes it.
@@ -95,6 +102,8 @@ installer() {   # STEP SCRIPT MODE SECTION
     echo "Echo \"== unpacked rc=\$RC\""
     installer 1 Install-ARI "$NOVICE" installed
     files
+    echo "Search ENVARC:ARI/Settings RATESNAP NONUM"
+    echo "Search ENV:ARI/Settings RATESNAP NONUM"
     echo "Echo \"== play\""
     echo "AriPlay ARI:run/tone.wav"
     echo "Echo \"rc=\$RC\""
@@ -104,6 +113,7 @@ installer() {   # STEP SCRIPT MODE SECTION
     echo "Echo >>ENVARC:ARI/Settings \"# the user's own line\""
     installer 2 Install-ARI "$AVERAGE" "boot yes"
     echo "Search ENVARC:ARI/Settings \"user's own\" NONUM"
+    echo "Search ENVARC:ARI/Settings RATESNAP NONUM"
     echo "Search S:User-Startup C:ARI NONUM"
     installer 3 Install-ARI "$NOVICE" "novice again"
     echo "Search S:User-Startup C:ARI NONUM"
@@ -139,6 +149,15 @@ installer() {   # STEP SCRIPT MODE SECTION
     installer 10 Install-ARI "$NOVICE" "no ahi"
     installer 11 Deinstall-ARI "$NOVICE" "no ahi removed"
     echo "Rename DEVS:ahi.device.away DEVS:ahi.device"
+    # Fresh settings, an AVERAGE install: RATESNAP is asked (Yes); again
+    # with the file there, it is not asked and the line stays.
+    echo "Delete ENVARC:ARI/#? ENV:ARI/#? ALL FORCE"
+    echo "List ENVARC:ARI ENV:ARI"
+    installer 12 Install-ARI "$AVERAGE" "ratesnap yes"
+    echo "Search ENVARC:ARI/Settings RATESNAP NONUM"
+    echo "Search ENV:ARI/Settings RATESNAP NONUM"
+    installer 13 Install-ARI "$AVERAGE" "ratesnap kept"
+    echo "Search ENVARC:ARI/Settings RATESNAP NONUM"
 } > "$run/installtest"
 {
     echo "; Written by scripts/installtest"
@@ -252,6 +271,10 @@ click(*FINAL)
 until('step-11'); wait(12)
 click(*LEFT, 10)
 click(*FINAL)
+until('step-12'); wait(12)
+average(NO, NO, LEFT)                   # boot? No; own device? No; RATESNAP? Yes
+until('step-13'); wait(12)
+average(NO, NO)                         # no RATESNAP question: the file is there
 until('done')
 EOF
 
@@ -334,6 +357,19 @@ if not ours(s) or 'have OwnDevice' not in s or 'have aside' in s or 'have ari.au
 s = section('no ahi removed')
 if 'rc=0' not in s or ours(s) or 'have OwnDevice' in s or 'no ahi.device' not in s:
     fail.append('the deinstall with no AHI left ARI\'s ahi.device')
+def snap(s):
+    return [l.strip() for l in s.splitlines() if l.strip().startswith('RATESNAP')]
+s = section('installed')
+if snap(s) != ['RATESNAP NO', 'RATESNAP NO']:
+    fail.append(f'a fresh install on a 68030 did not write RATESNAP NO to ENVARC: and ENV: ({snap(s)})')
+if snap(section('boot yes')) != ['RATESNAP NO']:
+    fail.append('installing over an existing settings file changed it')
+s = section('ratesnap yes')
+if 'rc=0' not in s or snap(s) != ['RATESNAP YES', 'RATESNAP YES']:
+    fail.append(f'answering Yes to RATESNAP did not write RATESNAP YES ({snap(s)})')
+s = section('ratesnap kept')
+if 'rc=0' not in s or snap(s) != ['RATESNAP YES']:
+    fail.append(f'a reinstall did not leave the settings file alone ({snap(s)})')
 for f in fail:
     print(f'installtest: FAIL: {f}')
 print(f'installtest: {len(fail)} failures' if fail else

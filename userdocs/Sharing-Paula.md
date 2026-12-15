@@ -58,7 +58,7 @@ resume, whatever streams open meanwhile. There are three ways:
 
 - `AriCtl RELEASE` and `AriCtl RESUME`, with an output's name or ID, or
   the default output;
-- the **Release** button in the mixer's output group;
+- the **Release** button at the top of the mixer window (it reads Resume while released);
 - the mixer's `RELEASEKEY` hotkey, which toggles Paula (or the default
   output if there is no Paula).
 

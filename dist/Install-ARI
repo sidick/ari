@@ -148,11 +148,11 @@
     (exit "ARI has been removed.\n\n"
           (if #hadown
               (if #stashed
-                  "AHI's own ahi.device is back; restart the Amiga so that AHI programs use it.\n\n"
-                  "ARI's ahi.device is removed and there was no AHI to put back: AHI programs "
-                  "need AHI installed again.\n\n")
-              "If any AHI unit was set to an \"ARI:\" mode, choose another mode for it in AHI "
-              "prefs.\n\n")
+                  (cat "AHI's own ahi.device is back; restart the Amiga so that AHI programs use it.\n\n")
+                  (cat "ARI's ahi.device is removed and there was no AHI to put back: AHI programs "
+                       "need AHI installed again.\n\n"))
+              (cat "If any AHI unit was set to an \"ARI:\" mode, choose another mode for it in AHI "
+                   "prefs.\n\n"))
           "A server that was still running stops when you restart."
           (quiet))
 )
@@ -173,6 +173,11 @@
     (set #mixdir "SYS:Tools")
     (set #wasboot (= (exists "ENVARC:ARI/Boot" (noreq)) 1))
     (set #boot #wasboot)
+    ; RATESNAP, asked (and written) only where there is no Settings file
+    ; yet. Its default follows the CPU: a 68020 (the 68EC020 too) takes
+    ; it, to save the time resampling costs; a 68030 and up resamples.
+    (set #newset (NOT (exists "ENVARC:ARI/Settings" (noreq))))
+    (set #ratesnap (IF (patmatch "68#?020" (database "cpu")) 1 0))
     ; ARI's own device where there is no AHI, or it is there already; the
     ; AVERAGE and EXPERT user is asked when there is AHI.
     (set #own (OR #hasown (NOT #haveahi)))
@@ -219,6 +224,25 @@
             )
         )
     ))
+
+    (if (AND #newset (> @user-level 0))
+        (set #ratesnap
+            (askbool
+                (prompt "Play 22,050 Hz sound without resampling (RATESNAP)?")
+                (help "Paula cannot make exactly 22,050 Hz: its nearest rate "
+                      "is 22,030 Hz. Normally ARI resamples such sound to "
+                      "be exact, which takes CPU time.\n\n"
+                      "Yes: ARI plays it as it is, which saves about 40% of "
+                      "the CPU on a stock A1200, but the pitch is about "
+                      "0.1% low. Choose this on a 68020.\n\n"
+                      "No: ARI resamples, so the pitch is exact. Choose this "
+                      "on a 68030 or better.\n\n"
+                      "You can change this later: edit the RATESNAP line in "
+                      "ENVARC:ARI/Settings (and ENV:ARI/Settings).")
+                (default #ratesnap)
+            )
+        )
+    )
 
     (P_STOP_SERVER)
     (complete 0)
@@ -333,12 +357,13 @@
     ; and in ENV: so they apply without a restart.
     (if (NOT (exists "ENVARC:ARI" (noreq))) (makedir "ENVARC:ARI"))
     (if (NOT (exists "ENVARC:ARI/Settings" (noreq)))
-        (copyfiles
+        (textfile
             (prompt "Writing the default settings, ENVARC:ARI/Settings")
-            (help @copyfiles-help)
-            (source (tackon #src "Prefs"))
-            (dest "ENVARC:ARI")
-            (choices "Settings")
+            (help "The default settings, with the RATESNAP choice at the end.")
+            (dest "ENVARC:ARI/Settings")
+            (include (tackon #src "Prefs/Settings"))
+            (append "\n# Chosen when ARI was installed; see the notes above.\n"
+                    (if #ratesnap "RATESNAP YES\n" "RATESNAP NO\n"))
         )
     )
     (if (NOT (exists "ENV:ARI" (noreq))) (makedir "ENV:ARI"))
@@ -396,6 +421,10 @@
     (exit "ARI is installed.\n\n"
           "Programs start the server when they need it; it plays through "
           "Paula until you choose other outputs in ENVARC:ARI/Settings.\n\n"
+          (if #newset
+              (cat "RATESNAP is " (if #ratesnap "YES" "NO")
+                   " in the new settings; change it in ENVARC:ARI/Settings.\n\n")
+              "")
           (if #own
               "AHI programs play through ARI's own ahi.device; restart the Amiga so that they use it.\n\n"
               "For AHI programs, choose an \"ARI:\" mode in AHI prefs.\n\n")

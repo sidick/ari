@@ -9,9 +9,10 @@ AriCtl REPORT
 ```
 
 It prints one block of text: the ARI version, the OS and CPU, free
-memory, the settings in `ENV:ARI/`, every output and stream the server
-has with its counters (underruns, missed buffers, passes and how much of
-the time went on mixing), and the versions of what is installed
+memory, how long the server has run and how much of its stack it has
+used at most, the settings in `ENV:ARI/`, every output and stream the
+server has with its counters (underruns, missed buffers, passes and how
+much of the time went on mixing), and the versions of what is installed
 (`C:ARI`, `ari.library`, `ahi.device`, `ari.audio` and the AHI drivers in
 `DEVS:AHI`). Run it while the problem is happening, if you can, and
 paste the whole block into the report. `AriCtl REPORT >RAM:report.txt`

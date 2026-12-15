@@ -271,7 +271,8 @@ AriCtl REPORT >RAM:report.txt
 version and build date; `exec.library` and `graphics.library` versions,
 the CPU and FPU, and chip and fast RAM free and in all; `ENV:ARIDEBUG`'s
 value and whether the server's event log is on, and to which file; the
-server's running time; the lines of `ENV:ARI/Settings`, `Streams` and
+server's running time, and its stack and how much of it has been used
+at most; the lines of `ENV:ARI/Settings`, `Streams` and
 `Units` (comments left out; a file over 8 KB is cut, and says so); every
 output with its state and reason, rate, quantum, latency, gain, degraded
 level, underruns, missed buffers, passes and the time spent mixing them

@@ -32,7 +32,8 @@ Average level) or Expert on the Installer's first screen.
   install; on a reinstall it keeps the boot choice made before.
 - At the **Average** level it also asks whether to start the server at
   boot, and, if AHI is installed, whether to use ARI's own `ahi.device`
-  in place of AHI's (see below).
+  in place of AHI's (see below). Where there is no settings file yet it
+  also asks about `RATESNAP` (see below).
 - At the **Expert** level it also asks where `AriMixer` and `ARI.guide`
   go (`SYS:Tools` by default).
 
@@ -48,7 +49,7 @@ What is installed:
 | `LIBS:ari.library` | |
 | `SYS:Tools/AriMixer` and its icon | Or the drawer an expert chose |
 | `SYS:Tools/ARI.guide` and its icon | The same drawer as `AriMixer` |
-| `ENVARC:ARI/Settings` | Only if there is none yet: a commented default that plays through Paula |
+| `ENVARC:ARI/Settings` | Only if there is none yet: a commented default that plays through Paula, with the `RATESNAP` choice added |
 | `ENV:ARI/Settings` | A copy, so the settings apply without a reboot |
 | `ENVARC:ARI/Installed` | Where `AriMixer` went, for the deinstall |
 | `ENV:ARI/Installed` | A copy of the same |
@@ -79,6 +80,26 @@ AHI's drivers, its prefs program and its `AUDIO:` handler are never
 touched. The installer does not change your AHI prefs. Restart the Amiga
 after changing the answer, so that programs load the right
 `ahi.device`. [AHI Programs](AHI-Programs.md) says what each way gives.
+
+### RATESNAP: 22,050 Hz without resampling
+
+Paula cannot make exactly 22,050 Hz; its nearest rate is 22,030 Hz, so
+by default ARI resamples 22,050 Hz sound to be exact. The `RATESNAP`
+setting plays it directly instead: it saves about 40% of the CPU on a
+stock A1200, at a pitch error of about 0.1%. When the installer writes a
+new `Settings` file it puts `RATESNAP YES` or `RATESNAP NO` at the end of
+it:
+
+- At **Average** and **Expert** it asks "Play 22,050 Hz sound without
+  resampling?". The answer offered is **Yes** on a 68020 (the 68EC020
+  too) and **No** on a 68030 or better, which have the CPU to resample.
+- At **Novice** it asks nothing and uses that same default for the CPU.
+- Where a `Settings` file exists already, it is not asked and the file
+  is not touched.
+
+The last screen says which was written. To change it later, edit the
+`RATESNAP` line in `ENVARC:ARI/Settings` (and `ENV:ARI/Settings`); see
+[Settings Reference](Settings-Reference.md).
 
 ### Starting the server at boot
 

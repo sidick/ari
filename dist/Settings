@@ -29,7 +29,8 @@ OUTPUT paula
 
 # Play a stream within 0.2% of an output's rate at exactly that rate, with
 # no resampling (Paula's 22,030 Hz for a 22,050 Hz stream): cheaper, and
-# 0.09% slow.
+# 0.09% slow. The installer adds a RATESNAP line at the end of a new file
+# (YES on a 68020, NO on a faster CPU, unless you chose otherwise).
 #RATESNAP NO
 
 # The event log for bug reports (ARI.guide, "Reporting a problem"): a

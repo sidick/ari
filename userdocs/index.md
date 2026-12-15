@@ -20,7 +20,9 @@ at once through one card or through Paula. (Where AHI is kept, an
 `audio.device` can still take Paula from ARI at any time, playing or
 idle; ARI gets it back when they finish.
 
-ARI is not yet released. These pages describe what is being built.
+This is a pre-release, version 0.9, for testing. Feedback is welcome; see
+[Reporting a problem](Troubleshooting-and-FAQ.md#reporting-a-problem)
+for what to send.
 
 ## What ARI needs
 
