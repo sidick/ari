@@ -35,6 +35,7 @@ theme:
     - navigation.sections
     - navigation.footer
     - content.action.edit
+    - content.code.copy
 
 extra:
   version:
