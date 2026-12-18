@@ -1,24 +1,75 @@
 # ARI, the Audio Routing Interface
 
-A modern audio server for AmigaOS 3.x (68020 or better), compatible with AHI
-applications and AHI drivers. The design, scope and release plan are in
-[docs/proposal.md](docs/proposal.md).
+**An audio server for classic AmigaOS: every program's sound, mixed, through
+Paula or a sound card.**
 
-Status: Phases 1 to 3 done under emulation ([docs/phase1.md](docs/phase1.md),
-[docs/phase2.md](docs/phase2.md), [docs/phase3.md](docs/phase3.md)); Phase
-4 done but for an AHI game in the corpus ([docs/phase4.md](docs/phase4.md));
-Phase 5, the tools, documentation, release archive, failure cases and
-soak, done under emulation, the memory target open and real hardware
-still to do ([docs/phase5.md](docs/phase5.md)); Phase 6, ARI's own
-`ahi.device` so that AHI programs need no AHI installed, is part of 1.0
-and built but for its corpus run ([docs/phase6.md](docs/phase6.md)). The server mixes streams
-from `ari.library` clients to Paula (8-bit or calibrated 14-bit), sharing
-it with `audio.device` programs; to sound cards through their AHI drivers
-(Toccata so far, under Copperline); or to a null or WAV-file output,
-several at once. AHI programs play through it with ARI's own
-`ahi.device`, or with `ari.audio` under AHI, each as its own stream. The API is in [docs/api.md](docs/api.md).
+ARI puts one program in charge of the sound hardware and lets everything
+else send it streams. It mixes them and plays the result through Paula
+(8-bit, or calibrated 14-bit), through a sound card by way of its own AHI
+driver, or into a WAV file, several outputs at once. Each program is its own
+stream with a volume, pan, mute and peak meter you can change while it plays.
 
-## Layout
+- **AHI programs just work, with no AHI installed.** ARI has an `ahi.device`
+  of its own. Two trackers, or a player and a game, can play at once through
+  one card or through Paula. Where you keep AHI, ARI's `ari.audio` driver
+  does the same from AHI's side.
+- **Paula is shared.** Programs that use `audio.device` can still take Paula
+  from ARI at any time; ARI gets it back when they finish.
+- **A mixer.** `AriMixer` is a ReAction window with a strip per stream; `AriCtl`
+  does the same from the Shell.
+- **A native API** (`ari.library`) with an example client, for programs that
+  want to play without AHI.
+
+Needs a 68020 or better and AmigaOS 3.0 or later (the mixer window needs 3.2,
+or 3.5/3.9 with ReAction). No FPU, and about 100 KB for the server.
+
+## Status
+
+**Version 0.9, a pre-release for testing.** It has been tested a great deal
+under emulation (Copperline), including real AHI programs, but only lightly on
+real hardware so far. Feedback on real machines is exactly what 1.0 is
+waiting for; see [Reporting a problem](https://sidick.github.io/ari/latest/Troubleshooting-and-FAQ/#reporting-a-problem)
+for what to send.
+
+## Get it
+
+- **Releases:** [github.com/sidick/ari/releases](https://github.com/sidick/ari/releases).
+  Extract `ARI.lha` and run the `Install-ARI` icon; `Deinstall-ARI` removes it.
+- **Nightly build:** [ARI.lha](https://github.com/sidick/ari/releases/download/nightly/ARI.lha)
+  from the latest commit. It is built and host-tested but not run on an Amiga
+  first, so it may be broken.
+
+## Try it
+
+```
+AriPlay sound.wav           ; starts the server if it is not running
+AriCtl LIST                 ; every output and stream, with gains
+AriCtl RELEASE              ; let another program have Paula
+AriCtl RESUME
+```
+
+Outputs and other settings live in `ENVARC:ARI/Settings`, or on ARI's command
+line. For example `ARI OUTPUT=ahi:0x000A0003 OUTPUT=paula` plays through a
+Toccata's AHI driver, with Paula as a second output.
+
+## Documentation
+
+The user guide is at **[sidick.github.io/ari](https://sidick.github.io/ari/)**
+and ships as `ARI.guide` in the archive: installing, outputs, AHI programs,
+the Shell commands, AriMixer, the settings reference, sharing Paula, and
+troubleshooting. The sources are in [`userdocs/`](userdocs/).
+
+For programmers: the [API reference](docs/api.md), the Developer Guide in the
+user docs, and `examples/simpleplay.c`. The design and release plan are in
+[docs/proposal.md](docs/proposal.md); the phase records (`docs/phase*.md`) and
+[docs/optimisation.md](docs/optimisation.md) hold the measurements and open
+leads.
+
+## Building from source
+
+The short version is below; the Developer Guide has more.
+
+### Layout
 
 | Path | Contents |
 | --- | --- |
@@ -35,7 +86,7 @@ several at once. AHI programs play through it with ARI's own
 | `tests/` | Host tests for the core |
 | `cmake/`, `scripts/` | Toolchain file, the pinned-toolchain wrapper, test and release scripts |
 
-## Building
+### Building
 
 Needs CMake 3.21 or later, and Ninja for the host build.
 
@@ -62,7 +113,7 @@ a 68020, so under volamos: `volamos --cpu 68030 build/amiga/server/ARI`.
 The core tests are built for m68k too; `scripts/amiga-test` runs them under
 volamos (`ARI_TEST_CPU=68060` to change CPU).
 
-## Test machines
+### Test machines
 
 `machines/*.toml` are AmiBake manifests for Copperline test machines.
 `scripts/machine` builds them with an AmiBake checkout (`AMIBAKE_DIR`,
@@ -90,29 +141,7 @@ directly on the Toccata, under AHI 4.18 or 6.0, and compares the two.
 AHI programs (Play16, HippoPlayer, DeliTracker, AmigaAMP), fetched from
 Aminet, the same two ways.
 
-## Trying it
-
-The user documentation is in `userdocs/`, and becomes `ARI.guide` in the
-release archive: installing, outputs, AHI programs, the tools and the
-settings files. In short, copy `library/ari.library` to `LIBS:` and
-`server/ARI`, `tools/AriCtl` and `tools/AriPlay` to `C:`, then:
-
-```
-AriPlay sound.wav           ; starts the server if it is not running
-AriCtl LIST
-AriCtl RELEASE              ; let another program have Paula
-AriCtl RESUME
-AriCtl QUIT
-```
-
-Outputs and other settings go in `ENVARC:ARI/Settings`
-(`userdocs/Settings-Reference.md`), or on ARI's command line:
-`ARI OUTPUT=ahi:0x000A0003 OUTPUT=paula` plays through a Toccata's AHI
-driver as the default output, with Paula as output 2. For AHI programs,
-copy `ahi/ari.audio` to `DEVS:AHI/` and `ahi/ARI` to `DEVS:AudioModes/`,
-then choose an "ARI:" mode in AHI prefs.
-
-## Releasing
+### Releasing
 
 `scripts/release` builds `build/release/ARI.lha` and its Aminet readme:
 the programs, the Installer script (`dist/Install-ARI`, shipped as
@@ -125,7 +154,7 @@ the installed files and removes it again. The docs site is built with
 `pip install -r scripts/docs-requirements.txt && mkdocs serve`, and
 published per release tag by `.github/workflows/docs.yml`.
 
-## Tests
+### Tests
 
 The mixer's golden vectors in `tests/mix_vectors.h` come from an independent
 Python model, `tests/gen_vectors.py`; a host test fails if the header is stale.
@@ -141,4 +170,6 @@ The image is pinned by tag and digest in `scripts/toolchain`; set
 
 Mozilla Public License 2.0, without the "Incompatible With Secondary
 Licenses" notice, so it stays compatible with GPL plugins. See `LICENSE` and
-`docs/phase0/licence.md`. Each source file carries the Exhibit A notice.
+`docs/phase0/licence.md`. Each source file carries the Exhibit A notice. ARI
+is written from AHI's autodocs and SDK headers; it contains none of AHI's
+code.
