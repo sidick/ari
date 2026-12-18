@@ -1,0 +1,1445 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The Audio Routing Interface, an audio server for AmigaOS 3.x">
+      
+      
+      
+        <link rel="canonical" href="https://sidick.github.io/ari/v0.9.0/Developer-Guide/">
+      
+      
+        <link rel="prev" href="../Troubleshooting-and-FAQ/">
+      
+      
+        <link rel="next" href="../Building-from-Source/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Developer Guide - ARI</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#developer-guide" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="ARI" class="md-header__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ARI
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Developer Guide
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="ARI" class="md-nav__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ARI
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting going
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting going
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Getting-Started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using ARI
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using ARI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AHI-Programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AHI Programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Shell-Commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AriMixer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AriMixer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Settings-Reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Sharing-Paula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sharing Paula
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Troubleshooting-and-FAQ/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting and FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#playing-a-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Playing a stream
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Playing a stream">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#writing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ending" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ending
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-dry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running dry
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#asking-about-a-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Asking about a stream
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hearing-about-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hearing about changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controlling-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controlling the server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#things-to-get-right" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Things to get right
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compatibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Building-from-Source/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building from Source
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-you-need" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What you need
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#playing-a-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Playing a stream
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Playing a stream">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#writing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Writing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ending" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ending
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-dry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running dry
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#asking-about-a-stream" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Asking about a stream
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#hearing-about-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hearing about changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controlling-the-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controlling the server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#things-to-get-right" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Things to get right
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compatibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compatibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/sidick/ari/edit/main/userdocs/Developer-Guide.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="developer-guide">Developer Guide<a class="headerlink" href="#developer-guide" title="Permanent link">&para;</a></h1>
+<p>This is a walk-through of <code>ari.library</code>, the native interface of the ARI
+audio server, for programs that want to play sound through it directly.
+The API reference, <code>api.md</code> (in <code>Developer</code> in the archive, and
+<a href="https://github.com/sidick/ari/blob/main/docs/api.md">in the repository</a>),
+has every call, tag, state and rule. The example client, <code>simpleplay.c</code>
+(in <code>Developer/Examples</code> in the archive, <code>examples/</code> in the source), is
+the code this guide describes.</p>
+<p>A program that already plays through AHI needs no change: through ARI's
+own <code>ahi.device</code> (or <code>ari.audio</code> chosen in AHI prefs) it plays through
+ARI as it is. Use the
+native interface when you want what AHI does not give: your own stream
+with a name the user sees in AriCtl and AriMixer, its gain kept by name
+across runs, its state (playing, silenced because another program has
+Paula, dropped under overload), and the control side: listing and
+setting every stream and output, and hearing about changes.</p>
+<h2 id="what-you-need">What you need<a class="headerlink" href="#what-you-need" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The headers: <code>libraries/ari.h</code> (types, tags, errors), and the
+  <code>proto/</code>, <code>inline/</code> and <code>clib/</code> headers made from <code>sfd/ari_lib.sfd</code>.
+  <code>fd/ari_lib.fd</code> is there for compilers that make their own stubs or
+  pragmas from an fd file (fd2pragma for SAS/C or VBCC).</li>
+<li>With m68k-amigaos-gcc the proto header calls the library inline, so
+  there is no link library.</li>
+<li>A 68020 or better, like ARI itself. Your program may be built for any
+  CPU, but ARI will not be running on a 68000.</li>
+</ul>
+<p>Building the example with m68k-amigaos-gcc:</p>
+<pre><code>m68k-amigaos-gcc -m68020 -O2 -noixemul -I Developer/include \
+    simpleplay.c -o SimplePlay
+</code></pre>
+<p>Open the library like any other. Version 1 is the 1.0 interface;
+version 2 adds <code>AriStartServer()</code> and Ctrl-C breaking a waiting write or
+drain. Opening the library does not need the server to be running.</p>
+<pre><code class="language-c">struct Library *AriBase;
+
+AriBase = OpenLibrary(ARINAME, 2);
+</code></pre>
+<h2 id="playing-a-stream">Playing a stream<a class="headerlink" href="#playing-a-stream" title="Permanent link">&para;</a></h2>
+<p>A stream is your program's sound: one format and rate, a ring buffer in
+the server, and a set of attributes (gain, pan, mute, output, priority)
+that you and the user can change while it plays.</p>
+<pre><code class="language-c">LONG err;
+struct AriStream *s = AriOpenStream(ARIA_Format, ARIFMT_S16_STEREO,
+                                    ARIA_Rate, 22050,
+                                    ARIA_Name, (ULONG)&quot;SimplePlay&quot;,
+                                    ARIA_Error, (ULONG)&amp;err,
+                                    TAG_DONE);
+</code></pre>
+<ul>
+<li><strong>Format and rate</strong> are required: 8 or 16-bit, mono or stereo, signed,
+  interleaved left first, big-endian as the 68k stores them, at any rate
+  from 4,000 to 96,000 Hz. The server converts to each output's rate.</li>
+<li><strong>Name</strong> it. The user sees it in <code>AriCtl LIST</code> and AriMixer, and a
+  gain saved for that name (<code>AriCtl SAVE</code>) is applied when the stream
+  opens, unless you pass <code>ARIA_Gain</code> or <code>ARIA_Mute</code> yourself. Without a
+  name the stream is known by your program's.</li>
+<li><strong>Output</strong>: leave it out for the default output, which is what the
+  user expects. <code>ARIA_Output</code> takes an output's ID.</li>
+<li><strong>Buffering</strong>: <code>ARIA_BufferMs</code> sets the ring's length. The default is
+  two mix passes (about 20 ms), right for a game or a tracker that wants
+  low latency; a file player can ask for 250 ms and ride out slow disks.</li>
+<li>If the server is not running, opening a stream starts it (from
+  <code>C:ARI</code>, waiting up to two seconds), so a process must open it, not a
+  plain task.</li>
+</ul>
+<p><code>AriOpenStream()</code> returns NULL on failure, with the reason in <code>err</code>;
+<code>AriErrorText(err)</code> gives it in English.</p>
+<h3 id="writing">Writing<a class="headerlink" href="#writing" title="Permanent link">&para;</a></h3>
+<p>The simple way is to let the library wait for room:</p>
+<pre><code class="language-c">n = AriWriteStream(s, buf, frames, ARIWF_WAIT);
+</code></pre>
+<p>It returns the frames written, all of them unless Ctrl-C broke the wait
+(then it returns what it took, or <code>-ARIERR_BREAK</code> if nothing), or a
+negative error, <code>-ARIERR_CLOSED</code> if the server closed the stream (when
+forced to quit). A loop of these runs exactly as fast as the server
+plays.</p>
+<p>Without <code>ARIWF_WAIT</code> the call takes what fits and returns at once, 0 if
+the ring is full. Then wait for <code>s-&gt;as_SignalMask</code>, which the server
+signals when the ring falls below its watermark (half the ring unless
+<code>ARIA_WatermarkMs</code> says otherwise), alongside your other signals:</p>
+<pre><code class="language-c">sigs = Wait(s-&gt;as_SignalMask | SIGBREAKF_CTRL_C | window_sigs);
+</code></pre>
+<p>To avoid a copy, <code>AriGetWriteBuffer(s, &amp;ptr, &amp;frames)</code> hands you the
+largest free stretch of the ring itself; fill some or all of it and
+publish it with <code>AriCommitWrite(s, n)</code>. AriPlay works this way, decoding
+straight into the ring.</p>
+<h3 id="ending">Ending<a class="headerlink" href="#ending" title="Permanent link">&para;</a></h3>
+<p><code>AriDrainStream(s, 0)</code> waits until everything you wrote has been heard;
+<code>AriCloseStream(s)</code> then frees the stream. Closing without draining
+stops at once, cutting off whatever was still buffered. With
+<code>ARIDF_NOWAIT</code> the drain only marks the end, and the stream's state
+becomes <code>ARIS_DRAINED</code> once it has played out.</p>
+<p>A stream belongs to the task that opened it: only that task writes to
+it and closes it. If your program exits without closing, the server
+notices the task has gone and closes the stream for you, but close it
+yourself.</p>
+<h3 id="running-dry">Running dry<a class="headerlink" href="#running-dry" title="Permanent link">&para;</a></h3>
+<p>If you stop writing, the stream underruns: it falls silent, its state is
+<code>ARIS_UNDERRUN</code>, and it picks up again when you write. Nothing is padded
+into the ring for you. <code>ARIA_Underruns</code> counts how often it happened.</p>
+<h2 id="asking-about-a-stream">Asking about a stream<a class="headerlink" href="#asking-about-a-stream" title="Permanent link">&para;</a></h2>
+<p>Every stream and output has an ID (<code>s-&gt;as_ID</code> for your stream), and
+attributes read with <code>AriGetAttrs()</code>:</p>
+<pre><code class="language-c">ULONG state, latency;
+
+AriGetAttrs(s-&gt;as_ID, ARIA_State, (ULONG)&amp;state,
+                      ARIA_Latency, (ULONG)&amp;latency,
+                      TAG_DONE);
+</code></pre>
+<ul>
+<li><code>ARIA_State</code>: <code>ARIS_PLAYING</code>; <code>ARIS_SILENCED</code> when its output has lost
+  the hardware (another program took Paula, or the user released it) and
+  the stream plays on unheard; <code>ARIS_DROPPED</code> when overload has silenced
+  it.</li>
+<li><code>ARIA_Latency</code> is the time, in microseconds, from a write now to it
+  being heard. <code>ARIA_Position</code> counts the frames played since the open,
+  for keeping pictures in step with sound.</li>
+<li>String attributes (<code>ARIA_Name</code>, <code>ARIA_Owner</code>, an output's
+  <code>ARIA_Reason</code>) are copied into your buffer, whose size comes before
+  them in the same list as <code>ARIA_BufferLen</code>.</li>
+</ul>
+<p><code>AriSetAttrs()</code> changes what can be changed: gain (Q12, <code>ARI_GAIN_UNITY</code>
+is 4096), pan, mute, priority, output (which moves the stream), a
+stream's <code>ARIA_Name</code> (a player can rename its stream after the track it
+is playing), and on an output its master gain and mute, and
+<code>ARIA_Release</code>. These are the
+user's controls too: a player should set its stream's gain only when its
+own user asks it to.</p>
+<h2 id="hearing-about-changes">Hearing about changes<a class="headerlink" href="#hearing-about-changes" title="Permanent link">&para;</a></h2>
+<p>To be told instead of polling, register a notification:</p>
+<pre><code class="language-c">APTR n = AriAddNotify(ARIN_Task, (ULONG)FindTask(NULL),
+                      ARIN_SignalBit, bit,
+                      ARIN_Events, ARINF_STATE,
+                      ARIN_Types, 1UL &lt;&lt; ARIOT_STREAM,
+                      TAG_DONE);
+</code></pre>
+<p>With a task and a signal bit you are only signalled and re-read what you
+need; with <code>ARIN_Port</code> you get an <code>AriNotifyMessage</code> saying what
+changed, which you must reply. A slow client is never flooded: events
+that come while a message is out are merged into the next one. Remove
+the notification with <code>AriRemNotify()</code> before you free the port or the
+signal. <code>ARINF_QUIT</code> tells you the server is going away.</p>
+<p>AriPlay uses this to say when it is not being heard: it asks for
+<code>ARINF_STATE</code> on streams, and each time compares its stream's state with
+<code>ARIS_SILENCED</code>.</p>
+<h2 id="controlling-the-server">Controlling the server<a class="headerlink" href="#controlling-the-server" title="Permanent link">&para;</a></h2>
+<p>Everything AriCtl and AriMixer do goes through the same calls, so a
+program can do it too. Enumerate objects with <code>AriNextObject()</code>:</p>
+<pre><code class="language-c">ULONG id = 0;
+LONG err;
+
+while ((id = AriNextObject(ARIOT_OUTPUT, id, &amp;err)))
+    ...;
+if (err)
+    ... /* the server is not running, or another error */
+</code></pre>
+<p>Enumeration is by ID, so it survives objects coming and going between
+calls. An output that could not be opened is still listed, in
+<code>ARIS_FAILED</code> or <code>ARIS_REFUSED</code>, with its <code>ARIA_Reason</code>. Only opening a
+stream, or <code>AriStartServer()</code>, starts the server; the other calls fail
+with <code>ARIERR_NOSERVER</code> if it is not running.</p>
+<h2 id="things-to-get-right">Things to get right<a class="headerlink" href="#things-to-get-right" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Check every error. Writes and drains can fail with <code>ARIERR_CLOSED</code> at
+  any time, if the user forces the server to quit.</li>
+<li>Don't keep the stream's ring or <code>struct AriStream</code> after closing it.</li>
+<li>Don't write to a stream from a task other than the one that opened
+  it, and don't hand the stream to another task.</li>
+<li>Give the server real time: write in chunks of a mix pass or more,
+  not a few frames at a time.</li>
+<li>Respect the user's settings: don't reset gain, mute or output that the
+  user may have changed in AriMixer.</li>
+</ul>
+<h2 id="compatibility">Compatibility<a class="headerlink" href="#compatibility" title="Permanent link">&para;</a></h2>
+<p>The library's function offsets, the tags, values and structures in
+<code>libraries/ari.h</code> are frozen from 1.0; later versions only add. A
+program built for version 1 runs on every later library. Ask for the
+version whose features you use, and check <code>AriBase-&gt;lib_Version</code> if you
+can do without a newer feature. Tags reserved for later releases
+(recording, compressed streams, plugins) are accepted now only with the
+values that mean what 1.0 does anyway; see <code>api.md</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../Troubleshooting-and-FAQ/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Troubleshooting and FAQ">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Troubleshooting and FAQ
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../Building-from-Source/" class="md-footer__link md-footer__link--next" aria-label="Next: Building from Source">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Building from Source
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      ARI, an audio server for AmigaOS 3.x. Mozilla Public License 2.0.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.footer", "content.action.edit", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,1379 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The Audio Routing Interface, an audio server for AmigaOS 3.x">
+      
+      
+      
+        <link rel="canonical" href="https://sidick.github.io/ari/v0.9.0/Settings-Reference/">
+      
+      
+        <link rel="prev" href="../AriMixer/">
+      
+      
+        <link rel="next" href="../Sharing-Paula/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Settings Reference - ARI</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#settings-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="ARI" class="md-header__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ARI
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Settings Reference
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="ARI" class="md-nav__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ARI
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting going
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting going
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Getting-Started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using ARI
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using ARI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AHI-Programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AHI Programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Shell-Commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AriMixer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AriMixer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings Reference
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#starting-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting points
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Streams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Units
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-changes-apply-at-once" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which changes apply at once
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Sharing-Paula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sharing Paula
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Troubleshooting-and-FAQ/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting and FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Developer-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Building-from-Source/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building from Source
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#starting-points" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting points
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Streams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Units
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#which-changes-apply-at-once" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which changes apply at once
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/sidick/ari/edit/main/userdocs/Settings-Reference.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="settings-reference">Settings Reference<a class="headerlink" href="#settings-reference" title="Permanent link">&para;</a></h1>
+<p>ARI keeps three text files in <code>ENV:ARI/</code>, with their permanent copies in
+<code>ENVARC:ARI/</code>:</p>
+<ul>
+<li><code>Settings</code>, the server's own settings: which outputs to open, at what
+  rate, and how Paula is used.</li>
+<li><code>Streams</code>, settings remembered per stream name: gain and mute.</li>
+<li><code>Units</code>, for ARI's <code>ahi.device</code>: what each AHI unit plays as and where.</li>
+</ul>
+<p>Edit them with any text editor. The server reads <code>ENV:ARI/</code>, so edit
+there (or copy your <code>ENVARC:</code> copy to <code>ENV:</code> afterwards); <code>ENVARC:</code> is
+what survives a reboot. The server creates the <code>ENV:ARI</code> drawer if it is
+missing.</p>
+<p>Both files have one entry per line. Words are separated by blanks or by
+<code>=</code>, so <code>RATE 22050</code> and <code>RATE=22050</code> are the same. A word in double
+quotes may contain either. <code>#</code> starts a comment, to the end of the line.
+A line the server cannot read is skipped; the rest of the file is still
+used. Only the first bad line is reported (<code>ARI: ENV:ARI/Settings line
+N: ...; the line is ignored</code>), so after fixing it, check the server's
+output again. Only the first 4,096 bytes of a file are read; a longer
+file is reported (<code>only the first 4096 bytes are read</code>).</p>
+<h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
+<p>Each line is one of the server's keywords and a value, the same keywords
+as on its command line, with two differences: <code>DITHER</code> and <code>RATESNAP</code> are
+switches on the command line but take <code>YES</code> or <code>NO</code> in the file, and <code>FILE</code> is a
+command-line keyword only; in the file, name the file output's file
+after a colon, <code>OUTPUT file:path</code>. Anything given on the command line
+overrides the file.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OUTPUT spec</code></td>
+<td><code>paula</code></td>
+<td>An output to open; one line per output</td>
+</tr>
+<tr>
+<td><code>RATE hz</code></td>
+<td><code>22050</code></td>
+<td>The mixing rate, 4000 to 96000</td>
+</tr>
+<tr>
+<td><code>QUANTUM ms</code></td>
+<td><code>10</code> or <code>20</code></td>
+<td>How much sound is mixed per pass: 2 to 100 ms for Paula and cards (default 10), 2 to 200 for the null and file outputs (default 20)</td>
+</tr>
+<tr>
+<td><code>HOLD s</code></td>
+<td><code>3</code></td>
+<td>Seconds idle before the hardware is freed, 0 to 3600</td>
+</tr>
+<tr>
+<td><code>MODE 14</code> or <code>8</code></td>
+<td><code>14</code></td>
+<td>Paula's mode</td>
+</tr>
+<tr>
+<td><code>AHEAD n</code></td>
+<td><code>2</code></td>
+<td>Paula blocks mixed ahead, 1 to 7</td>
+</tr>
+<tr>
+<td><code>PRECEDENCE n</code></td>
+<td><code>-90</code></td>
+<td>ARI's <code>audio.device</code> precedence, -128 to 127</td>
+</tr>
+<tr>
+<td><code>DITHER YES</code> or <code>NO</code></td>
+<td><code>NO</code></td>
+<td>Dither Paula's 8-bit output</td>
+</tr>
+<tr>
+<td><code>RATESNAP YES</code> or <code>NO</code></td>
+<td><code>NO</code></td>
+<td>Play a stream within 0.2% of an output's rate at exactly that rate (see below)</td>
+</tr>
+<tr>
+<td><code>DEBUG path</code>, <code>YES</code> or <code>NO</code></td>
+<td>off</td>
+<td>The event log, for bug reports: a file to write it to (at most 63 characters), <code>YES</code> for <code>T:ARI.log</code>, <code>NO</code> for none (see below)</td>
+</tr>
+</tbody>
+</table>
+<p><code>RATESNAP</code> exists because Paula cannot make exactly 22,050 Hz: its period
+rounds to 22,030 Hz, so a stream at 22,050 Hz is resampled, which costs
+about three times as much as playing it as it is. With <code>RATESNAP YES</code> a
+stream whose rate is within 0.2% of its output's plays at the output's
+rate, with no resampling: it is 0.09% slow on Paula (under 2 cents, below
+what anyone hears), and much cheaper on a slow machine. It is the same
+choice as AHI's <code>AHIpaulaFakeMixFreq</code>. Off, every rate is exact.</p>
+<p><code>DEBUG</code> is the event log described under
+<a href="../Troubleshooting-and-FAQ/#reporting-a-problem">Reporting a problem</a>.
+It is normally switched on with the environment variable <code>ARIDEBUG</code>
+instead; <code>DEBUG</code> here, or on the server's command line, wins over the
+variable, so <code>DEBUG NO</code> keeps the log off whatever the variable says.
+Off by default. The file is capped at 256 KB with one older copy kept
+(<code>.old</code>).</p>
+<p><code>OUTPUT</code> lines are taken in order and the first is the default output;
+up to eight. The output specs are those described in
+<a href="../Outputs/">Outputs</a>: <code>paula</code>, <code>null</code>, <code>file:path</code>, <code>ahi:MODEID</code> or
+<code>ahi:MODEID,RATE</code>.</p>
+<h3 id="starting-points">Starting points<a class="headerlink" href="#starting-points" title="Permanent link">&para;</a></h3>
+<p>Settings to start from, by machine. They come from the figures measured
+on the test machines under emulation (<code>docs/phase0/verdict.md</code>,
+<code>docs/phase2.md</code> to <code>docs/phase4.md</code>); treat them as starting points and
+adjust by what you hear and what <code>AriCtl</code>'s list reports.</p>
+<table>
+<thead>
+<tr>
+<th>Machine</th>
+<th>Settings, and why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>68030 on Paula</td>
+<td><code>OUTPUT paula</code>, <code>RATE 22050</code>, <code>MODE 14</code>, <code>QUANTUM 10</code>, <code>AHEAD 2</code>: the defaults. One 16-bit stereo stream costs about a third of a 68030/50, two about 60%. Raise <code>AHEAD</code> to 4 if sound breaks up when programs disable multitasking</td>
+</tr>
+<tr>
+<td>68030 with a card</td>
+<td><code>OUTPUT ahi:MODEID,22050</code>, then <code>OUTPUT paula</code>. At 44.1 kHz one stream takes more than half of a 68030/50; at 22,050 Hz the card costs what Paula does. Choose ARI's plain 16-bit modes in AHI prefs, at 22,050 Hz</td>
+</tr>
+<tr>
+<td>68060 with a card</td>
+<td><code>OUTPUT ahi:MODEID,44100</code>, then <code>OUTPUT paula</code>. Players through <code>ari.audio</code> take about a third of a 68060/50 at 44.1 kHz, AmigaAMP about three quarters; AHI's HiFi modes are affordable</td>
+</tr>
+</tbody>
+</table>
+<p>The installer's default file plays through Paula and has every other
+setting commented out. A <code>Settings</code> file for a Toccata at 44.1 kHz as
+the default output, with Paula as a second output in 8-bit mode:</p>
+<pre><code># ARI settings. The first OUTPUT is the default.
+OUTPUT ahi:0x000A0003,44100
+OUTPUT paula
+RATE 22050
+MODE 8
+DITHER YES
+HOLD 5
+</code></pre>
+<p><code>QUANTUM</code> is the length of each mixing pass in milliseconds, and so of
+each Paula block: 10 ms gives about 35 ms from a program's write to
+Paula's output. Longer passes cost less CPU and more delay. <code>AHEAD</code> is
+how many Paula blocks are mixed in advance: more rides out longer pauses
+in multitasking, at the cost of delay. Leave both alone unless sound
+breaks up; see
+<a href="../Troubleshooting-and-FAQ/#sound-breaks-up-on-paula">Troubleshooting and FAQ</a>.</p>
+<p><code>PRECEDENCE</code> is ARI's priority when it asks <code>audio.device</code> for Paula's
+channels: a program asking at a higher precedence takes Paula from ARI.
+The default, -90, lets almost any program take it. See
+<a href="../Sharing-Paula/">Sharing Paula</a>.</p>
+<h2 id="streams">Streams<a class="headerlink" href="#streams" title="Permanent link">&para;</a></h2>
+<p>Each line is a stream name in double quotes, then <code>GAIN</code> and/or <code>MUTE</code>:</p>
+<pre><code># ARI: settings kept per stream name
+&quot;AmigaAMP&quot; GAIN=80 MUTE=NO
+&quot;HippoPlayer&quot; GAIN=-6dB
+&quot;AHI device unit&quot; MUTE=YES
+</code></pre>
+<p>When a stream of that name opens, it starts with that gain and mute,
+unless the program asked for a gain or mute of its own. A stream with no
+name is matched by its owner's name. Names match ignoring case, by the
+first 31 characters. Gains are written as a percentage (<code>80</code>, <code>80%</code>,
+<code>50.5</code>) or in decibels (<code>-6dB</code>, <code>+3.5dB</code>), as for <code>AriCtl</code>; <code>MUTE</code> is
+<code>YES</code> or <code>NO</code>. Up to 32 streams.</p>
+<p><code>AriCtl SAVE</code> and <code>USE</code>, and the mixer's Settings menu, write this file
+for you. Written by them, it starts with the comment line shown above
+and keeps nothing else: your own comments are lost.</p>
+<h2 id="units">Units<a class="headerlink" href="#units" title="Permanent link">&para;</a></h2>
+<p>ARI's <code>ahi.device</code> has the four units AHI programs open (0 to 3), and a
+low-level interface (what programs that mix their own sounds use). Each
+line names one and says how it plays:</p>
+<pre><code># ARI: ahi.device's units
+UNIT 0 MODE=00480003 RATE=44100
+UNIT 1 CHANNELS=2 OUTPUT=paula
+UNIT LOWLEVEL MODE=00480001 RATE=22050
+</code></pre>
+<ul>
+<li><code>MODE</code>: an audio mode, as AHI's mode requester shows it (a hexadecimal
+  ID). ARI offers <code>00480001</code> (16 bit stereo++), <code>00480002</code> (16 bit mono),
+  <code>00480003</code> (HiFi 16 bit stereo++) and <code>00480004</code> (HiFi 16 bit mono). The
+  HiFi modes interpolate when a sound is played at a different rate from
+  the unit's and cost more CPU; the others play the nearest sample. The
+  default is <code>00480001</code>.</li>
+<li><code>RATE</code>: the unit's rate in Hz, 8000 to 48000; the nearest of 8000,
+  11025, 16000, 22050, 32000, 44100 and 48000 is used. The default is
+  22050.</li>
+<li><code>CHANNELS</code>: 1 to 32. AHI plays a unit's writes at one over its number of
+  channels, so that several of them cannot overload; ARI does the same,
+  and 4 is AHI's own default. Units only.</li>
+<li><code>OUTPUT</code>: the name of an output as <code>AriCtl LIST</code> shows it. The unit's
+  streams play on that output; without it, on the default. A name that
+  matches no output means the default output.</li>
+</ul>
+<p><code>UNIT LOWLEVEL</code> gives what a program gets when it asks for AHI's default
+mode (<code>AHI_DEFAULT_ID</code>) or default rate (<code>AHI_DEFAULT_FREQ</code>), and the
+output for all programs that use the low-level interface. A program that
+asks for a particular mode or rate gets it.</p>
+<p>The file is read each time a unit is opened or a program allocates audio,
+so a change applies to the next one. Programs already playing keep what
+they started with.</p>
+<h2 id="which-changes-apply-at-once">Which changes apply at once<a class="headerlink" href="#which-changes-apply-at-once" title="Permanent link">&para;</a></h2>
+<p>The server watches both files and reads them again when they change:</p>
+<ul>
+<li><code>Units</code> is read by <code>ahi.device</code> itself, each time a unit is opened or
+  a program allocates audio, not by the server.</li>
+<li><code>Streams</code> applies to streams opened from then on. Streams already
+  playing keep their settings.</li>
+<li><code>HOLD</code>, <code>DITHER</code>, <code>RATESNAP</code> and <code>DEBUG</code> apply at once, unless they were given on the
+  server's command line, which always wins.</li>
+<li><code>OUTPUT</code>, <code>RATE</code>, <code>QUANTUM</code>, <code>MODE</code>, <code>AHEAD</code> and <code>PRECEDENCE</code> shape
+  the outputs, which are opened once. They apply at the next start; the
+  server prints <code>outputs, RATE, QUANTUM, MODE, AHEAD and PRECEDENCE
+  change at the next start</code> when they change. Quit and restart the
+  server for them to take effect.</li>
+</ul>
+<p>A file that is missing or empty at the moment it changes (an editor or
+<code>AriCtl SAVE</code> rewriting it) is left as it was for a second and then read
+again, so nothing flips off and on while it is written; a file that is
+still empty or missing then counts as empty, so deleting a line, or the
+file, does take effect, a second late.</p>
+<p>Remember that the server watches <code>ENV:ARI/</code>, not <code>ENVARC:ARI/</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../AriMixer/" class="md-footer__link md-footer__link--prev" aria-label="Previous: AriMixer">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                AriMixer
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../Sharing-Paula/" class="md-footer__link md-footer__link--next" aria-label="Next: Sharing Paula">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Sharing Paula
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      ARI, an audio server for AmigaOS 3.x. Mozilla Public License 2.0.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.footer", "content.action.edit", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

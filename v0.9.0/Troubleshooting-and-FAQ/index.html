@@ -1,0 +1,1732 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The Audio Routing Interface, an audio server for AmigaOS 3.x">
+      
+      
+      
+        <link rel="canonical" href="https://sidick.github.io/ari/v0.9.0/Troubleshooting-and-FAQ/">
+      
+      
+        <link rel="prev" href="../Sharing-Paula/">
+      
+      
+        <link rel="next" href="../Developer-Guide/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Troubleshooting and FAQ - ARI</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#troubleshooting-and-faq" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="ARI" class="md-header__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ARI
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Troubleshooting and FAQ
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="ARI" class="md-nav__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ARI
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting going
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting going
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Getting-Started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using ARI
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using ARI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AHI-Programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AHI Programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Shell-Commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AriMixer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AriMixer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Settings-Reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Sharing-Paula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sharing Paula
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting and FAQ
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting and FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reporting-a-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reporting a problem
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nothing-is-heard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nothing is heard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-server-will-not-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The server will not start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-output-failed-or-was-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An output failed or was refused
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#messages-from-the-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Messages from the tools
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ahi-programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AHI programs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sound-breaks-up-on-paula" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sound breaks up on Paula
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-settings-file-does-not-take-effect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The settings file does not take effect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slow-machines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slow machines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#overload-and-priorities" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overload and priorities
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#faq" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FAQ
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Developer-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Building-from-Source/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building from Source
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reporting-a-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reporting a problem
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#nothing-is-heard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Nothing is heard
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-server-will-not-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The server will not start
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-output-failed-or-was-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        An output failed or was refused
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#messages-from-the-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Messages from the tools
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ahi-programs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AHI programs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sound-breaks-up-on-paula" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sound breaks up on Paula
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-settings-file-does-not-take-effect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The settings file does not take effect
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slow-machines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slow machines
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#overload-and-priorities" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overload and priorities
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#faq" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FAQ
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/sidick/ari/edit/main/userdocs/Troubleshooting-and-FAQ.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="troubleshooting-and-faq">Troubleshooting and FAQ<a class="headerlink" href="#troubleshooting-and-faq" title="Permanent link">&para;</a></h1>
+<h2 id="reporting-a-problem">Reporting a problem<a class="headerlink" href="#reporting-a-problem" title="Permanent link">&para;</a></h2>
+<p>Two things make a bug report useful. First, the report <code>AriCtl</code> writes:</p>
+<pre><code>AriCtl REPORT
+</code></pre>
+<p>It prints one block of text: the ARI version, the OS and CPU, free
+memory, how long the server has run and how much of its stack it has
+used at most, the settings in <code>ENV:ARI/</code>, every output and stream the
+server has with its counters (underruns, missed buffers, passes and how
+much of the time went on mixing), and the versions of what is installed
+(<code>C:ARI</code>, <code>ari.library</code>, <code>ahi.device</code>, <code>ari.audio</code> and the AHI drivers in
+<code>DEVS:AHI</code>). Run it while the problem is happening, if you can, and
+paste the whole block into the report. <code>AriCtl REPORT &gt;RAM:report.txt</code>
+puts it in a file. It costs nothing to run and needs nothing switched on.</p>
+<p>Second, if asked for one (or if the problem is hard to describe), an
+event log. It is off by default. To turn it on, set the environment
+variable <code>ARIDEBUG</code> and start the server again:</p>
+<pre><code>SetEnv ARIDEBUG 1
+AriCtl QUIT
+AriCtl START
+</code></pre>
+<p>Then reproduce the problem, and attach <code>T:ARI.log</code>. <code>1</code> means the
+default file <code>T:ARI.log</code>; give a path instead (<code>SetEnv ARIDEBUG
+Work:ari.log</code>, at most 63 characters; a path without a device or
+assign is taken from the directory the server was started in, which is
+<code>SYS:</code> when it was started on demand) to log elsewhere. <code>SetEnv ARIDEBUG
+NO</code>, or <code>UnSetEnv ARIDEBUG</code>, and a server restart turn it off again. The
+server also takes <code>DEBUG</code> on its command line (<code>ARI DEBUG=Work:ari.log</code>)
+and in <code>ENV:ARI/Settings</code> (<code>DEBUG YES</code>), which win over the variable, so
+<code>DEBUG NO</code> there keeps the log off whatever the variable says; see the
+<a href="../Settings-Reference/#settings">Settings Reference</a>. The server's
+choice is the one switch: <code>AriCtl REPORT</code> shows it as <code>event log on,
+T:ARI.log</code> or <code>event log off</code>, and ARI's <code>ahi.device</code> logs exactly when
+the server does. <code>T:</code> is in RAM on most systems, so the log is gone after
+a reboot; copy it first.</p>
+<p>The log records what the server does, each line stamped with the
+seconds since it started: its start with the settings in force, outputs
+opening or failing with the reason, Paula or a card taken, freed and
+retaken, streams opening and closing with their name, owner, format and
+rate, every state change (playing, underrun, drained, dropped,
+silenced), overload steps, errors returned to programs, priority
+changes, and every five seconds a line of mixing time per output. While
+the log is on, ARI's <code>ahi.device</code> adds a line, marked <code>ahi.device:</code>, for
+each unit opened or audio allocated and each error it hands an AHI
+program, on the same clock. No sound data is ever written, only these
+events; stream and program names are in the log, so look it over before
+you send it if that matters to you.</p>
+<p>The lines are collected in memory and written by a small process of the
+server's own (<code>ARI log</code>, below every other program in priority), in
+whole lines, never by the mixing task itself; if that process cannot
+keep up, lines are dropped and the next one says how many. The file is
+capped at 256 KB: when it fills, it is moved to <code>T:ARI.log.old</code> and a
+new one started, so the last quarter megabyte is always there. Logging
+costs the server a little when something happens and nothing in
+between; still, turn it off when you are done.</p>
+<h2 id="nothing-is-heard">Nothing is heard<a class="headerlink" href="#nothing-is-heard" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Is the server running? <code>AriCtl</code> lists outputs if it is, and says
+  <code>the ARI server is not running</code> if not. <code>AriCtl START</code> starts it; if
+  that fails, see The server will not start, below.</li>
+<li>Is the output <code>active</code>? <code>standby</code> is normal while idle. <code>taken</code> means
+  another program has the hardware; wait for it to finish, or stop it.
+  <code>released</code> means you released it: <code>AriCtl RESUME</code>.</li>
+<li>Is the stream <code>playing</code>? <code>silenced</code> goes with a taken or released
+  output. <code>dropped</code> means overload; see
+  <a href="#overload-and-priorities">Overload and priorities</a>. <code>underrun</code> means
+  the program is not keeping up.</li>
+<li>Is anything muted or turned down? The list shows <code>muted</code> and the gain
+  of every stream and output. Remember that saved settings in
+  <code>ENV:ARI/Streams</code> apply to new streams by name.</li>
+<li>Is the stream on the output you expect? With several outputs, a stream
+  may be playing on a card that is not connected to your speakers. Move
+  it with <code>AriCtl ... OUTPUT=</code>.</li>
+<li>For an AHI program: is the unit it uses set to an ARI mode in AHI
+  prefs, and saved? Low-level programs use the Music unit.</li>
+</ul>
+<h2 id="the-server-will-not-start">The server will not start<a class="headerlink" href="#the-server-will-not-start" title="Permanent link">&para;</a></h2>
+<p>Start it from a Shell to see why: <code>ARI</code> (without <code>Run</code>). Messages begin
+with <code>ARI:</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>already running</code></td>
+<td>There is a server; use it, or <code>AriCtl QUIT</code></td>
+</tr>
+<tr>
+<td><code>no output could be opened</code></td>
+<td>Every <code>OUTPUT</code> failed; the reasons are printed above it</td>
+</tr>
+<tr>
+<td><code>... output ...: failed: ...</code></td>
+<td>That output could not open; the server runs on if another did</td>
+</tr>
+<tr>
+<td><code>... output ...: refused: ...</code></td>
+<td>That output cannot be used as asked</td>
+</tr>
+<tr>
+<td><code>cannot open utility.library or timer.device</code></td>
+<td>A system problem: very low memory, or a damaged installation</td>
+</tr>
+<tr>
+<td><code>HOLD must be 0-3600 s</code></td>
+<td>Fix the value</td>
+</tr>
+<tr>
+<td><code>ENV:ARI/Settings line N: ...; the line is ignored</code></td>
+<td>That line is skipped; fix it. Only the first bad line is reported, but every bad line is skipped</td>
+</tr>
+<tr>
+<td><code>...: only the first 4096 bytes are read</code></td>
+<td><code>ENV:ARI/Settings</code> (or <code>Streams</code>) is longer than 4,096 bytes; the rest is ignored. Shorten it</td>
+</tr>
+</tbody>
+</table>
+<p>A program that starts the server on demand sees none of this; it only
+finds no server after two seconds. <code>C:ARI</code> missing, or a <code>Settings</code> file
+whose outputs all fail, are the usual causes.</p>
+<h2 id="an-output-failed-or-was-refused">An output failed or was refused<a class="headerlink" href="#an-output-failed-or-was-refused" title="Permanent link">&para;</a></h2>
+<p>The reason is in <code>AriCtl</code>'s list and in the mixer. The common ones:</p>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unknown output (paula, null, file, ahi:MODEID)</code></td>
+<td>The <code>OUTPUT</code> word is misspelt</td>
+</tr>
+<tr>
+<td><code>there is only one Paula</code></td>
+<td><code>OUTPUT=paula</code> was given twice</td>
+</tr>
+<tr>
+<td><code>cannot open audio.device</code></td>
+<td>A system problem</td>
+</tr>
+<tr>
+<td><code>no FILE given</code></td>
+<td>The file output needs a file name</td>
+</tr>
+<tr>
+<td><code>cannot write ... (error n)</code></td>
+<td>The file output cannot create its file: check the path</td>
+</tr>
+<tr>
+<td><code>no audio mode ID (ahi:MODEID[,RATE])</code></td>
+<td><code>ahi:</code> needs a mode ID</td>
+</tr>
+<tr>
+<td><code>bad audio mode ID ...</code></td>
+<td>Not hex; write it as AHI prefs shows it</td>
+</tr>
+<tr>
+<td><code>no audio mode 0x... in DEVS:AudioModes</code></td>
+<td>No mode file has that ID: is the card's driver installed?</td>
+</tr>
+<tr>
+<td><code>mode 0x... is mono: use a stereo mode</code></td>
+<td>Pick the stereo mode</td>
+</tr>
+<tr>
+<td><code>mode 0x... is AHI's own or ARI's: not hosted</code></td>
+<td><code>device.audio</code> and <code>ari.audio</code> cannot be hosted</td>
+</tr>
+<tr>
+<td><code>cannot open DEVS:AHI/....audio</code></td>
+<td>The driver file is missing</td>
+</tr>
+<tr>
+<td><code>the card is in use, or missing</code></td>
+<td>On a failed output: an AHI program had the card when the server started, or the card is not in the machine. The output stays failed; start ARI while no AHI program uses the card, or restart it afterwards. On a <code>taken</code> output: an AHI program has the card now; ARI asks again once a second</td>
+</tr>
+<tr>
+<td><code>the card mixes in hardware: not hostable</code></td>
+<td>Choose a mode where the host mixes (a <code>Stereo++</code> mode on the ZZ9000AX)</td>
+</tr>
+<tr>
+<td><code>the driver takes no 16-bit stereo: not hostable</code></td>
+<td>That driver cannot be hosted</td>
+</tr>
+<tr>
+<td><code>the driver gave no buffer size</code></td>
+<td>That driver cannot be hosted</td>
+</tr>
+<tr>
+<td><code>cannot start the driver's task</code></td>
+<td>Very low memory</td>
+</tr>
+<tr>
+<td><code>MODE must be 8 or 14</code></td>
+<td>Fix the setting</td>
+</tr>
+<tr>
+<td><code>AHEAD must be 1-7 blocks</code></td>
+<td>Fix the setting</td>
+</tr>
+<tr>
+<td><code>rate out of range</code></td>
+<td><code>RATE</code> is 4000 to 96000</td>
+</tr>
+<tr>
+<td><code>quantum out of range</code></td>
+<td><code>QUANTUM</code> is 2 to 100 ms for Paula and cards, 2 to 200 for null and file</td>
+</tr>
+<tr>
+<td><code>too many outputs</code></td>
+<td>More than eight <code>OUTPUT</code>s</td>
+</tr>
+</tbody>
+</table>
+<p>A refused or failed output stays in the list so you can read the reason.
+Streams cannot be sent to it. Fix the setting and restart the server.</p>
+<h2 id="messages-from-the-tools">Messages from the tools<a class="headerlink" href="#messages-from-the-tools" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AriCtl: cannot open ari.library 2</code></td>
+<td><code>LIBS:ari.library</code> is missing or too old: reinstall</td>
+</tr>
+<tr>
+<td><code>AriPlay: cannot open ari.library</code></td>
+<td>The same, from <code>AriPlay</code></td>
+</tr>
+<tr>
+<td><code>ari.library 2 or later is missing: install ARI.</code></td>
+<td>The same, from <code>AriMixer</code></td>
+</tr>
+<tr>
+<td><code>the ARI server is not running</code></td>
+<td>Start it: <code>AriCtl START</code></td>
+</tr>
+<tr>
+<td><code>no stream or output named "..."</code></td>
+<td>Check the name in the list; a card output's name has spaces, so quote it, or use <code>ID=</code></td>
+</tr>
+<tr>
+<td><code>streams are open (QUIT FORCE quits anyway)</code></td>
+<td>Programs are still playing</td>
+</tr>
+<tr>
+<td><code>OUTPUT: no output "..."</code></td>
+<td>No output has that name or ID; check the list</td>
+</tr>
+<tr>
+<td><code>OUTPUT: output n is failed</code></td>
+<td>You cannot move a stream to a failed or refused output</td>
+</tr>
+<tr>
+<td><code>GAIN, MUTE, PAN and OUTPUT need a NAME or ID</code></td>
+<td>Say which stream or output to set (<code>MASTER</code> alone acts on the default output)</td>
+</tr>
+<tr>
+<td><code>SET needs GAIN, MUTE, PAN, OUTPUT or MASTER</code></td>
+<td><code>SET</code> alone does nothing; give a setting</td>
+</tr>
+<tr>
+<td><code>SAVE and USE keep stream settings; ...</code></td>
+<td>You named an output. An output's gain is not saved; set it in <code>ENV:ARI/Settings</code>, as the rest of the message says</td>
+</tr>
+<tr>
+<td><code>ENV:ARI/Streams line N: ...; the file is left alone</code></td>
+<td>Fix the file by hand, or delete it</td>
+</tr>
+<tr>
+<td><code>... is longer than 4095 bytes; it is left alone</code></td>
+<td><code>ENV:ARI/Streams</code> or <code>ENVARC:ARI/Streams</code> is too long for <code>AriCtl</code> to rewrite; shorten it by hand, or delete it</td>
+</tr>
+<tr>
+<td><code>no named streams to keep</code></td>
+<td>Nothing to save: the streams have no names</td>
+</tr>
+<tr>
+<td><code>not a WAV, 8SVX or AIFF file</code></td>
+<td><code>AriPlay</code> plays only those</td>
+</tr>
+<tr>
+<td><code>a format AriPlay does not play</code></td>
+<td>Compressed, or more than two channels, or more than 16 bits</td>
+</tr>
+<tr>
+<td><code>read error or file cut short</code></td>
+<td><code>AriPlay</code> could not read the file's headers: the file is damaged or truncated, or the disk gave an error</td>
+</tr>
+<tr>
+<td><code>AriPlay: not heard: ...</code></td>
+<td>The output lost its hardware; the reason follows</td>
+</tr>
+<tr>
+<td><code>window.class 44 or later is missing.</code></td>
+<td><code>AriMixer</code> needs ReAction: OS 3.2, or 3.5/3.9</td>
+</tr>
+<tr>
+<td><code>"..." is not a hotkey.</code></td>
+<td>Check the <code>CX_POPKEY</code> or <code>RELEASEKEY</code> tool type</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ahi-programs">AHI programs<a class="headerlink" href="#ahi-programs" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The program says it cannot open or allocate audio.</strong> With an ARI
+  mode selected, this means the server could not be started: run <code>ARI</code>
+  from a Shell to see why. It also happens when the unit's mode is gone,
+  for instance an ARI mode left selected after ARI was removed.</li>
+<li><strong>The program plays but is not heard.</strong> Check <code>AriCtl</code>'s list: the
+  program's stream should be there, <code>playing</code>, with a non-zero peak. If
+  it is <code>silenced</code>, the output is taken or released. If there is no
+  stream, the unit is not using an ARI mode.</li>
+<li><strong>The sound breaks up.</strong> Look at the stream's underrun count and the
+  output's <code>degraded</code> level. On a 68030, choose the 16-bit mode rather
+  than HiFi and the output's own rate, and run the card at 22,050 Hz.</li>
+<li><strong>An AHI program using a card directly fails.</strong> If ARI hosts the same
+  card and holds it, the program cannot have it. Wait for ARI's hold
+  time, release ARI's output, or route the program through ARI.</li>
+<li><strong>An AHI program fails after ARI was removed.</strong> Its unit in AHI prefs
+  is still on an <code>ARI:</code> mode, which no longer exists. Open AHI prefs,
+  choose a real driver's mode for the unit and save.</li>
+<li><strong>AHI prefs' volume slider does nothing.</strong> That is expected for an ARI
+  mode: set the stream's gain in ARI instead.</li>
+</ul>
+<h2 id="sound-breaks-up-on-paula">Sound breaks up on Paula<a class="headerlink" href="#sound-breaks-up-on-paula" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Something else is taking the CPU: see
+  <a href="#overload-and-priorities">Overload and priorities</a>. Check the underrun
+  counts in the list.</li>
+<li>A program disabled multitasking for longer than ARI had mixed ahead.
+  Raise <code>AHEAD</code> (say 4) in <code>ENV:ARI/Settings</code> and restart the server; see
+  below for how long a pause each setting rides out.</li>
+<li>Another program is writing to Paula directly at the same time. Release
+  Paula while it runs.</li>
+<li>14-bit calibration: if the server printed <code>... is not a calibration
+  table; not used</code>, the file in <code>ENV:CyberSound/SoundDrivers/</code> is
+  damaged; delete it or redo the calibration with AHI's tool.</li>
+</ul>
+<h2 id="the-settings-file-does-not-take-effect">The settings file does not take effect<a class="headerlink" href="#the-settings-file-does-not-take-effect" title="Permanent link">&para;</a></h2>
+<ul>
+<li>You edited <code>ENVARC:ARI/Settings</code>. The server reads <code>ENV:ARI/Settings</code>:
+  copy the file there too, or reboot.</li>
+<li>The setting is one that applies at the next start (<code>OUTPUT</code>, <code>RATE</code>,
+  <code>QUANTUM</code>, <code>MODE</code>, <code>AHEAD</code>, <code>PRECEDENCE</code>). Quit the server and start it
+  again.</li>
+<li>The setting was also given on the server's command line, which wins.</li>
+<li>The line is wrong: the server prints <code>line N: ...; the line is
+  ignored</code> when it reads the file. Start the server from a Shell to see
+  it.</li>
+</ul>
+<h2 id="slow-machines">Slow machines<a class="headerlink" href="#slow-machines" title="Permanent link">&para;</a></h2>
+<p>ARI is built for a 68020 and up. A stock A1200 (68EC020, 14 MHz) plays one
+stream of 22,050 Hz stereo comfortably, and two in about half its CPU with
+<code>RATESNAP YES</code> (see <a href="../Settings-Reference/">Settings Reference</a>); with
+<code>RATESNAP</code> off, Paula's 22,030 Hz means a 22,050 Hz stream is resampled and
+costs about twice as much. Anything faster, even a modest accelerator, has
+plenty to spare. Use <code>RATE 22050</code>, a 20 ms <code>QUANTUM</code> and Paula's 8-bit
+<code>MODE 8</code> on a stock machine; files in the Amiga's own byte order (AIFF) cost
+the player less than WAV.</p>
+<h2 id="overload-and-priorities">Overload and priorities<a class="headerlink" href="#overload-and-priorities" title="Permanent link">&para;</a></h2>
+<p>Mixing takes CPU in proportion to the number of streams, their rates and
+the output's rate. Rough figures on a 68030 at 50 MHz, with Paula in
+14-bit mode at 22,050 Hz: one 16-bit stereo stream costs about a third
+of the CPU, two about 60%. A sound card at 44.1 kHz costs nearly twice
+as much as at 22,050 Hz. An AHI program through <code>ari.audio</code> costs one
+stream plus AHI's own mixer: about 35% for a 16-bit mode, about 50% for
+HiFi. A 68060 has several times the headroom.</p>
+<p>When the server cannot keep up, it degrades rather than letting every
+stream break up. It times each mixing pass against the time its sound
+plays for:</p>
+<ol>
+<li>After three passes in a row taking over 75% of their time, it
+   degrades one level. Level 1 switches resampling from linear to
+   nearest-sample, which is cheaper and rougher.</li>
+<li>Each further level drops one more stream, lowest priority first, and
+   among equal priorities the newest first. A dropped stream is silent
+   and shows <code>dropped</code>; its program keeps running. The highest priority
+   stream is never dropped, so an output never goes silent from overload
+   alone.</li>
+<li>After 100 passes in a row under 40%, it recovers one level.</li>
+</ol>
+<p>You see this as <code>degraded 1</code>, <code>degraded 2</code> and so on after the output in
+<code>AriCtl</code>'s list and in the mixer's output row, and as streams in the
+<code>dropped</code> state. A stream's priority is shown in the list; programs set
+it when they open the stream, and most leave it at 0. There is no user
+control for it in this release.</p>
+<p>To make room: play at 22,050 Hz rather than 44,100; choose ARI's 16-bit
+modes in AHI prefs rather than HiFi, and the output's rate for the AHI
+unit; use Paula's 8-bit mode without dither on a slow machine; run fewer
+programs at once. A longer <code>QUANTUM</code> cuts the per-pass costs a little,
+at the price of delay.</p>
+<p>A program that disables multitasking for a long time, as some do, can
+cause dropouts. ARI mixes in a task, so it copes less well with this than
+AHI's Paula driver, which mixes from an interrupt that multitasking being
+off does not stop. In one set of measurements (a 68030/50, AHI's
+14-bit mode), the default settings rode out about 10 ms with
+multitasking forbidden, <code>AHEAD 4</code> about 20 ms, and AHI more than the
+40 ms tried; a program that holds off multitasking for longer than that,
+while loading say, can make ARI's sound break up where AHI's would not.
+<code>AHEAD</code> is the defence on Paula: raise it, at the cost of delay. A
+program that disables interrupts (not just multitasking) for 20 ms
+breaks up both ARI and AHI, and <code>AHEAD</code> does not help against that.</p>
+<h2 id="faq">FAQ<a class="headerlink" href="#faq" title="Permanent link">&para;</a></h2>
+<p><strong>Does ARI replace AHI?</strong> For playing, it can. ARI has an <code>ahi.device</code>
+of its own, which AHI programs use with no AHI installed; if AHI is
+there, the installer asks whether to use ARI's in its place (AHI's is
+set aside and put back by <code>Deinstall-ARI</code>). Or you keep AHI and
+<code>ari.audio</code> sends its output into ARI. ARI's device does not record, and
+AHI's prefs program and <code>AUDIO:</code> handler are not part of it; see
+<a href="../AHI-Programs/">AHI Programs</a>.</p>
+<p><strong>Do I need AHI at all?</strong> No. AHI programs play through ARI's own
+<code>ahi.device</code>, and native ARI programs such as <code>AriPlay</code> play through
+ARI. To play through a sound card, ARI uses the card's own AHI driver
+file from <code>DEVS:AHI</code>, which comes with the card's software.</p>
+<p><strong>Can a game that writes to Paula directly play while ARI runs?</strong> Yes,
+if ARI is idle (it holds Paula only while something plays and for the
+hold time after), or if you release Paula first. If both play at once
+they collide, as with AHI.</p>
+<p><strong>Why does <code>AriCtl</code> show 22030 Hz for Paula?</strong> That is Paula's true rate
+for a 22,050 Hz request on a PAL machine; its rates are quantised. ARI
+reports what is really played.</p>
+<p><strong>Can one program play on two outputs?</strong> Not in this release. Each
+stream plays on one output; you can move it.</p>
+<p><strong>Can ARI record?</strong> Not in this release. The ARI modes report no
+recording to AHI, and there is no capture.</p>
+<p><strong>A game or demo has no sound, or crackles, while ARI plays.</strong> It
+writes to Paula directly, and so does ARI. Hand Paula over first:
+<code>AriCtl RELEASE</code>, or the mixer's <code>RELEASEKEY</code> hotkey, or its Release
+button. ARI's streams run on unheard. When the game is over, <code>AriCtl
+RESUME</code> (or the hotkey again) takes Paula back. See
+<a href="../Sharing-Paula/#release-and-resume">Sharing Paula</a>.</p>
+<p><strong>The sound is late.</strong> Three things add up. <code>QUANTUM</code> is how much sound
+each mixing pass makes; with the default 10 ms and <code>AHEAD 2</code>, a native
+stream is heard about 35 ms after it is written on Paula (measured on a
+68030/50 under emulation, <code>docs/phase0/verdict.md</code>), and 33 to 37 ms on
+a Toccata at 44.1 kHz (<code>docs/phase4.md</code>). <code>AHEAD</code> adds one Paula block
+per step. A program's own buffer comes on top: <code>AriPlay</code> asks for 250 ms,
+which is why its latency shows about 260 ms, and an AHI program adds
+AHI's buffering, about 57 to 67 ms in all for a low-level AHI program on
+the Toccata, more for a device unit, which adds AHI's own 20 ms passes.
+Lower <code>QUANTUM</code> or <code>AHEAD</code> only if sound never breaks up; the figures
+are from the test machines and yours will differ.</p>
+<p><strong>How much memory does the server use?</strong> Little. The program is about
+100 KB on disk (plus 16 KB while the event log is on). Running, it has the mixing rings for each output (a few
+kilobytes of chip RAM for Paula) and a ring for each open stream, freed
+when the stream closes. With a 14-bit calibration file it also builds
+one 128 KB table, or two when the two sides differ, so up to 256 KB,
+taken from fast RAM when there is any.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../Sharing-Paula/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Sharing Paula">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Sharing Paula
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../Developer-Guide/" class="md-footer__link md-footer__link--next" aria-label="Next: Developer Guide">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Developer Guide
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      ARI, an audio server for AmigaOS 3.x. Mozilla Public License 2.0.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.footer", "content.action.edit", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

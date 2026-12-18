@@ -1,0 +1,1461 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="The Audio Routing Interface, an audio server for AmigaOS 3.x">
+      
+      
+      
+        <link rel="canonical" href="https://sidick.github.io/ari/v0.9.0/Installation/">
+      
+      
+        <link rel="prev" href="..">
+      
+      
+        <link rel="next" href="../Getting-Started/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Installation - ARI</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#installation" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="ARI" class="md-header__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ARI
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Installation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="ARI" class="md-nav__button md-logo" aria-label="ARI" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    ARI
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/sidick/ari" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sidick/ari
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting going
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting going
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-with-the-installer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing with the installer
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Installing with the installer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ahi-programs-aris-own-device-or-ahis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AHI programs: ARI's own device, or AHI's
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ratesnap-22050-hz-without-resampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RATESNAP: 22,050 Hz without resampling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#starting-the-server-at-boot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting the server at boot
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#uninstalling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Uninstalling
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Getting-Started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using ARI
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using ARI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AHI-Programs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AHI Programs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Shell-Commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell Commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AriMixer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AriMixer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Settings-Reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Settings Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Sharing-Paula/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sharing Paula
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Help
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Help
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Troubleshooting-and-FAQ/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting and FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Developer-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Building-from-Source/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building from Source
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-with-the-installer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing with the installer
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Installing with the installer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ahi-programs-aris-own-device-or-ahis" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AHI programs: ARI's own device, or AHI's
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ratesnap-22050-hz-without-resampling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RATESNAP: 22,050 Hz without resampling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#starting-the-server-at-boot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting the server at boot
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing by hand
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#uninstalling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Uninstalling
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/sidick/ari/edit/main/userdocs/Installation.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
+<p>The archive extracts to a drawer called <code>ARI</code>. In it are the installer
+(<code>Install-ARI</code> and <code>Deinstall-ARI</code>), the guide (<code>ARI.guide</code>, this
+documentation in AmigaGuide form, for MultiView), <code>ARI.readme</code>,
+<code>LICENSE</code>, the files themselves in <code>C</code>, <code>Libs</code>, <code>Tools</code>, <code>Devs</code> and
+<code>Prefs</code>, and a <code>Developer</code> drawer for programmers.</p>
+<h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
+<ul>
+<li>A 68020 or better. The installer refuses a 68000 or 68010.</li>
+<li>AmigaOS 3.0 or later. The installer refuses anything older.</li>
+<li>For <code>AriMixer</code>, the ReAction classes: OS 3.2, or OS 3.5 or 3.9. The
+  rest of ARI works on 3.0 and 3.1.</li>
+<li>Not AHI: ARI has an <code>ahi.device</code> of its own, so AHI programs play
+  through ARI with no AHI installed. To play through a sound card, ARI
+  drives the card through the card's own AHI driver in <code>DEVS:AHI</code>, so
+  that driver and its support libraries must be installed, as for AHI.</li>
+</ul>
+<h2 id="installing-with-the-installer">Installing with the installer<a class="headerlink" href="#installing-with-the-installer" title="Permanent link">&para;</a></h2>
+<p>Double-click <code>Install-ARI</code>. It is a script for Commodore's Installer
+(<code>C:Installer</code>, or <code>SYS:System/Installer</code> on OS 3.2), which must be on
+your system.</p>
+<p>The icon starts the Installer at the Novice level, so a double-click
+asks nothing. To be asked anything, choose Intermediate (the Installer's
+Average level) or Expert on the Installer's first screen.</p>
+<ul>
+<li>At the <strong>Novice</strong> level it asks nothing and installs everything to the
+  standard places. It does not touch <code>S:User-Startup</code> on a first
+  install; on a reinstall it keeps the boot choice made before.</li>
+<li>At the <strong>Average</strong> level it also asks whether to start the server at
+  boot, and, if AHI is installed, whether to use ARI's own <code>ahi.device</code>
+  in place of AHI's (see below). Where there is no settings file yet it
+  also asks about <code>RATESNAP</code> (see below).</li>
+<li>At the <strong>Expert</strong> level it also asks where <code>AriMixer</code> and <code>ARI.guide</code>
+  go (<code>SYS:Tools</code> by default).</li>
+</ul>
+<p>If a server is running, the installer stops it first with <code>AriCtl QUIT</code>.
+With programs still playing the server refuses to quit; the old one then
+runs on until it is quit, and the new one starts after that.</p>
+<p>What is installed:</p>
+<table>
+<thead>
+<tr>
+<th>Installed</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>C:ARI</code>, <code>C:AriCtl</code>, <code>C:AriPlay</code></td>
+<td>The server and the Shell commands</td>
+</tr>
+<tr>
+<td><code>LIBS:ari.library</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>SYS:Tools/AriMixer</code> and its icon</td>
+<td>Or the drawer an expert chose</td>
+</tr>
+<tr>
+<td><code>SYS:Tools/ARI.guide</code> and its icon</td>
+<td>The same drawer as <code>AriMixer</code></td>
+</tr>
+<tr>
+<td><code>ENVARC:ARI/Settings</code></td>
+<td>Only if there is none yet: a commented default that plays through Paula, with the <code>RATESNAP</code> choice added</td>
+</tr>
+<tr>
+<td><code>ENV:ARI/Settings</code></td>
+<td>A copy, so the settings apply without a reboot</td>
+</tr>
+<tr>
+<td><code>ENVARC:ARI/Installed</code></td>
+<td>Where <code>AriMixer</code> went, for the deinstall</td>
+</tr>
+<tr>
+<td><code>ENV:ARI/Installed</code></td>
+<td>A copy of the same</td>
+</tr>
+<tr>
+<td><code>ENVARC:ARI/Boot</code></td>
+<td>Present while <code>S:User-Startup</code> starts the server; a later install reads it to keep the boot choice</td>
+</tr>
+<tr>
+<td><code>ENVARC:ARI/Units</code>, <code>ENV:ARI/Units</code></td>
+<td>Only if there is none yet: a commented default for ARI's <code>ahi.device</code>'s units</td>
+</tr>
+<tr>
+<td><code>DEVS:ahi.device</code></td>
+<td>ARI's own AHI device: with no AHI on the machine, or if you chose it in place of AHI's</td>
+</tr>
+<tr>
+<td><code>DEVS:ahi.device.stock</code></td>
+<td>AHI's own <code>ahi.device</code>, set aside when ARI's takes its place</td>
+</tr>
+<tr>
+<td><code>ENVARC:ARI/OwnDevice</code></td>
+<td>Present while <code>DEVS:ahi.device</code> is ARI's</td>
+</tr>
+<tr>
+<td><code>DEVS:AHI/ari.audio</code></td>
+<td>Only where AHI is kept</td>
+</tr>
+<tr>
+<td><code>DEVS:AudioModes/ARI</code></td>
+<td>Only where AHI is kept</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ahi-programs-aris-own-device-or-ahis">AHI programs: ARI's own device, or AHI's<a class="headerlink" href="#ahi-programs-aris-own-device-or-ahis" title="Permanent link">&para;</a></h3>
+<p>AHI programs play through ARI by way of ARI's own <code>ahi.device</code>. With no
+AHI on the machine the installer puts it in <code>DEVS:</code> and asks nothing.
+Where AHI is installed:</p>
+<ul>
+<li>At <strong>Novice</strong> level nothing changes about which it is: AHI is kept
+  and <code>ari.audio</code> is installed for it, unless ARI's device is already
+  installed, which stays.</li>
+<li>At <strong>Average</strong> and <strong>Expert</strong> it asks "Use ARI's own ahi.device, in
+  place of AHI's?". <strong>Yes</strong> sets AHI's <code>ahi.device</code> aside as
+  <code>DEVS:ahi.device.stock</code>, installs ARI's in its place and removes
+  <code>ari.audio</code>. <strong>No</strong> keeps AHI's, and installs <code>ari.audio</code> (putting
+  AHI's back first if ARI's had replaced it).</li>
+</ul>
+<p>AHI's drivers, its prefs program and its <code>AUDIO:</code> handler are never
+touched. The installer does not change your AHI prefs. Restart the Amiga
+after changing the answer, so that programs load the right
+<code>ahi.device</code>. <a href="../AHI-Programs/">AHI Programs</a> says what each way gives.</p>
+<h3 id="ratesnap-22050-hz-without-resampling">RATESNAP: 22,050 Hz without resampling<a class="headerlink" href="#ratesnap-22050-hz-without-resampling" title="Permanent link">&para;</a></h3>
+<p>Paula cannot make exactly 22,050 Hz; its nearest rate is 22,030 Hz, so
+by default ARI resamples 22,050 Hz sound to be exact. The <code>RATESNAP</code>
+setting plays it directly instead: it saves about 40% of the CPU on a
+stock A1200, at a pitch error of about 0.1%. When the installer writes a
+new <code>Settings</code> file it puts <code>RATESNAP YES</code> or <code>RATESNAP NO</code> at the end of
+it:</p>
+<ul>
+<li>At <strong>Average</strong> and <strong>Expert</strong> it asks "Play 22,050 Hz sound without
+  resampling?". The answer offered is <strong>Yes</strong> on a 68020 (the 68EC020
+  too) and <strong>No</strong> on a 68030 or better, which have the CPU to resample.</li>
+<li>At <strong>Novice</strong> it asks nothing and uses that same default for the CPU.</li>
+<li>Where a <code>Settings</code> file exists already, it is not asked and the file
+  is not touched.</li>
+</ul>
+<p>The last screen says which was written. To change it later, edit the
+<code>RATESNAP</code> line in <code>ENVARC:ARI/Settings</code> (and <code>ENV:ARI/Settings</code>); see
+<a href="../Settings-Reference/">Settings Reference</a>.</p>
+<h3 id="starting-the-server-at-boot">Starting the server at boot<a class="headerlink" href="#starting-the-server-at-boot" title="Permanent link">&para;</a></h3>
+<p>The installer can add <code>Run &gt;NIL: C:ARI</code> to <code>S:User-Startup</code>. It asks at
+the Average and Expert levels and does not do it on a first install at
+Novice. It is optional: programs start the server when they need it.
+Starting it at boot means the first program does not wait a moment for
+the server, and Paula is ARI's from the start. Idle, the server holds no
+hardware and uses almost no CPU. See
+<a href="../Shell-Commands/#ari-the-server">Starting and stopping the server</a>.</p>
+<p>The choice is remembered: while the line is in <code>S:User-Startup</code>,
+<code>ENVARC:ARI/Boot</code> exists. Installing again keeps the earlier choice: a
+Novice reinstall keeps it without asking, and at Average and Expert the
+question offers the earlier answer. Answering No after an earlier Yes
+takes the line out of <code>S:User-Startup</code> and deletes <code>ENVARC:ARI/Boot</code>.</p>
+<h2 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h2>
+<p>Run <code>Install-ARI</code> from the new archive over the old installation. Your
+settings in <code>ENVARC:ARI</code> are kept (the default <code>Settings</code> file is only
+written where there is none), and so is the boot choice, as described
+above. The installer stops a running server first with <code>AriCtl QUIT</code>.
+That is refused while programs are playing through ARI, so quit them
+first; otherwise the old server runs on until it is quit, and the new
+one starts the next time a program needs it. <code>ari.library</code> in memory
+stays the old one until it is flushed (every program using it closed,
+then <code>Avail FLUSH</code>) or the Amiga restarts; so does <code>ahi.device</code>.</p>
+<h2 id="installing-by-hand">Installing by hand<a class="headerlink" href="#installing-by-hand" title="Permanent link">&para;</a></h2>
+<p>Copy the files from the archive's drawers to the same places:</p>
+<table>
+<thead>
+<tr>
+<th>From the <code>ARI</code> drawer</th>
+<th>To</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>C/ARI</code>, <code>C/AriCtl</code>, <code>C/AriPlay</code></td>
+<td><code>C:</code></td>
+</tr>
+<tr>
+<td><code>Libs/ari.library</code></td>
+<td><code>LIBS:</code></td>
+</tr>
+<tr>
+<td><code>Tools/AriMixer</code> and <code>Tools/AriMixer.info</code></td>
+<td><code>SYS:Tools/</code></td>
+</tr>
+<tr>
+<td><code>ARI.guide</code> and <code>ARI.guide.info</code></td>
+<td><code>SYS:Tools/</code> (or anywhere)</td>
+</tr>
+<tr>
+<td><code>Prefs/Settings</code>, <code>Prefs/Units</code></td>
+<td><code>ENVARC:ARI/</code> and <code>ENV:ARI/</code></td>
+</tr>
+<tr>
+<td><code>Devs/ahi.device</code></td>
+<td><code>DEVS:</code> (if you have AHI, rename its <code>ahi.device</code> first)</td>
+</tr>
+<tr>
+<td><code>Devs/AHI/ari.audio</code></td>
+<td><code>DEVS:AHI/</code> (instead of <code>ahi.device</code>, if you keep AHI)</td>
+</tr>
+<tr>
+<td><code>Devs/AudioModes/ARI</code></td>
+<td><code>DEVS:AudioModes/</code> (with <code>ari.audio</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Make the <code>ENVARC:ARI</code> and <code>ENV:ARI</code> drawers first. <code>ENV:</code> is copied
+from <code>ENVARC:</code> at boot, so after copying <code>Settings</code> to <code>ENVARC:</code> copy it
+to <code>ENV:ARI/</code> as well, or reboot.</p>
+<h2 id="uninstalling">Uninstalling<a class="headerlink" href="#uninstalling" title="Permanent link">&para;</a></h2>
+<p>If you kept AHI and use <code>ari.audio</code>, open AHI prefs first and change
+any unit that uses an <code>ARI:</code> mode back to a real driver's mode, and
+save. A unit left on a mode that no longer exists makes its AHI programs
+fail to open.</p>
+<p>Then double-click <code>Deinstall-ARI</code>. It stops a running server, and
+removes <code>C:ARI</code>, <code>C:AriCtl</code>, <code>C:AriPlay</code>, <code>LIBS:ari.library</code>,
+<code>DEVS:AHI/ari.audio</code>, <code>DEVS:AudioModes/ARI</code>, and <code>AriMixer</code> and
+<code>ARI.guide</code> with their icons from wherever they were installed, and
+<code>ENVARC:ARI/Installed</code> and <code>ENV:ARI/Installed</code>. If it added a line to
+<code>S:User-Startup</code>, it takes the line out; the Installer cannot delete a
+block it made, so an empty pair of lines, <code>;BEGIN ARI</code> and <code>;END ARI</code>,
+is left behind. It is harmless. If ARI's own <code>ahi.device</code> was in
+<code>DEVS:</code>, it removes it and puts AHI's back (<code>DEVS:ahi.device.stock</code>
+renamed to <code>DEVS:ahi.device</code>); restart the Amiga so that AHI programs
+load AHI's. If there was no AHI to put back, AHI programs need AHI
+installed again. At the Average and Expert levels it asks
+whether to keep your settings in <code>ENVARC:ARI</code> for a later install; No
+removes <code>ENVARC:ARI</code> and <code>ENV:ARI</code> entirely. At Novice they are kept.</p>
+<p>To uninstall by hand, delete the same files, and ARI's block in
+<code>S:User-Startup</code> if there is one: the whole block, from <code>;BEGIN ARI</code> to
+<code>;END ARI</code>. Quit the server first (<code>AriCtl QUIT</code>) and quit <code>AriMixer</code>,
+or reboot afterwards: a library in use cannot be removed from memory,
+and a server still running stops when you restart.</p>
+<p>Apart from those lines, and the settings if you kept them, nothing else
+on the system was changed. AHI works as before once its own
+<code>ahi.device</code> is back and its units point at real drivers again.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href=".." class="md-footer__link md-footer__link--prev" aria-label="Previous: Home">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Home
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../Getting-Started/" class="md-footer__link md-footer__link--next" aria-label="Next: Getting Started">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Getting Started
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      ARI, an audio server for AmigaOS 3.x. Mozilla Public License 2.0.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.footer", "content.action.edit", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
