@@ -99,6 +99,9 @@ jobs:
           # The core tests as m68k binaries, on a 68020 and a 68060.
           scripts/amiga-test
           ARI_TEST_CPU=68060 scripts/amiga-test
+          # The server and AriPlay through volamos's AHI driver into a WAV
+          # (skipped, exit 77, until a volamos release has --audio-wav).
+          scripts/volamostest || [ $? -eq 77 ]
           echo "ARI_RELEASE_VERSION=$ARI_RELEASE_VERSION" >> "$GITHUB_ENV"
 
       - name: Publish

@@ -1,0 +1,106 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The native path under volamos, with no emulated machine: ARI's server
+# plays through volamos's built-in AHI driver (volamos.audio, mode 0x00490001)
+# into a WAV file while AriPlay plays a half-second 441 Hz tone at it
+# (tests/volamos/launch.c starts both). Checked: the server reports no
+# underruns; the capture is 22,050 Hz stereo; the tone is there, about
+# 11,025 frames long, at about 441 Hz, at the amplitude written; and it is
+# the same on a second run (the driver is paced by emulated time).
+#
+#   scripts/toolchain cmake --build --preset amiga
+#   scripts/volamostest
+#
+# The launcher is built with the Amiga tree (tests/CMakeLists.txt).
+# Needs volamos with --audio-wav and the exec task lists (volamos #635,
+# #636; main after 0.26.0). With an older one the script says so and exits
+# 77 (skipped). It does not cover AHI programs: that needs volamos to load
+# ARI's ahi.device from DEVS: (volamos #629). Timing is not tested: volamos
+# is an API-level runtime.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+b="$root/build/amiga"
+run="$root/build/run/volamostest"
+vol=${VOLAMOS:-volamos}
+
+if ! "$vol" --help 2>&1 | grep -q -e '--audio-wav'; then
+    echo "volamostest: $vol has no --audio-wav; skipped" >&2
+    exit 77
+fi
+launch="$b/tests/volamos_launch"
+[ -x "$b/server/ARI" ] && [ -x "$launch" ] ||
+    { echo "volamostest: build the Amiga tree first" >&2; exit 1; }
+
+rm -rf "$run" && mkdir -p "$run"
+
+one() {
+    "$vol" --cpu 68030 --clock-mhz 50 --audio-wav "$run/$1.wav" \
+        -V TOOLS:"$b/server" -V TOOLT:"$b/tools" -V LIBS:"$b/library" \
+        --path TOOLS: --path TOOLT: "$launch" > "$run/$1.txt" 2>&1 || true
+}
+one a
+one b
+
+python3 - "$run" <<'PY'
+import array, sys, wave
+run = sys.argv[1]
+bad = []
+
+def check(name, ok, msg):
+    if not ok:
+        bad.append(f'{name}: {msg}')
+
+def load(name):
+    w = wave.open(f'{run}/{name}.wav')
+    return w, array.array('h', w.readframes(w.getnframes()))
+
+for name in ('a', 'b'):
+    out = open(f'{run}/{name}.txt', errors='replace').read()
+    check(name, 'launch: done' in out, 'the launcher did not finish:\n' + out[-1500:])
+    import re
+    m = re.search(r'output \d+, (\d+) underruns', out)
+    check(name, m is not None, 'the server printed no summary (did it quit?)')
+    check(name, m is None or m.group(1) == '0', f'{m.group(1)} server underruns' if m else '')
+    try:
+        w, d = load(name)
+    except (OSError, EOFError, wave.Error) as e:
+        check(name, False, f'no usable capture: {e}')
+        continue
+    check(name, (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (22050, 2, 2),
+          f'format {w.getframerate()} Hz {w.getnchannels()} ch')
+    left = d[0::2]
+    live = [i for i, v in enumerate(left) if abs(v) > 100]
+    check(name, bool(live), 'silence')
+    if not live:
+        continue
+    first, last = live[0], live[-1]
+    n = last - first + 1
+    # A gap is a run of quiet frames; one edge sample near zero is not.
+    run_q = longest = 0
+    for v in left[first:last + 1]:
+        run_q = run_q + 1 if abs(v) <= 100 else 0
+        longest = max(longest, run_q)
+    check(name, longest <= 3, f'a gap of {longest} quiet frames inside the tone')
+    rpeak = max(abs(v) for v in d[1::2][first:last + 1])
+    check(name, 10700 <= n <= 11350, f'{n} frames of tone, expected about 11025')
+    seg = left[first:last + 1]
+    peak = max(abs(v) for v in seg)
+    check(name, 11500 <= peak <= 13500, f'peak {peak}, expected about 12000')
+    check(name, abs(rpeak - peak) <= peak // 20, f'right peak {rpeak}, left {peak}: a centred tone')
+    cross = sum(1 for a, b2 in zip(seg, seg[1:]) if (a < 0) != (b2 < 0))
+    check(name, 425 <= cross <= 455, f'{cross} zero crossings, expected about 441')
+    print(f'volamostest: {name}: {n} frames of tone from {first}, peak {peak}, {cross} crossings')
+
+check('a/b', open(f'{run}/a.wav', 'rb').read() == open(f'{run}/b.wav', 'rb').read(),
+      'two runs differ')
+if bad:
+    print('volamostest: FAIL')
+    for m in bad:
+        print('  ' + m)
+    sys.exit(1)
+print('volamostest: PASS')
+PY

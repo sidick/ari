@@ -36,6 +36,13 @@ if(AMIGA)
     ari_add_test(mix_m68020)
 endif()
 
+# scripts/volamostest's launcher: not a test of its own (no test_ prefix, so
+# scripts/amiga-test leaves it).
+if(AMIGA)
+    add_executable(volamos_launch volamos/launch.c)
+    ari_shell_stack(volamos_launch)
+endif()
+
 # mix_vectors.h is checked in; fail if it no longer matches its generator.
 if(NOT AMIGA)
     find_package(Python3 COMPONENTS Interpreter)
