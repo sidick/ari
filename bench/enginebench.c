@@ -11,6 +11,11 @@
  * --clock-mhz gives the engine's own cycles per pass. OUT is the output
  * stage: s16 (default), s8, s8d (dithered), p14 (Paula 14-bit) or p14c
  * (14-bit through a calibration table).
+ *
+ * On the Amiga it also prints the microseconds a pass of ari_engine_mix took
+ * (not the ring's top-up before it), from ReadEClock:
+ * emulated time under Copperline (cycle-exact, with the machine's chip RAM)
+ * and under volamos --clock-mhz.
  */
 
 #include <stdio.h>
@@ -19,6 +24,25 @@
 
 #include <ari/core/engine.h>
 #include <ari/core/paula.h>
+
+#ifdef __m68k__
+#include <devices/timer.h>
+#include <proto/exec.h>
+#include <proto/timer.h>
+
+struct Device *TimerBase;
+
+/* The low word of the E-clock: a pass is a few thousand ticks, so a
+ * difference of two reads is right across a wrap and needs no 64-bit
+ * arithmetic. */
+static uint32_t eclock_lo(uint32_t *freq)
+{
+    struct EClockVal ev;
+
+    *freq = ReadEClock(&ev);
+    return ev.ev_lo;
+}
+#endif
 
 static void *b_alloc(void *ctx, uint32_t n) { (void)ctx; return calloc(1, n); }
 static void b_free(void *ctx, void *p) { (void)ctx; free(p); }
@@ -51,12 +75,21 @@ int main(int argc, char **argv)
     int32_t err;
     long i;
     uint32_t w = 0;
+#ifdef __m68k__
+    struct timerequest tr;
+    uint32_t efreq = 0, ticks = 0, t0 = 0;
+    int c_loops = 0;
+#endif
 
     for (i = 0; i < 4096 * 2; i++)
         src[i] = (int16_t)(i * 37);
     ari_engine_init(&e, &ops);
-    if (argc > 4 && !strcmp(argv[4], "c"))
+    if (argc > 4 && !strcmp(argv[4], "c")) {
         e.mix = &ari_mix_ops_c;           /* the C loops, for comparison */
+#ifdef __m68k__
+        c_loops = 1;
+#endif
+    }
     memset(&info, 0, sizeof(info));
     info.rate = 22050;
     info.quantum = 441;
@@ -83,12 +116,37 @@ int main(int argc, char **argv)
     blk.plane[2] = (int8_t *)out + 882;
     blk.plane[3] = (int8_t *)out + 1323;
     blk.frames = 441;
+#ifdef __m68k__
+    memset(&tr, 0, sizeof(tr));
+    if (OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_ECLOCK, &tr.tr_node, 0) == 0)
+        TimerBase = tr.tr_node.io_Device;
+    else
+        printf("enginebench: no timer.device, so no timing\n");
+#endif
     for (i = 0; i < passes; i++) {
         w += ari_ring_write(s->ring, (uint8_t *)src + w % sizeof(src),
                             ari_ring_space(s->ring) < sizeof(src) - w % sizeof(src)
                                 ? ari_ring_space(s->ring) : sizeof(src) - w % sizeof(src));
+#ifdef __m68k__
+        if (TimerBase)
+            t0 = eclock_lo(&efreq);
+#endif
         ari_engine_mix(&e, o, &blk);
+#ifdef __m68k__
+        if (TimerBase)
+            ticks += eclock_lo(&efreq) - t0;    /* the mix alone, not the ring's top-up */
+#endif
     }
+#ifdef __m68k__
+    if (TimerBase) {
+        /* us a pass = ticks * 1,000,000 / efreq / passes, in 32 bits: a pass
+         * is some thousand ticks, so ticks / passes * 1000 fits. */
+        printf("enginebench: %lu us a pass (%s, %lu Hz, %s)\n",
+               (unsigned long)(ticks / (uint32_t)passes * 1000 / (efreq / 1000)), stage,
+               (unsigned long)rate, c_loops ? "C loops" : "best loops");
+        CloseDevice(&tr.tr_node);
+    }
+#endif
     printf("enginebench: %ld passes, stream at %lu, underruns %lu\n", passes,
            (unsigned long)s->position, (unsigned long)s->underruns);
     ari_engine_free(&e, 1);

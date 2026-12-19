@@ -205,6 +205,16 @@ def streams(text):
     return re.findall(r'stream \d+ "([^"]*)" \(([^)]*)\): (\w+)[^\n]*peak (\d+)%/(\d+)%[^\n]*underruns (\d+)', text)
 
 
+def degraded(text):
+    """The highest overload level any output shows in the LIST (the LIST
+    names it only above 0), or None if there is no output line at all (the
+    format changed, or no LIST ran)."""
+    lines = re.findall(r'^output \d+ [^\n]*$', text, re.M)
+    if not lines:
+        return None
+    return max([int(m.group(1)) for l in lines for m in [re.search(r'degraded (\d+)', l)] if m] or [0])
+
+
 # ----------------------------------------------------------------------
 # kernels
 
@@ -294,6 +304,19 @@ SCENARIOS = [
      'the floor scenario with the default 10 ms quanta'),
     ('floor-14', 'bench-020', 'OUTPUT=paula MODE=14 QUANTUM=20',
      [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')], 'two 22,050 Hz streams, Paula 14-bit, 20 ms quanta'),
+    # Stage comparisons on the floor machine: one stream, or RATESNAP, so the
+    # overload policy (docs/optimisation.md) stays at level 0 and two builds
+    # do the same work.
+    ('floor-14-1', 'bench-020', 'OUTPUT=paula MODE=14 QUANTUM=20',
+     [('RAM:perf-22k.wav', 50, 'a')], 'one stream, Paula 14-bit, 20 ms quanta'),
+    ('floor-14-1-snap', 'bench-020', 'OUTPUT=paula MODE=14 QUANTUM=20 RATESNAP',
+     [('RAM:perf-22k.wav', 50, 'a')], 'one stream, Paula 14-bit, RATESNAP'),
+    ('floor-1-dither', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 DITHER',
+     [('RAM:perf-22k.wav', 50, 'a')], 'one stream, Paula 8-bit with dither'),
+    ('floor-1-dither-snap', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 RATESNAP DITHER',
+     [('RAM:perf-22k.wav', 50, 'a')], 'one stream, dither, RATESNAP'),
+    ('floor-2-dither', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20 DITHER',
+     [('RAM:perf-22k.wav', 50, 'a'), ('RAM:perf-22k-b.wav', 80, 'b')], 'two streams with dither (beyond the floor machine)'),
     ('floor-44', 'bench-020', 'OUTPUT=paula MODE=8 QUANTUM=20',
      [('RAM:perf-44k.wav', 50, 'a'), ('RAM:perf-44k-b.wav', 80, 'b')],
      'two 44.1 kHz streams resampled to 22,050 Hz, Paula 8-bit, 20 ms quanta'),
@@ -342,13 +365,19 @@ def step_bench(only=None):
              'idle_passes': idle, 'loaded_passes': loaded,
              'cpu_pct': round(100 * (1 - loaded / idle), 1) if idle and loaded else None,
              'server': srv, 'underruns': underruns(out),
-             'streams': streams(section(out, 'load')), 'raw': out}
+             'streams': streams(section(out, 'load')), 'raw': out,
+             # The overload level at the end (None when the LIST shows none):
+             # at 1 the streams resample nearest, at 2 one is dropped, so
+             # the mixing time of a degraded run is not that of the full
+             # work, and two runs compare only at the same level.
+             'degraded': degraded(section(out, 'load'))}
         if srv:
             passes, run_s, busy_ms, pct = srv
             # The server ran about a second before the players started.
             r['mix_pct_streams'] = round(100 * busy_ms / max(run_s * 1000 - 1000, 1), 1)
         res[name] = r
-        log(f'{name}: server {srv}, CPU {r["cpu_pct"]}%, underruns {r["underruns"]}')
+        log(f'{name}: server {srv}, CPU {r["cpu_pct"]}%, underruns {r["underruns"]}, '
+            f'degraded {r["degraded"]}, streams {" ".join(s[2] for s in r["streams"])}')
         save('bench', res)
 
 
@@ -1002,10 +1031,14 @@ def step_report():
             s = r['server']
             rows.append([name, machine, note, f'{s[2]} ms in {s[1]} s ({s[3]}%)' if s else 'no server line',
                          f'{r.get("mix_pct_streams")}%', f'{r["cpu_pct"]}%', ', '.join(map(str, r['underruns'])),
-                         sum(int(x[5]) for x in r['streams'])])
+                         sum(int(x[5]) for x in r['streams']), r.get('degraded'),
+                         ' '.join(x[2] for x in r['streams'])])
         md += ['## B. Server CPU (Copperline)', '',
                md_table(rows, ['Scenario', 'Machine', 'What', 'Server: mixing took', 'Mix share over the streams',
-                               'Machine CPU (idlecpu)', 'Output underruns', 'Stream underruns']), '']
+                               'Machine CPU (idlecpu)', 'Output underruns', 'Stream underruns',
+                               'Overload level', 'Streams at the end']),
+               '', 'Mixing time compares between two runs only at the same overload level and with the same streams '
+               'still playing: at level 2 a stream is dropped and the server does less work.', '']
     c = load('corpus')
     if c:
         rows = [[k, f'{v}%'] for k, v in c['cpu'].items()]

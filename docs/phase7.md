@@ -794,8 +794,16 @@ cycles a pass:
 | calibrated, the stage | 59,690 | 35,897 |
 | calibrated, the whole pass (table build apart) | 108,270 | 84,707 |
 
-Not yet measured on Copperline's 68020 with chip-RAM waits; `scripts/paulatest`
-passes.
+Copperline, `bench-020` (68EC020/14.19, chip RAM only), `enginebench 1000
+22050 p14` (the mix alone, `ari_engine_mix`): 9,012 us a pass with the C stage,
+8,093 with the assembler. In the
+server, one 14-bit stream at 20 ms quanta (`floor-14-1`): 13,152 us a pass
+against 12,268 (the machine 91.2% busy against 86.1%); with RATESNAP 8,469
+against 7,564. `scripts/paulatest` passes. The two-stream `floor-14` scenario
+reads the other way (9,566 ms against 7,492) and must not be compared: it sits
+on the overload budget, and the C stage's slower passes drop a stream (level 2)
+while the assembler's keep both playing (level 1), so the server mixed more.
+`scripts/perf` now records the level (`optimisation.md`).
 
 ### 10. The dithered 8-bit output in assembler
 
@@ -819,6 +827,10 @@ pass, byte moves 61,890, both noises as two lanes of one subtraction 63,212
 | --- | ---: | ---: |
 | the stage | 79,067 | 61,890 |
 | the whole pass, one 22,050 Hz stream, `DITHER YES` | 127,710 | 110,600 |
+
+On Copperline (`bench-020`), one dithered stream with RATESNAP: 10,248 us a
+pass with the C stage, 9,434 with the assembler; two dithered streams, both
+runs at level 2: 12,153 against 11,430.
 
 A 22% gain, not the half the other stages gave: about 42 instructions a frame
 remain (the three xorshift lines, the noise, and two clamps), so a further
