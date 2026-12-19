@@ -659,6 +659,7 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
     enum mode mode = stream_mode(s);
     struct ari_mix_src src;
     uint32_t need, n = quantum, used, pl, pr;
+    int metered = 0;                    /* the loop did the meter's scan too */
     const uint8_t *data;
     int16_t gl, gr;
 
@@ -708,24 +709,35 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
         src.data = data;
         src.gain_l = gl;
         src.gain_r = gr;
+        pl = pr = 0;
         if (s->dropped)                 /* keep time without the cost */
             src.pos += (mode == MODE_DIRECT ? 0x10000 : s->step) * n;
         else {
             mix_fn store = *clean && n == quantum ? pick_store(e->mix, s->format, mode) : NULL;
+            /* The direct 16-bit stereo loops can scan as they go: the frames
+             * they mix are the frames the meter looks at. */
+            int scan = mode == MODE_DIRECT && s->format == ARI_FMT_S16_STEREO && (gl || gr);
 
             if (store) {
-                store(acc, &src, n);
+                if (scan && e->mix->mix_s16_stereo_store_peak) {
+                    e->mix->mix_s16_stereo_store_peak(acc, &src, n, &pl, &pr);
+                    metered = 1;
+                } else
+                    store(acc, &src, n);
                 *clean = 0;
             } else {
                 acc_clear_once(acc, quantum, clean);
-                pick_mix(e->mix, s->format, mode)(acc, &src, n);
+                if (scan && e->mix->mix_s16_stereo_peak) {
+                    e->mix->mix_s16_stereo_peak(acc, &src, n, &pl, &pr);
+                    metered = 1;
+                } else
+                    pick_mix(e->mix, s->format, mode)(acc, &src, n);
             }
         }
         used = src.pos >> 16;
         if (avail < need)
             used = avail;               /* the drain tail is used up */
-        pl = pr = 0;
-        if (gl || gr) {                 /* silent streams' meters just fall */
+        if (!metered && (gl || gr)) {   /* silent streams' meters just fall */
             if (s->format == ARI_FMT_S16_STEREO)
                 e->mix->peak_s16_stereo((const int16_t *)data, used, &pl, &pr);
             else
@@ -826,19 +838,24 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         for (i = 0; i < q * 2; i++)
             acc[i] = master(acc[i], g);
     }
-    e->mix->peak_acc(acc, q, &pl, &pr);
-    o->peak_l = meter(o->peak_l, pl, o->meter_k);
-    o->peak_r = meter(o->peak_r, pr, o->meter_k);
-
+    /* The output stage and the meter's scan of the accumulator: in one walk
+     * where the table has such a stage. */
     switch (o->layout) {
     case ARI_OUT_S16_STEREO:
-        e->mix->out_s16(blk->plane[0], acc, q);
+        if (e->mix->out_s16_peak)
+            e->mix->out_s16_peak(blk->plane[0], acc, q, &pl, &pr);
+        else {
+            e->mix->peak_acc(acc, q, &pl, &pr);
+            e->mix->out_s16(blk->plane[0], acc, q);
+        }
         break;
     case ARI_OUT_S8_SPLIT:
+        e->mix->peak_acc(acc, q, &pl, &pr);
         e->mix->out_s8(blk->plane[0], blk->plane[1], acc, q,
                        o->dither ? &o->dither_state : NULL);
         break;
     case ARI_OUT_PAULA14:
+        e->mix->peak_acc(acc, q, &pl, &pr);
         if (o->cal[0])
             e->mix->out_paula14_cal(blk->plane[0], blk->plane[1], blk->plane[2],
                                     blk->plane[3], acc, q, o->cal[0], o->cal[1]);
@@ -847,6 +864,8 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
                                 blk->plane[3], acc, q);
         break;
     }
+    o->peak_l = meter(o->peak_l, pl, o->meter_k);
+    o->peak_r = meter(o->peak_r, pr, o->meter_k);
 
     /* Overload policy. */
     o->last_pass_us = e->ops->now_us(e->ops->ctx) - t0;

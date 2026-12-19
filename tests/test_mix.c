@@ -214,9 +214,58 @@ static void test_store(void)
     }
 }
 
+/* The loops that scan for the meter as they go give what the loop and the
+ * scan give separately, for every length from 0 to 9 and a long one. */
+static void test_with_peak(void)
+{
+    static int16_t src[2 * 300], oa[2 * 300], ob[2 * 300];
+    static int32_t a[2 * 300], b[2 * 300];
+    static const uint32_t lens[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 257 };
+    uint32_t i, k, v;
+
+    for (i = 0; i < 2 * 300; i++)
+        src[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+    for (k = 0; k < sizeof(lens) / sizeof(lens[0]); k++)
+        for (v = 0; v < 2; v++) {
+            struct ari_mix_src sa, sb;
+            uint32_t n = lens[k], pl = 99, pr = 99, ql = 77, qr = 77;
+
+            for (i = 0; i < 2 * 300; i++)
+                a[i] = b[i] = (int32_t)(i * 2654435761u) >> 4;
+            sa.data = sb.data = src;
+            sa.pos = sb.pos = 0x31234;
+            sa.step = sb.step = 0x10000;
+            sa.gain_l = sb.gain_l = 3000;
+            sa.gain_r = sb.gain_r = -2500;
+            ari_peak_s16_stereo(src + 3 * 2, n, &ql, &qr);
+            if (v) {
+                ari_mix_s16_stereo_store_peak(a, &sa, n, &pl, &pr);
+                ari_mix_s16_stereo_store(b, &sb, n);
+            } else {
+                ari_mix_s16_stereo_peak(a, &sa, n, &pl, &pr);
+                ari_mix_s16_stereo(b, &sb, n);
+            }
+            CHECK(memcmp(a, b, sizeof(a)) == 0 && sa.pos == sb.pos);
+            CHECK(pl == ql && pr == qr);
+
+            pl = pr = 99;
+            memset(oa, 0x5a, sizeof(oa));
+            memset(ob, 0x5a, sizeof(ob));
+            ari_peak_acc(a, n, &ql, &qr);
+            ari_out_s16_peak(oa, a, n, &pl, &pr);
+            ari_out_s16(ob, a, n);
+            CHECK(memcmp(oa, ob, sizeof(oa)) == 0);
+            CHECK(pl == ql && pr == qr);
+        }
+    CHECK(ari_mix_ops_c.out_s16_peak == ari_out_s16_peak);
+    CHECK(ari_mix_ops_c.mix_s16_stereo_peak == ari_mix_s16_stereo_peak);
+    CHECK(ari_mix_ops_c.mix_s16_stereo_store_peak == ari_mix_s16_stereo_store_peak);
+}
+
 int main(void)
 {
     test_store();
+    test_with_peak();
     test_peaks();
     test_mix_cases();
     test_mix_accumulates();

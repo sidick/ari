@@ -22,9 +22,22 @@
 /* The assembler stages hard-code the shift (12): ari_out_s16, ari_out_s8 and
  * the Paula stages, and the dither's word compares rely on its range. */
 _Static_assert(ARI_MIX_SHIFT == 12, "the output stages in assembler assume a shift of 12");
+/* The scans, alone or inside a loop, look at the first frame of every four. */
+_Static_assert(ARI_METER_STRIDE == 4, "the meter scans in assembler assume a stride of 4");
 
-/* n frames, 0 to 65535 (a longer block goes in pieces: see the wrappers). */
+/* The 16-bit stage counts its turns in a longword: any n in one call. */
 void ari_out_s16_asm(int16_t *dst, const int32_t *acc, uint32_t n);
+void ari_out_s16_peak_asm(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl,
+                          uint32_t *pr);
+/* n frames, 0 to 65535, and a multiple of four in every call but the last
+ * (mix_direct_peak's pieces). mm: each channel's greatest and least sample
+ * so far (left, then right). */
+void ari_mix_s16_stereo_peak_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr,
+                                 uint32_t n, int16_t *mm);
+void ari_mix_s16_stereo_store_peak_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr,
+                                       uint32_t n, int16_t *mm);
+/* The rest: n frames, 0 to 65535 (a longer block goes in pieces: see the
+ * wrappers). */
 void ari_out_s8_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n);
 void ari_out_s8_dither_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
                            uint32_t *dither);
@@ -47,53 +60,175 @@ uint32_t ari_mix_s16_stereo_linear_store_asm(int32_t *acc, const int16_t *base, 
                                              uint32_t step, int32_t gl, int32_t gr, uint32_t n);
 
 /*
- * ari_out_s16: dst[i] = clip16(acc[i] >> 12), a stereo frame at a time
- * and stored as one longword. The shift is by a register (12 is more than
- * an immediate holds); a sample is in range if its low word, sign
- * extended, is itself.
+ * ari_out_s16: dst[i] = clip16(acc[i] >> 12), four stereo frames a turn,
+ * each stored as one longword. A sample is in range if, with 2^27 added, it
+ * is below 2^28 as unsigned; the biased values of a turn are ORed together,
+ * so one compare a turn finds a sample out of range, and that turn is then
+ * done again exactly, a sample at a time (10:), and so are the next
+ * OUT_STICKY turns without trying the fast way: a mix that clips at all
+ * tends to go on clipping, and would otherwise pay for both ways each turn.
+ * In range, the low word of acc >> 12 is the sample.
+ *
+ * The _peak form also does the meter's scan (ari_peak_acc): the first frame
+ * of each four, and the first of the frames over, are compared raw with each
+ * channel's greatest and least so far (a2-a5), the new extreme set out of
+ * line, and the shift and the absolute value come once at the end.
  */
-__asm__(
-    "       .text\n"
-    "       .even\n"
-    "       .globl  _ari_out_s16_asm\n"
-    "_ari_out_s16_asm:\n"
-    "       movem.l d2-d4,-(sp)\n"
-    "       move.l  16(sp),a1\n"                /* dst */
-    "       move.l  20(sp),a0\n"                /* acc */
-    "       move.l  24(sp),d1\n"                /* n */
-    "       subq.l  #1,d1\n"
-    "       bmi.s   8f\n"                      /* no frames */
-    "       moveq   #12,d3\n"
-    "1:     move.l  (a0)+,d0\n"
-    "       asr.l   d3,d0\n"
-    "       move.w  d0,d2\n"
-    "       ext.l   d2\n"
-    "       cmp.l   d2,d0\n"
-    "       bne.s   5f\n"
-    "2:     swap    d0\n"                       /* left in the high word */
-    "       move.l  (a0)+,d2\n"
-    "       asr.l   d3,d2\n"
-    "       move.w  d2,d4\n"
-    "       ext.l   d4\n"
-    "       cmp.l   d4,d2\n"
-    "       bne.s   6f\n"
-    "3:     move.w  d2,d0\n"                    /* right in the low word */
+#define OUT_STICKY "16"
+
+#define PEAK_NONE(reg, most, least, l1, l2, l3)
+#define PEAK_NONE_LOAD(src)
+#define PEAK_LOAD(src) "       move.l  " src ",d0\n"
+#define PEAK_NONE_SET(reg, most, least, l1, l2, l3)
+#define PEAK_CMP(reg, most, least, l1, l2, l3) \
+    "       cmp.l   " most "," reg "\n" \
+    "       jgt     " l1 "f\n" \
+    "       cmp.l   " least "," reg "\n" \
+    "       jlt     " l2 "f\n" \
+    l3 ":\n"
+#define PEAK_SET(reg, most, least, l1, l2, l3) \
+    l1 ":    move.l  " reg "," most "\n" \
+    "       jra     " l3 "b\n" \
+    l2 ":    move.l  " reg "," least "\n" \
+    "       jra     " l3 "b\n"
+
+#define OUT_S16_FRAME(peak_l, peak_r) \
+    "       move.l  (a0)+,d0\n" \
+    peak_l \
+    "       move.l  d0,d2\n" \
+    "       add.l   d3,d2\n" \
+    "       or.l    d2,d6\n" \
+    "       asr.l   d7,d0\n" \
+    "       swap    d0\n"                       /* left in the high word */ \
+    "       move.l  (a0)+,d2\n" \
+    peak_r \
+    "       move.l  d2,d1\n" \
+    "       add.l   d3,d1\n" \
+    "       or.l    d1,d6\n" \
+    "       asr.l   d7,d2\n" \
+    "       move.w  d2,d0\n"                    /* right in the low word */ \
     "       move.l  d0,(a1)+\n"
-    "       dbf     d1,1b\n"
-    "8:     movem.l (sp)+,d2-d4\n"
-    "       rts\n"
-    "5:     tst.l   d0\n"                       /* left out of range */
-    "       bmi.s   4f\n"
-    "       move.w  #32767,d0\n"
-    "       bra.s   2b\n"
-    "4:     move.w  #-32768,d0\n"
-    "       bra.s   2b\n"
-    "6:     tst.l   d2\n"                       /* right out of range */
-    "       bmi.s   7f\n"
-    "       move.w  #32767,d2\n"
-    "       bra.s   3b\n"
-    "7:     move.w  #-32768,d2\n"
-    "       bra.s   3b\n");
+
+#define OUT_S16_ASM(sym, PEAK, PEAKLOAD, PEAKSET, finish) \
+__asm__( \
+    "       .text\n" \
+    "       .even\n" \
+    "       .globl  _" #sym "\n" \
+    "_" #sym ":\n" \
+    "       movem.l d2-d7/a2-a6,-(sp)\n" \
+    "       move.l  48(sp),a1\n"                /* dst */ \
+    "       move.l  52(sp),a0\n"                /* acc */ \
+    "       move.l  56(sp),d5\n"                /* n */ \
+    "       move.l  #0x08000000,d3\n"           /* the bias */ \
+    "       move.l  #0x10000000,d4\n"           /* the range after it */ \
+    "       moveq   #12,d7\n" \
+    "       sub.l   a2,a2\n"                    /* left greatest, least */ \
+    "       sub.l   a3,a3\n" \
+    "       sub.l   a4,a4\n"                    /* right */ \
+    "       sub.l   a5,a5\n" \
+    "       moveq   #3,d0\n" \
+    "       and.l   d5,d0\n" \
+    "       move.l  d0,a6\n"                    /* the frames over */ \
+    "       lsr.l   #2,d5\n"                    /* turns of four frames */ \
+    "       jeq     4f\n" \
+    "1:     moveq   #0,d6\n" \
+    OUT_S16_FRAME(PEAK("d0", "a2", "a3", "20", "21", "22"), \
+                  PEAK("d2", "a4", "a5", "23", "24", "25")) \
+    OUT_S16_FRAME("", "") \
+    OUT_S16_FRAME("", "") \
+    OUT_S16_FRAME("", "") \
+    "       cmp.l   d4,d6\n" \
+    "       jcc     3f\n" \
+    "2:     subq.l  #1,d5\n" \
+    "       jne     1b\n" \
+    "       jra     4f\n" \
+    "3:     lea     -32(a0),a0\n"              /* a sample out of range: the turn again, exactly */ \
+    "       lea     -16(a1),a1\n" \
+    "       moveq   #3,d1\n" \
+    "       jbsr    10f\n" \
+    "       moveq   #" OUT_STICKY ",d6\n"      /* and the turns after it, while there are any */ \
+    "60:    subq.l  #1,d5\n" \
+    "       jeq     4f\n" \
+    PEAKLOAD("(a0)")                            /* the meter's frame of the turn */ \
+    PEAK("d0", "a2", "a3", "50", "51", "52") \
+    PEAKLOAD("4(a0)") \
+    PEAK("d0", "a4", "a5", "53", "54", "55") \
+    "       moveq   #3,d1\n" \
+    "       jbsr    10f\n" \
+    "       subq.l  #1,d6\n" \
+    "       jne     60b\n" \
+    "       jra     2b\n" \
+    "4:     move.l  a6,d1\n" \
+    "       subq.l  #1,d1\n" \
+    "       jmi     8f\n" \
+    PEAKLOAD("(a0)")                            /* the first frame over is one the meter looks at */ \
+    PEAK("d0", "a2", "a3", "30", "31", "32") \
+    PEAKLOAD("4(a0)") \
+    PEAK("d0", "a4", "a5", "33", "34", "35") \
+    "       jbsr    10f\n" \
+    "8:\n" \
+    finish \
+    "       movem.l (sp)+,d2-d7/a2-a6\n" \
+    "       rts\n" \
+    "10:    move.l  (a0)+,d0\n"                /* d1 + 1 frames, a sample at a time */ \
+    "       asr.l   d7,d0\n" \
+    "       move.w  d0,d2\n" \
+    "       ext.l   d2\n" \
+    "       cmp.l   d2,d0\n" \
+    "       jne     15f\n" \
+    "11:    move.w  d0,(a1)+\n" \
+    "       move.l  (a0)+,d0\n" \
+    "       asr.l   d7,d0\n" \
+    "       move.w  d0,d2\n" \
+    "       ext.l   d2\n" \
+    "       cmp.l   d2,d0\n" \
+    "       jne     16f\n" \
+    "12:    move.w  d0,(a1)+\n" \
+    "       dbf     d1,10b\n" \
+    "       rts\n" \
+    "15:    tst.l   d0\n" \
+    "       smi     d0\n"                       /* -1 if negative, else 0 */ \
+    "       ext.w   d0\n" \
+    "       eor.w   #0x7fff,d0\n"               /* -32768 or 32767 */ \
+    "       jra     11b\n" \
+    "16:    tst.l   d0\n" \
+    "       smi     d0\n" \
+    "       ext.w   d0\n" \
+    "       eor.w   #0x7fff,d0\n" \
+    "       jra     12b\n" \
+    PEAKSET("d0", "a2", "a3", "20", "21", "22") \
+    PEAKSET("d2", "a4", "a5", "23", "24", "25") \
+    PEAKSET("d0", "a2", "a3", "30", "31", "32") \
+    PEAKSET("d0", "a4", "a5", "33", "34", "35") \
+    PEAKSET("d0", "a2", "a3", "50", "51", "52") \
+    PEAKSET("d0", "a4", "a5", "53", "54", "55"));
+
+/* |greatest >> 12| or |least >> 12|, whichever is more, through the two
+ * pointers after n. */
+#define OUT_S16_PEAK_FINISH \
+    "       move.l  a2,d0\n" \
+    "       move.l  a3,d1\n" \
+    "       asr.l   d7,d0\n" \
+    "       asr.l   d7,d1\n" \
+    "       neg.l   d1\n" \
+    "       cmp.l   d1,d0\n" \
+    "       jge     40f\n" \
+    "       move.l  d1,d0\n" \
+    "40:    move.l  60(sp),a0\n" \
+    "       move.l  d0,(a0)\n" \
+    "       move.l  a4,d0\n" \
+    "       move.l  a5,d1\n" \
+    "       asr.l   d7,d0\n" \
+    "       asr.l   d7,d1\n" \
+    "       neg.l   d1\n" \
+    "       cmp.l   d1,d0\n" \
+    "       jge     41f\n" \
+    "       move.l  d1,d0\n" \
+    "41:    move.l  64(sp),a0\n" \
+    "       move.l  d0,(a0)\n"
+
+OUT_S16_ASM(ari_out_s16_asm, PEAK_NONE, PEAK_NONE_LOAD, PEAK_NONE_SET, "")
+OUT_S16_ASM(ari_out_s16_peak_asm, PEAK_CMP, PEAK_LOAD, PEAK_SET, OUT_S16_PEAK_FINISH)
 
 /*
  * ari_out_s8 without dither: clip16(acc >> 12) >> 8 is acc >> 20 clamped
@@ -187,8 +322,15 @@ __asm__(
     "       subq.l  #4,a1\n"
     "       subq.l  #4,a2\n"
     "       moveq   #3,d1\n"
-    "       bsr.s   10f\n"
-    "       bra.s   2b\n"
+    "       jbsr    10f\n"
+    "       moveq   #" OUT_STICKY ",d6\n"      /* and the blocks after it, as the 16-bit stage does */
+    "60:    subq.l  #1,d5\n"
+    "       jeq     4f\n"
+    "       moveq   #3,d1\n"
+    "       jbsr    10f\n"
+    "       subq.l  #1,d6\n"
+    "       jne     60b\n"
+    "       jra     2b\n"
     "4:     move.l  a3,d1\n"
     "       subq.l  #1,d1\n"
     "       bmi.s   8f\n"
@@ -231,6 +373,16 @@ __asm__(
  * frame acc[0] += left * gl, acc[1] += right * gr, with 16x16 -> 32
  * multiplies. n frames, 0 to 65535.
  */
+#define MIX_S16_FRAME(op, peak_l, peak_r) \
+    "       move.w  (a0)+,d0\n" \
+    peak_l \
+    "       muls.w  d3,d0\n" \
+    "       " op "   d0,(a1)+\n" \
+    "       move.w  (a0)+,d2\n" \
+    peak_r \
+    "       muls.w  d4,d2\n" \
+    "       " op "   d2,(a1)+\n"
+
 #define MIX_S16_STEREO_ASM(sym, op) \
 __asm__( \
     "       .text\n" \
@@ -250,46 +402,94 @@ __asm__( \
     "       subq.l  #1,d1\n" \
     "       bmi.s   5f\n" \
     "1:\n" \
-    "       move.w  (a0)+,d0\n" \
-    "       muls.w  d3,d0\n" \
-    "       " op "   d0,(a1)+\n" \
-    "       move.w  (a0)+,d2\n" \
-    "       muls.w  d4,d2\n" \
-    "       " op "   d2,(a1)+\n" \
-    "       move.w  (a0)+,d0\n" \
-    "       muls.w  d3,d0\n" \
-    "       " op "   d0,(a1)+\n" \
-    "       move.w  (a0)+,d2\n" \
-    "       muls.w  d4,d2\n" \
-    "       " op "   d2,(a1)+\n" \
-    "       move.w  (a0)+,d0\n" \
-    "       muls.w  d3,d0\n" \
-    "       " op "   d0,(a1)+\n" \
-    "       move.w  (a0)+,d2\n" \
-    "       muls.w  d4,d2\n" \
-    "       " op "   d2,(a1)+\n" \
-    "       move.w  (a0)+,d0\n" \
-    "       muls.w  d3,d0\n" \
-    "       " op "   d0,(a1)+\n" \
-    "       move.w  (a0)+,d2\n" \
-    "       muls.w  d4,d2\n" \
-    "       " op "   d2,(a1)+\n" \
+    MIX_S16_FRAME(op, "", "") \
+    MIX_S16_FRAME(op, "", "") \
+    MIX_S16_FRAME(op, "", "") \
+    MIX_S16_FRAME(op, "", "") \
     "       dbf     d1,1b\n" \
     "5:     subq.l  #1,d5\n" \
     "       bmi.s   9f\n" \
     "6:\n" \
-    "       move.w  (a0)+,d0\n" \
-    "       muls.w  d3,d0\n" \
-    "       " op "   d0,(a1)+\n" \
-    "       move.w  (a0)+,d2\n" \
-    "       muls.w  d4,d2\n" \
-    "       " op "   d2,(a1)+\n" \
+    MIX_S16_FRAME(op, "", "") \
     "       dbf     d5,6b\n" \
     "9:     movem.l (sp)+,d2-d5\n" \
     "       rts\n");
 
 MIX_S16_STEREO_ASM(ari_mix_s16_stereo_asm, "add.l")
 MIX_S16_STEREO_ASM(ari_mix_s16_stereo_store_asm, "move.l")
+
+/*
+ * The same with the meter's scan of the source (ari_peak_s16_stereo): the
+ * first frame of each four, and the first of the frames over, are compared
+ * as words with each channel's greatest and least so far (d6, d7, a2, a3;
+ * read from and written back to mm[0..3]), the new extreme set out of line.
+ * n must be a multiple of four in every call but the last (the wrapper's
+ * pieces are).
+ */
+#define PEAKW_CMP(reg, most, least, l1, l2, l3) \
+    "       cmp.w   " most "," reg "\n" \
+    "       jgt     " l1 "f\n" \
+    "       cmp.w   " least "," reg "\n" \
+    "       jlt     " l2 "f\n" \
+    l3 ":\n"
+#define PEAKW_SET(reg, most, least, l1, l2, l3) \
+    l1 ":    move.w  " reg "," most "\n" \
+    "       jra     " l3 "b\n" \
+    l2 ":    move.w  " reg "," least "\n" \
+    "       jra     " l3 "b\n"
+
+#define MIX_S16_STEREO_PEAK_ASM(sym, op) \
+__asm__( \
+    "       .text\n" \
+    "       .even\n" \
+    "       .globl  _" #sym "\n" \
+    "_" #sym ":\n" \
+    "       movem.l d2-d7/a2-a4,-(sp)\n" \
+    "       move.l  40(sp),a1\n"                /* acc */ \
+    "       move.l  44(sp),a0\n"                /* in */ \
+    "       move.l  48(sp),d3\n"                /* gl */ \
+    "       move.l  52(sp),d4\n"                /* gr */ \
+    "       move.l  56(sp),d1\n"                /* n */ \
+    "       move.l  60(sp),a4\n"                /* mm */ \
+    "       move.w  (a4),d6\n"                  /* left greatest, least */ \
+    "       move.w  2(a4),d7\n" \
+    "       move.w  4(a4),a2\n"                 /* right */ \
+    "       move.w  6(a4),a3\n" \
+    "       move.l  d1,d5\n" \
+    "       lsr.l   #2,d1\n"                    /* groups of four frames */ \
+    "       moveq   #3,d2\n" \
+    "       and.l   d2,d5\n"                    /* the frames over */ \
+    "       subq.l  #1,d1\n" \
+    "       jmi     5f\n" \
+    "1:\n" \
+    MIX_S16_FRAME(op, PEAKW_CMP("d0", "d6", "d7", "20", "21", "22"), \
+                      PEAKW_CMP("d2", "a2", "a3", "23", "24", "25")) \
+    MIX_S16_FRAME(op, "", "") \
+    MIX_S16_FRAME(op, "", "") \
+    MIX_S16_FRAME(op, "", "") \
+    "       dbf     d1,1b\n" \
+    "5:     subq.l  #1,d5\n" \
+    "       jmi     9f\n" \
+    "       move.w  (a0),d0\n"                  /* the first frame over is one the meter looks at */ \
+    PEAKW_CMP("d0", "d6", "d7", "30", "31", "32") \
+    "       move.w  2(a0),d0\n" \
+    PEAKW_CMP("d0", "a2", "a3", "33", "34", "35") \
+    "6:\n" \
+    MIX_S16_FRAME(op, "", "") \
+    "       dbf     d5,6b\n" \
+    "9:     move.w  d6,(a4)+\n" \
+    "       move.w  d7,(a4)+\n" \
+    "       move.w  a2,(a4)+\n" \
+    "       move.w  a3,(a4)\n" \
+    "       movem.l (sp)+,d2-d7/a2-a4\n" \
+    "       rts\n" \
+    PEAKW_SET("d0", "d6", "d7", "20", "21", "22") \
+    PEAKW_SET("d2", "a2", "a3", "23", "24", "25") \
+    PEAKW_SET("d0", "d6", "d7", "30", "31", "32") \
+    PEAKW_SET("d0", "a2", "a3", "33", "34", "35"));
+
+MIX_S16_STEREO_PEAK_ASM(ari_mix_s16_stereo_peak_asm, "add.l")
+MIX_S16_STEREO_PEAK_ASM(ari_mix_s16_stereo_store_peak_asm, "move.l")
 
 /*
  * ari_mix_s16_stereo_linear: for each frame, per channel,
@@ -516,6 +716,48 @@ static void mix_s16_stereo_m68020(int32_t *acc, struct ari_mix_src *src, uint32_
 static void mix_s16_stereo_store_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
     mix_direct(acc, src, n, ari_mix_s16_stereo_store_asm);
+}
+
+typedef void (*direct_peak_asm_fn)(int32_t *, const int16_t *, int32_t, int32_t, uint32_t,
+                                   int16_t *);
+
+/* The pieces are a multiple of four frames, so the frames the scan looks
+ * at (every fourth from the first) are the same across them. */
+static inline __attribute__((always_inline)) void mix_direct_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n,
+                                   uint32_t *pl, uint32_t *pr, direct_peak_asm_fn asmfn)
+{
+    const int16_t *in = (const int16_t *)src->data + (src->pos >> 16) * 2;
+    int16_t mm[4] = { 0, 0, 0, 0 };
+    uint32_t left = n;
+    int32_t a, b;
+
+    src->pos += n << 16;
+    while (left) {
+        uint32_t k = left > 0xfffc ? 0xfffc : left;
+
+        asmfn(acc, in, src->gain_l, src->gain_r, k, mm);
+        acc += 2 * k;
+        in += 2 * k;
+        left -= k;
+    }
+    a = mm[0];
+    b = -(int32_t)mm[1];
+    *pl = (uint32_t)(a > b ? a : b);
+    a = mm[2];
+    b = -(int32_t)mm[3];
+    *pr = (uint32_t)(a > b ? a : b);
+}
+
+static void mix_s16_stereo_peak_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n,
+                                       uint32_t *pl, uint32_t *pr)
+{
+    mix_direct_peak(acc, src, n, pl, pr, ari_mix_s16_stereo_peak_asm);
+}
+
+static void mix_s16_stereo_store_peak_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n,
+                                             uint32_t *pl, uint32_t *pr)
+{
+    mix_direct_peak(acc, src, n, pl, pr, ari_mix_s16_stereo_store_peak_asm);
 }
 
 /*
@@ -765,17 +1007,6 @@ static void out_paula14_cal_m68020(int8_t *left_hi, int8_t *left_lo, int8_t *rig
     }
 }
 
-static void out_s16_m68020(int16_t *dst, const int32_t *acc, uint32_t n)
-{
-    while (n) {
-        uint32_t k = n > 0xffff ? 0xffff : n;
-
-        ari_out_s16_asm(dst, acc, k);
-        dst += 2 * k;
-        acc += 2 * k;
-        n -= k;
-    }
-}
 
 static void out_s8_m68020(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
                           uint32_t *dither)
@@ -932,7 +1163,7 @@ const struct ari_mix_ops ari_mix_ops_m68020 = {
     .mix_s16_mono_linear = ari_mix_s16_mono_linear,
     .mix_s8_stereo_linear = ari_mix_s8_stereo_linear,
     .mix_s8_mono_linear = ari_mix_s8_mono_linear,
-    .out_s16 = out_s16_m68020,
+    .out_s16 = ari_out_s16_asm,
     .out_s8 = out_s8_m68020,
     .out_paula14 = out_paula14_m68020,
     .mix_s16_stereo_nearest = mix_s16_stereo_nearest_m68020,
@@ -943,6 +1174,9 @@ const struct ari_mix_ops ari_mix_ops_m68020 = {
     .out_paula14_cal = out_paula14_cal_m68020,
     .peak_acc = ari_peak_acc_asm,
     .peak_s16_stereo = ari_peak_s16_stereo_asm,
+    .out_s16_peak = ari_out_s16_peak_asm,
+    .mix_s16_stereo_peak = mix_s16_stereo_peak_m68020,
+    .mix_s16_stereo_store_peak = mix_s16_stereo_store_peak_m68020,
 };
 
 #endif /* __m68k__ */

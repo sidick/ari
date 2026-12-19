@@ -80,6 +80,12 @@ static void test_table(void)
     t.mix_s16_stereo_linear_store = c->mix_s16_stereo_linear_store;
     CHECK(t.mix_s16_stereo_nearest != c->mix_s16_stereo_nearest);
     CHECK(t.mix_s16_stereo_nearest_store != c->mix_s16_stereo_nearest_store);
+    CHECK(t.out_s16_peak != c->out_s16_peak);
+    CHECK(t.mix_s16_stereo_peak != c->mix_s16_stereo_peak);
+    CHECK(t.mix_s16_stereo_store_peak != c->mix_s16_stereo_store_peak);
+    t.out_s16_peak = c->out_s16_peak;
+    t.mix_s16_stereo_peak = c->mix_s16_stereo_peak;
+    t.mix_s16_stereo_store_peak = c->mix_s16_stereo_store_peak;
     t.mix_s16_stereo_nearest = c->mix_s16_stereo_nearest;
     t.mix_s16_stereo_nearest_store = c->mix_s16_stereo_nearest_store;
     CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
@@ -140,7 +146,80 @@ static void test_out_s16(void)
                     if (c16[i] != a16[i])
                         ok = 0;
                 CHECK(ok);
+
+                /* And with the meter's scan in the same walk. */
+                {
+                    uint32_t pl = 1, pr = 2, ql = 3, qr = 4;
+
+                    memset(a16, 0x5a, sizeof(a16));
+                    ari_peak_acc(acc, n, &pl, &pr);
+                    ari_mix_ops_m68020.out_s16_peak(a16 + GUARD + off, acc, n, &ql, &qr);
+                    for (i = 0; i < sizeof(c16) / 2; i++)
+                        if (c16[i] != a16[i])
+                            ok = 0;
+                    CHECK(ok && pl == ql && pr == qr);
+                }
             }
+}
+
+/* One sample out of range in a block otherwise in range, at every place in
+ * it: the turn it is in is done again exactly and the turns after it stay in
+ * the exact loop for a while, to the end of the block or back to the fast
+ * way. The 16-bit stage, with and without the meter's scan (whose frames in
+ * those turns must still be looked at), and the 8-bit stage. Then with a
+ * second such sample after it: in the exact turns, in the last of them, and
+ * in the first turns done the fast way again. */
+static void test_out_one_clip(void)
+{
+    static const uint32_t lens[] = { 1, 3, 4, 5, 8, 9, 63, 64, 67, 68, 69, 72, 75, 76, 140, 441 };
+    static const uint32_t second[] = { 0, 9, 120, 128, 135, 136, 137, 144, 272 };
+    uint32_t li, at, i, si;
+
+    for (li = 0; li < sizeof(lens) / sizeof(lens[0]); li++)
+      for (si = 0; si < sizeof(second) / sizeof(second[0]); si++) {
+        uint32_t n = lens[li];
+
+        if (si && second[si] >= 2 * n)
+            continue;
+        for (at = 0; at < 2 * n; at += n > 100 ? 7 : 1) {
+            uint32_t pl = 1, pr = 2, ql = 3, qr = 4;
+            int ok = 1;
+
+            for (i = 0; i < 2 * n; i++)     /* in range for both stages */
+                acc[i] = (int32_t)(rnd() % 0x0ff00000) - 0x07f80000;
+            acc[at] = rnd() & 1 ? 0x08000000 + (int32_t)(rnd() % 0x1000000)
+                                : -0x08000001 - (int32_t)(rnd() % 0x1000000);
+            if (si && at + second[si] < 2 * n)
+                acc[at + second[si]] = rnd() & 1 ? 0x08000000 : -0x08000001;
+            memset(c16, 0x5a, sizeof(c16));
+            memset(a16, 0x5a, sizeof(a16));
+            ari_out_s16(c16 + GUARD, acc, n);
+            ari_mix_ops_m68020.out_s16(a16 + GUARD, acc, n);
+            for (i = 0; i < sizeof(c16) / 2; i++)
+                if (c16[i] != a16[i])
+                    ok = 0;
+            CHECK(ok);
+
+            memset(a16, 0x5a, sizeof(a16));
+            ari_peak_acc(acc, n, &pl, &pr);
+            ari_mix_ops_m68020.out_s16_peak(a16 + GUARD, acc, n, &ql, &qr);
+            for (i = 0; i < sizeof(c16) / 2; i++)
+                if (c16[i] != a16[i])
+                    ok = 0;
+            CHECK(ok && pl == ql && pr == qr);
+
+            memset(c8l, 0x5a, sizeof(c8l));
+            memset(c8r, 0x5a, sizeof(c8r));
+            memset(a8l, 0x5a, sizeof(a8l));
+            memset(a8r, 0x5a, sizeof(a8r));
+            ari_out_s8(c8l + GUARD, c8r + GUARD, acc, n, NULL);
+            ari_mix_ops_m68020.out_s8(a8l + GUARD, a8r + GUARD, acc, n, NULL);
+            for (i = 0; i < sizeof(c8l); i++)
+                if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                    ok = 0;
+            CHECK(ok);
+        }
+    }
 }
 
 static void test_out_s8(void)
@@ -388,6 +467,44 @@ static void test_mix_s16_stereo_linear(void)
                 sizeof(steps) / sizeof(steps[0]), 2200);
 }
 
+/* The direct loops that scan for the meter as they go: the accumulators and
+ * the position of the plain loop, and the scan's peaks, at every length
+ * from 0 to 13 and at random ones. */
+static void test_mix_peak(void)
+{
+    uint32_t round, v, i;
+
+    random_source();
+    for (round = 0; round < 300; round++)
+        for (v = 0; v < 2; v++) {
+            struct ari_mix_src sc, sa;
+            uint32_t n = round < 14 ? round : rnd() % 2200;
+            uint32_t pl = 1, pr = 2, ql = 3, qr = 4;
+            int ok = 1;
+
+            sc.data = sa.data = srcdata;
+            sc.pos = sa.pos = (rnd() % 40) << 16 | (rnd() % 65536);
+            sc.step = sa.step = 0x10000;
+            sc.gain_l = sa.gain_l = gain();
+            sc.gain_r = sa.gain_r = gain();
+            for (i = 0; i < 2 * 2200 + 16; i++)
+                macc_c[i] = macc_a[i] = sample();
+            ari_peak_s16_stereo(srcdata + (sc.pos >> 16) * 2, n, &pl, &pr);
+            if (v) {
+                ari_mix_s16_stereo_store(macc_c + 4, &sc, n);
+                ari_mix_ops_m68020.mix_s16_stereo_store_peak(macc_a + 4, &sa, n, &ql, &qr);
+            } else {
+                ari_mix_s16_stereo(macc_c + 4, &sc, n);
+                ari_mix_ops_m68020.mix_s16_stereo_peak(macc_a + 4, &sa, n, &ql, &qr);
+            }
+            for (i = 0; i < 2 * 2200 + 16; i++)
+                if (macc_c[i] != macc_a[i])
+                    ok = 0;
+            CHECK(ok && sc.pos == sa.pos);
+            CHECK(pl == ql && pr == qr);
+        }
+}
+
 /* The nearest-frame loops are four frames a turn and then the frames over:
  * every length from 0 to 13 at each step, add and store. */
 static void test_mix_nearest_counts(void)
@@ -508,6 +625,19 @@ static void test_long(void)
     CHECK(ok16);
     CHECK(ok8);
 
+    /* The 16-bit stage with the meter's scan, the same block. */
+    {
+        uint32_t pl = 1, pr = 2, ql = 3, qr = 4;
+        int okp = 1;
+
+        ari_peak_acc(big_acc, n, &pl, &pr);
+        ari_mix_ops_m68020.out_s16_peak(big_a16, big_acc, n, &ql, &qr);
+        for (i = 0; i < 2 * n; i++)
+            if (big_c16[i] != big_a16[i])
+                okp = 0;
+        CHECK(okp && pl == ql && pr == qr);
+    }
+
     /* Dither past the chunk: the state carries over from one piece to the next. */
     {
         uint32_t dc = 0x1234abcd, da = 0x1234abcd;
@@ -548,6 +678,50 @@ static void test_long(void)
     }
 }
 
+/* The direct loop with the scan, past one call to the assembler (65,532
+ * frames): the scan's frames stay every fourth from the first. The source's
+ * loudest samples are put only where a scan that lost step would miss them
+ * or find others. */
+static int32_t huge_c[2 * 65600], huge_a[2 * 65600];
+
+static void test_mix_peak_long(void)
+{
+    struct ari_mix_src sc, sa;
+    uint32_t n = 65600, i, v, pl = 1, pr = 2, ql = 3, qr = 4;
+    int ok = 1;
+
+    for (i = 0; i < 2 * LONG_SRC; i++)
+        long_src[i] = (int16_t)(rnd() % 2001) - 1000;
+    long_src[2 * 65536] = 30000;            /* a scanned frame, in the second piece */
+    long_src[2 * 65537 + 1] = -31000;       /* not scanned */
+    long_src[2 * 65596 + 1] = -29000;       /* scanned */
+    ari_peak_s16_stereo(long_src, n, &pl, &pr);
+    CHECK(pl == 30000 && pr == 29000);
+    for (v = 0; v < 2; v++) {               /* adding, then storing */
+        sc.data = sa.data = long_src;
+        sc.pos = sa.pos = 0x4321;
+        sc.step = sa.step = 0x10000;
+        sc.gain_l = sa.gain_l = gain();
+        sc.gain_r = sa.gain_r = gain();
+        for (i = 0; i < 2 * n; i++)
+            huge_c[i] = huge_a[i] = sample();
+        ql = 3;
+        qr = 4;
+        if (v) {
+            ari_mix_s16_stereo_store(huge_c, &sc, n);
+            ari_mix_ops_m68020.mix_s16_stereo_store_peak(huge_a, &sa, n, &ql, &qr);
+        } else {
+            ari_mix_s16_stereo(huge_c, &sc, n);
+            ari_mix_ops_m68020.mix_s16_stereo_peak(huge_a, &sa, n, &ql, &qr);
+        }
+        for (i = 0; i < 2 * n; i++)
+            if (huge_c[i] != huge_a[i])
+                ok = 0;
+        CHECK(ok && sc.pos == sa.pos);
+        CHECK(pl == ql && pr == qr);
+    }
+}
+
 int main(void)
 {
     test_table();
@@ -555,10 +729,13 @@ int main(void)
     test_mix_s16_stereo();
     test_mix_s16_stereo_linear();
     test_mix_nearest_counts();
+    test_mix_peak();
+    test_mix_peak_long();
     test_mix_long_blocks();
     test_peaks();
     test_out_s16();
     test_out_s8();
+    test_out_one_clip();
     test_out_s8_dither();
     test_out_s8_dither_clamps();
     test_out_paula14();

@@ -421,6 +421,27 @@ void ari_peak_s16_stereo(const int16_t *p, uint32_t frames, uint32_t *pl, uint32
     *pr = r;
 }
 
+/* The loops with their meter scans: here simply one after the other. */
+void ari_out_s16_peak(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr)
+{
+    ari_peak_acc(acc, n, pl, pr);
+    ari_out_s16(dst, acc, n);
+}
+
+void ari_mix_s16_stereo_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n, uint32_t *pl,
+                             uint32_t *pr)
+{
+    ari_peak_s16_stereo((const int16_t *)src->data + (src->pos >> 16) * 2, n, pl, pr);
+    ari_mix_s16_stereo(acc, src, n);
+}
+
+void ari_mix_s16_stereo_store_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n,
+                                   uint32_t *pl, uint32_t *pr)
+{
+    ari_peak_s16_stereo((const int16_t *)src->data + (src->pos >> 16) * 2, n, pl, pr);
+    ari_mix_s16_stereo_store(acc, src, n);
+}
+
 const struct ari_mix_ops ari_mix_ops_c = {
     ARI_MIX_OPS_VERSION,
     ari_mix_s16_stereo,
@@ -444,4 +465,7 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_mix_s16_stereo_store,
     ari_mix_s16_stereo_linear_store,
     ari_mix_s16_stereo_nearest_store,
+    ari_out_s16_peak,
+    ari_mix_s16_stereo_peak,
+    ari_mix_s16_stereo_store_peak,
 };

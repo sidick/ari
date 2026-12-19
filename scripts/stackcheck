@@ -61,7 +61,9 @@ MIX_OPS = ['ari_mix_s16_mono_linear', 'ari_mix_s16_mono', 'ari_mix_s16_stereo_li
            'ari_mix_s16_stereo', 'ari_mix_s8_mono_linear', 'ari_mix_s8_mono',
            'ari_mix_s8_stereo_linear', 'ari_mix_s8_stereo', 'ari_out_paula14', 'ari_out_s16',
            'ari_out_s8', 'mix_s16_stereo_linear_m68020', 'mix_s16_stereo_linear_store_m68020',
-           'mix_s16_stereo_m68020', 'mix_s16_stereo_store_m68020', 'out_s16_m68020']
+           'mix_s16_stereo_m68020', 'mix_s16_stereo_store_m68020',
+           'mix_s16_stereo_peak_m68020', 'mix_s16_stereo_store_peak_m68020',
+           'ari_out_s16_peak', 'ari_mix_s16_stereo_peak', 'ari_mix_s16_stereo_store_peak']
 # The prefs parser's line functions (core/src/prefs.c).
 PREFS_LINES = ['setting', 'stream_line', 'unit_line']
 

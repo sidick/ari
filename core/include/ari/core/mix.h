@@ -119,15 +119,29 @@ struct ari_mix_ops {
     void (*mix_s16_stereo_linear_store)(int32_t *, struct ari_mix_src *, uint32_t);
     /* Version 6: the same for the nearest-frame loop. */
     void (*mix_s16_stereo_nearest_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    /* Version 7: a loop and its meter scan in one walk over the data, with
+     * the scan's own results (peak_acc's for the output stage, and
+     * peak_s16_stereo's over the n frames mixed for the direct loops). Any
+     * may be NULL: the engine then calls the two separately. */
+    void (*out_s16_peak)(int16_t *, const int32_t *, uint32_t, uint32_t *, uint32_t *);
+    void (*mix_s16_stereo_peak)(int32_t *, struct ari_mix_src *, uint32_t, uint32_t *,
+                                uint32_t *);
+    void (*mix_s16_stereo_store_peak)(int32_t *, struct ari_mix_src *, uint32_t, uint32_t *,
+                                      uint32_t *);
 };
 
 #define ARI_METER_STRIDE 4
 
-#define ARI_MIX_OPS_VERSION 6
+#define ARI_MIX_OPS_VERSION 7
 
 void ari_mix_s16_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_out_s16_peak(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr);
+void ari_mix_s16_stereo_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n, uint32_t *pl,
+                             uint32_t *pr);
+void ari_mix_s16_stereo_store_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n,
+                                   uint32_t *pl, uint32_t *pr);
 void ari_peak_acc(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_peak_s16_stereo(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
 

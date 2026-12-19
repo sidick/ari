@@ -866,6 +866,67 @@ The floor target without `RATESNAP` (two streams in half the CPU) is still
 missed, by four points; `ahi.device`'s channel mixer runs the same loop for
 `HIFI` off.
 
+### 12. The meters' scans inside the 16-bit output stage and the direct loops
+
+The two meter scans read every block a second time: 9.7% of the 68030/50 with
+one 44.1 kHz stream to the Toccata, most of it memory access. Three new
+ops-table entries (version 7; any may be NULL, and the engine then scans
+separately as before) do a loop and its scan in one walk:
+`out_s16_peak` (the 16-bit output stage with `peak_acc`'s scan) and
+`mix_s16_stereo_peak` / `mix_s16_stereo_store_peak` (the direct 16-bit stereo
+loops with `peak_s16_stereo`'s scan of the frames they mix). The values are
+the scans' own: the same stride, the first frame of every four and the first
+of the frames over, each channel's greatest and least kept in registers. The
+C table has them as the two calls one after the other.
+
+`ari_out_s16_asm` was rewritten for it: four frames a turn, in range if the
+biased samples ORed together stay under 2^28 (one compare a turn), and a turn
+with a sample out of range done again exactly, as the 8-bit stage does. It
+counts turns in a longword, so it takes any length in one call.
+
+Bit-identical output and meters: `test_mix` (C: combined = separate),
+`test_engine` (`test_peak_equivalence`: output and all four meters pass by pass
+with the entries and without, twelve cases, both tables), `test_mix_m68020`
+(the stage and both loops against the C loop and the C scan: boundary
+accumulators, every length, past the 65,532-frame piece with the loudest
+samples placed to show a scan out of step) on the 68020, 68030 and 68060; each
+checked to fail for a deliberate fault. `itest`, `ahitest`, `devtest`,
+`volamostest` and `stackcheck` pass.
+
+| | before | after |
+| --- | ---: | ---: |
+| volamos 68030/50, cycles a 441-frame pass (`enginebench 200 22050 s16`) | 75,210 | 64,869 |
+| volamos 68020/14.19 | 80,612 | 69,289 |
+| volamos 68060/50 | 12,641 | 10,180 |
+| Copperline `toccata-030` (one 44.1 kHz stream): server mix; machine busy | 1,770 ms (15.5%); 46.4% | 1,519 ms (13.3%); 44.0% |
+| Copperline `toccata-060` | 339 ms (2.9%); 23.4% | 286 ms (2.4%); 22.9% |
+
+The one-compare-a-turn design costs a mix that clips: a turn with a sample
+out of range is done twice. So after such a turn the next 16 turns (64
+frames) go straight to the exact loop, the meter's compares with them, before
+the fast way is tried again; the 8-bit stage, which has the same shape, now
+does the same. With seven samples in eight clipping (the bench's ramp at
+eight times gain, far beyond anything listenable), on the 68030/50:
+
+| cycles a pass, mix clipping | a sample at a time | one compare a turn | with the 16 turns |
+| --- | ---: | ---: | ---: |
+| 16-bit (`s16`) | 89,962 (before this entry) | 108,688 | 91,868 |
+| 8-bit (`s8`) | never built | 110,431 (before this entry) | 90,753 |
+
+Without clipping the 16 turns change nothing: 64,841 cycles a pass for the
+16-bit stage (the table above has 64,869, measured before a forwarding
+wrapper around the stage was removed) and 67,432 for the 8-bit. A mix that
+clips now and then, but more often than once in 68 frames, stays in the exact
+loop and so runs at about the old stage's speed, not the new one's; not
+measured.
+`test_out_one_clip` puts one sample out of range at every place in blocks of
+sixteen lengths, for both stages and the scan.
+
+The Paula stages (8-bit and 14-bit) and the resampling loops still scan
+separately: `mixer-3` (Paula and null, resampled streams) is unchanged at
+4,580 ms. A resampled stream's scan is over source frames, which the loop
+does not visit one for one, so only the output stages are left to fold.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

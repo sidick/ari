@@ -813,6 +813,10 @@ static void test_ratesnap(void)
  * stream that adds, silence, and from 8 on at overload level 1, where the
  * nearest-frame loop runs: one stream, a 44.1 kHz one, two resampled
  * streams (store then add), and a ring that runs dry (a short tail)). */
+/* Where run_store_case() notes the meters after every pass (the output's two
+ * and the first stream's two), if set. */
+static uint32_t *store_meters;
+
 static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *out)
 {
     struct ari_engine e;
@@ -845,14 +849,60 @@ static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *
     for (pass = 0; pass < 8; pass++) {
         if (which == 7)                         /* case 7: the first never has any */
             ;
-        else if ((which != 5 && which != 11) || pass != 3)  /* 5, 11: the ring runs dry once */
+        else if (which == 12) {                 /* 12: a direct stream drains, the last pass short */
+            if (pass < 3)
+                ari_ring_write(a->ring, (const uint8_t *)in + pass * 400, 800);
+            else if (pass == 3) {
+                ari_ring_write(a->ring, (const uint8_t *)in + pass * 400, 120);
+                a->ring->client_flags |= ARI_RING_C_DRAIN;
+            }
+        } else if ((which != 5 && which != 11) || pass != 3)  /* 5, 11: the ring runs dry once */
             ari_ring_write(a->ring, (const uint8_t *)in + pass * 400,
                            (which == 5 || which == 11) && pass > 3 ? 1200 : 800);
         if (b)
             ari_ring_write(b->ring, (const uint8_t *)in + 1000 + pass * 400, 800);
         mix_into(&e, o, out + pass * 200);
+        if (store_meters) {
+            store_meters[pass * 4] = o->peak_l;
+            store_meters[pass * 4 + 1] = o->peak_r;
+            store_meters[pass * 4 + 2] = a->peak_l;
+            store_meters[pass * 4 + 3] = a->peak_r;
+        }
     }
     ari_engine_free(&e, 1);
+}
+
+/* The loops that do the meter's scan as they go (the output stage, and the
+ * direct loops): the same output and the same meters, pass by pass, as with
+ * those entries removed (the scans then run on their own), in every case
+ * above and through both tables. In the first case (one direct stream that
+ * stores) every meter is non-zero in every pass, so they are read. */
+static void test_peak_equivalence(void)
+{
+    const struct ari_mix_ops *tables[2] = { &ari_mix_ops_c, ARI_MIX_OPS_BEST };
+    static int16_t x[8 * 200], y[8 * 200];
+    static uint32_t mx[8 * 4], my[8 * 4];
+    int which, t, i;
+
+    for (t = 0; t < 2; t++) {
+        struct ari_mix_ops without = *tables[t];
+
+        without.out_s16_peak = NULL;
+        without.mix_s16_stereo_peak = NULL;
+        without.mix_s16_stereo_store_peak = NULL;
+        for (which = 0; which <= 12; which++) {
+            store_meters = mx;
+            run_store_case(tables[t], which, x);
+            store_meters = my;
+            run_store_case(&without, which, y);
+            store_meters = NULL;
+            CHECK(memcmp(x, y, sizeof(x)) == 0);
+            CHECK(memcmp(mx, my, sizeof(mx)) == 0);
+            if (which == 0)
+                for (i = 0; i < 8 * 4; i++)
+                    CHECK(mx[i] != 0);
+        }
+    }
 }
 
 /* Through the C table and the best one for the CPU (the assembler on
@@ -869,7 +919,7 @@ static void test_store_equivalence(void)
         without.mix_s16_stereo_store = NULL;
         without.mix_s16_stereo_linear_store = NULL;
         without.mix_s16_stereo_nearest_store = NULL;
-        for (which = 0; which <= 11; which++) {
+        for (which = 0; which <= 12; which++) {
             run_store_case(tables[t], which, x);
             run_store_case(&without, which, y);
             CHECK(memcmp(x, y, sizeof(x)) == 0);
@@ -880,6 +930,7 @@ static void test_store_equivalence(void)
 int main(void)
 {
     test_store_equivalence();
+    test_peak_equivalence();
     test_ratesnap();
     test_engine_model();
     test_engine_wrap();
