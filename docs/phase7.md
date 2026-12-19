@@ -768,6 +768,35 @@ the target. Simon's direction: the floor machine is supported where that is
 reasonable, but ARI is not to be shaped around it: faster machines are the
 recommendation.
 
+### 9. Paula 14-bit output in assembler
+
+`ari_out_paula14` and `ari_out_paula14_cal` (the default `MODE 14`, plain and
+through a calibration table) were the largest output stages still in C: volamos
+`--profile` of `enginebench` put the plain one at 51,293 cycles a 441-frame
+pass, 51% of it. Both are now assembler (`core/src/mix_m68020.c`), by the
+range trick of the 8-bit stage: with a bias of 2^27 added, a sample is in range
+if it is below 2^28 as unsigned, and then `u = (acc + 2^27) >> 12` is the
+16-bit sample plus 32,768, so the high byte is `u >> 8` with its top bit flipped and
+the low is `(u >> 2) & 0x3f`; the calibrated one indexes its tables by `u` with
+the top bit flipped. Out-of-range samples (out of line) take u = 0 or 65,535,
+undoing the bias to find the sign as adding it can wrap.
+
+Bit-identical to the C routines: `test_mix_m68020` compares all four planes,
+plain and calibrated (random tables), on random and boundary accumulators,
+every length from 0 to 1,023 and odd plane addresses, on the 68020, 68030 and
+68060 under volamos. volamos 68030/50 with `--cache`, `enginebench 200 22050`,
+cycles a pass:
+
+| | before | after |
+| --- | ---: | ---: |
+| Paula 14-bit, the stage | 51,293 | 35,873 |
+| Paula 14-bit, the whole pass | 99,855 | 84,636 |
+| calibrated, the stage | 59,690 | 35,897 |
+| calibrated, the whole pass (table build apart) | 108,270 | 84,707 |
+
+Not yet measured on Copperline's 68020 with chip-RAM waits; `scripts/paulatest`
+passes.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

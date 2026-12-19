@@ -66,9 +66,12 @@ static void test_table(void)
 
     struct ari_mix_ops t = *a;
 
-    /* Every entry but the four in assembler is the C routine (and none is
+    /* Every entry but those in assembler is the C routine (and none is
      * missing, whatever fields the struct has). */
     CHECK(t.out_s16 != c->out_s16 && t.out_s8 != c->out_s8);
+    CHECK(t.out_paula14 != c->out_paula14 && t.out_paula14_cal != c->out_paula14_cal);
+    t.out_paula14 = c->out_paula14;
+    t.out_paula14_cal = c->out_paula14_cal;
     CHECK(t.mix_s16_stereo != c->mix_s16_stereo);
     CHECK(t.mix_s16_stereo_linear != c->mix_s16_stereo_linear);
     CHECK(t.mix_s16_stereo_store != c->mix_s16_stereo_store);
@@ -162,6 +165,60 @@ static void test_out_s8(void)
                             ok = 0;
                     CHECK(ok);
                 }
+}
+
+/* Paula 14-bit, plain and through a calibration table: the four planes, on
+ * the same random and boundary accumulators, odd start addresses included.
+ * The tables are random, so a wrong index shows. */
+static int8_t cp[4][MAXN + 2 * GUARD + 4], ap[4][MAXN + 2 * GUARD + 4];
+static uint16_t cal_l[65536], cal_r[65536];
+
+static void test_out_paula14(void)
+{
+    static const uint32_t lens[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65,
+                                     220, 441, 882, 1000, 1023 };
+    uint32_t li, off, pass, k, i;
+
+    for (i = 0; i < 65536; i++) {
+        cal_l[i] = (uint16_t)rnd();
+        cal_r[i] = (uint16_t)rnd();
+    }
+    for (pass = 0; pass < 6; pass++)
+        for (li = 0; li < sizeof(lens) / sizeof(lens[0]); li++)
+            for (off = 0; off < 2; off++) {
+                uint32_t n = lens[li];
+                int ok = 1, okc = 1;
+
+                fill(n);
+                for (k = 0; k < 4; k++) {
+                    memset(cp[k], 0x5a, sizeof(cp[k]));
+                    memset(ap[k], 0x5a, sizeof(ap[k]));
+                }
+                ari_out_paula14(cp[0] + GUARD + off, cp[1] + GUARD, cp[2] + GUARD + off,
+                                cp[3] + GUARD + 1, acc, n);
+                ari_mix_ops_m68020.out_paula14(ap[0] + GUARD + off, ap[1] + GUARD,
+                                               ap[2] + GUARD + off, ap[3] + GUARD + 1, acc, n);
+                for (k = 0; k < 4; k++)
+                    for (i = 0; i < sizeof(cp[k]); i++)
+                        if (cp[k][i] != ap[k][i])
+                            ok = 0;
+                CHECK(ok);
+
+                for (k = 0; k < 4; k++) {
+                    memset(cp[k], 0x5a, sizeof(cp[k]));
+                    memset(ap[k], 0x5a, sizeof(ap[k]));
+                }
+                ari_out_paula14_cal(cp[0] + GUARD, cp[1] + GUARD + off, cp[2] + GUARD + 1,
+                                    cp[3] + GUARD, acc, n, cal_l, cal_r);
+                ari_mix_ops_m68020.out_paula14_cal(ap[0] + GUARD, ap[1] + GUARD + off,
+                                                   ap[2] + GUARD + 1, ap[3] + GUARD, acc, n,
+                                                   cal_l, cal_r);
+                for (k = 0; k < 4; k++)
+                    for (i = 0; i < sizeof(cp[k]); i++)
+                        if (cp[k][i] != ap[k][i])
+                            okc = 0;
+                CHECK(okc);
+            }
 }
 
 /* With dither the C routine runs, and the state it leaves is the same. */
@@ -314,6 +371,7 @@ static void test_mix_long_blocks(void)
 static int32_t big_acc[2 * 65600];
 static int16_t big_c16[2 * 65600], big_a16[2 * 65600];
 static int8_t big_c8l[65600], big_c8r[65600], big_a8l[65600], big_a8r[65600];
+static int8_t big_cll[65600], big_clr[65600], big_all[65600], big_alr[65600];
 
 static void test_long(void)
 {
@@ -334,6 +392,32 @@ static void test_long(void)
             ok8 = 0;
     CHECK(ok16);
     CHECK(ok8);
+
+    /* Paula 14-bit past the 65,535-frame chunk, plain and calibrated; the
+     * planes are the s8 buffers (high) and four more (low). */
+    {
+        int okp = 1, okc = 1;
+
+        for (i = 0; i < 65536; i++) {
+            cal_l[i] = (uint16_t)rnd();
+            cal_r[i] = (uint16_t)rnd();
+        }
+        ari_out_paula14(big_c8l, big_cll, big_c8r, big_clr, big_acc, n);
+        ari_mix_ops_m68020.out_paula14(big_a8l, big_all, big_a8r, big_alr, big_acc, n);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_cll[i] != big_all[i] ||
+                big_c8r[i] != big_a8r[i] || big_clr[i] != big_alr[i])
+                okp = 0;
+        ari_out_paula14_cal(big_c8l, big_cll, big_c8r, big_clr, big_acc, n, cal_l, cal_r);
+        ari_mix_ops_m68020.out_paula14_cal(big_a8l, big_all, big_a8r, big_alr, big_acc, n,
+                                           cal_l, cal_r);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_cll[i] != big_all[i] ||
+                big_c8r[i] != big_a8r[i] || big_clr[i] != big_alr[i])
+                okc = 0;
+        CHECK(okp);
+        CHECK(okc);
+    }
 }
 
 int main(void)
@@ -347,5 +431,6 @@ int main(void)
     test_out_s16();
     test_out_s8();
     test_out_s8_dither();
+    test_out_paula14();
     return TEST_RESULT();
 }

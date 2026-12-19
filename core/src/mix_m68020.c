@@ -22,6 +22,11 @@
 /* n frames, 0 to 65535 (a longer block goes in pieces: see the wrappers). */
 void ari_out_s16_asm(int16_t *dst, const int32_t *acc, uint32_t n);
 void ari_out_s8_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n);
+void ari_out_paula14_asm(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi, int8_t *right_lo,
+                         const int32_t *acc, uint32_t n);
+void ari_out_paula14_cal_asm(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
+                             int8_t *right_lo, const int32_t *acc, uint32_t n,
+                             const uint16_t *cal_left, const uint16_t *cal_right);
 void ari_peak_acc_asm(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_peak_s16_stereo_asm(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_mix_s16_stereo_store_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr, uint32_t n);
@@ -423,6 +428,181 @@ static void mix_s16_stereo_store_m68020(int32_t *acc, struct ari_mix_src *src, u
     mix_direct(acc, src, n, ari_mix_s16_stereo_store_asm);
 }
 
+/*
+ * ari_out_paula14: the clipped 16-bit sample l = clip16(acc >> 12) as the
+ * high byte (l >> 8) and the low byte's top six bits ((l >> 2) & 0x3f), a
+ * channel at a time into four planes. With the bias 2^27 added, the
+ * accumulator is in range if it is below 2^28 as unsigned, and then
+ * u = (acc + 2^27) >> 12 is l + 32768: the high byte is (u >> 8) with its
+ * top bit flipped (subtracting 128 from a byte) and the low is (u >> 2) & 0x3f
+ * (32768 >> 2 is a multiple of 64). An out-of-range sample (out of line)
+ * takes u = 0 or 65535; the bias is taken off again to tell which, as
+ * adding it can wrap a very large accumulator.
+ */
+__asm__(
+    "       .text\n"
+    "       .even\n"
+    "       .globl  _ari_out_paula14_asm\n"
+    "_ari_out_paula14_asm:\n"
+    "       movem.l d2-d7/a2-a4,-(sp)\n"
+    "       move.l  40(sp),a1\n"                /* left_hi */
+    "       move.l  44(sp),a2\n"                /* left_lo */
+    "       move.l  48(sp),a3\n"                /* right_hi */
+    "       move.l  52(sp),a4\n"                /* right_lo */
+    "       move.l  56(sp),a0\n"                /* acc */
+    "       move.l  60(sp),d1\n"                /* n */
+    "       subq.l  #1,d1\n"
+    "       bmi.s   9f\n"
+    "       move.l  #0x08000000,d3\n"           /* the bias */
+    "       move.l  #0x10000000,d4\n"           /* the range after it */
+    "       moveq   #12,d5\n"
+    "       moveq   #0x3f,d6\n"
+    "       moveq   #-128,d7\n"                 /* 0x80 as a byte */
+    "1:     move.l  (a0)+,d0\n"
+    "       add.l   d3,d0\n"
+    "       cmp.l   d4,d0\n"
+    "       bcc.s   5f\n"
+    "2:     lsr.l   d5,d0\n"
+    "       move.w  d0,d2\n"
+    "       lsr.w   #8,d2\n"
+    "       eor.b   d7,d2\n"
+    "       move.b  d2,(a1)+\n"
+    "       lsr.w   #2,d0\n"
+    "       and.b   d6,d0\n"
+    "       move.b  d0,(a2)+\n"
+    "       move.l  (a0)+,d0\n"
+    "       add.l   d3,d0\n"
+    "       cmp.l   d4,d0\n"
+    "       bcc.s   6f\n"
+    "3:     lsr.l   d5,d0\n"
+    "       move.w  d0,d2\n"
+    "       lsr.w   #8,d2\n"
+    "       eor.b   d7,d2\n"
+    "       move.b  d2,(a3)+\n"
+    "       lsr.w   #2,d0\n"
+    "       and.b   d6,d0\n"
+    "       move.b  d0,(a4)+\n"
+    "       dbf     d1,1b\n"
+    "9:     movem.l (sp)+,d2-d7/a2-a4\n"
+    "       rts\n"
+    "5:     sub.l   d3,d0\n"                    /* left out of range */
+    "       bmi.s   4f\n"
+    "       move.l  #0xffff,d0\n"
+    "       lsl.l   #8,d0\n"                    /* u = 65535 in bits 12 and up */
+    "       lsl.l   #4,d0\n"
+    "       bra.s   2b\n"
+    "4:     moveq   #0,d0\n"
+    "       bra.s   2b\n"
+    "6:     sub.l   d3,d0\n"                    /* right out of range */
+    "       bmi.s   7f\n"
+    "       move.l  #0xffff,d0\n"
+    "       lsl.l   #8,d0\n"
+    "       lsl.l   #4,d0\n"
+    "       bra.s   3b\n"
+    "7:     moveq   #0,d0\n"
+    "       bra.s   3b\n");
+
+/*
+ * ari_out_paula14_cal: the calibration tables are indexed by l as 16 bits
+ * (l = u - 32768, so u with the top bit flipped) and give the two bytes:
+ * the entry's high byte for the high plane, its low byte for the low (as
+ * the C routine does). u is at most 65535, so d0's upper word is clear
+ * for the scaled index.
+ */
+__asm__(
+    "       .text\n"
+    "       .even\n"
+    "       .globl  _ari_out_paula14_cal_asm\n"
+    "_ari_out_paula14_cal_asm:\n"
+    "       movem.l d2-d6/a2-a6,-(sp)\n"
+    "       move.l  44(sp),a1\n"                /* left_hi */
+    "       move.l  48(sp),a2\n"                /* left_lo */
+    "       move.l  52(sp),a3\n"                /* right_hi */
+    "       move.l  56(sp),a4\n"                /* right_lo */
+    "       move.l  60(sp),a0\n"                /* acc */
+    "       move.l  64(sp),d1\n"                /* n */
+    "       move.l  68(sp),a5\n"                /* cal_left */
+    "       move.l  72(sp),a6\n"                /* cal_right */
+    "       subq.l  #1,d1\n"
+    "       bmi.s   9f\n"
+    "       move.l  #0x08000000,d3\n"
+    "       move.l  #0x10000000,d4\n"
+    "       moveq   #12,d5\n"
+    "       move.w  #0x8000,d6\n"
+    "1:     move.l  (a0)+,d0\n"
+    "       add.l   d3,d0\n"
+    "       cmp.l   d4,d0\n"
+    "       bcc.s   5f\n"
+    "2:     lsr.l   d5,d0\n"
+    "       eor.w   d6,d0\n"
+    "       move.w  (a5,d0.l*2),d2\n"
+    "       move.b  d2,(a2)+\n"
+    "       lsr.w   #8,d2\n"
+    "       move.b  d2,(a1)+\n"
+    "       move.l  (a0)+,d0\n"
+    "       add.l   d3,d0\n"
+    "       cmp.l   d4,d0\n"
+    "       bcc.s   6f\n"
+    "3:     lsr.l   d5,d0\n"
+    "       eor.w   d6,d0\n"
+    "       move.w  (a6,d0.l*2),d2\n"
+    "       move.b  d2,(a4)+\n"
+    "       lsr.w   #8,d2\n"
+    "       move.b  d2,(a3)+\n"
+    "       dbf     d1,1b\n"
+    "9:     movem.l (sp)+,d2-d6/a2-a6\n"
+    "       rts\n"
+    "5:     sub.l   d3,d0\n"
+    "       bmi.s   4f\n"
+    "       move.l  #0xffff,d0\n"
+    "       lsl.l   #8,d0\n"
+    "       lsl.l   #4,d0\n"
+    "       bra.s   2b\n"
+    "4:     moveq   #0,d0\n"
+    "       bra.s   2b\n"
+    "6:     sub.l   d3,d0\n"
+    "       bmi.s   7f\n"
+    "       move.l  #0xffff,d0\n"
+    "       lsl.l   #8,d0\n"
+    "       lsl.l   #4,d0\n"
+    "       bra.s   3b\n"
+    "7:     moveq   #0,d0\n"
+    "       bra.s   3b\n");
+
+static void out_paula14_m68020(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
+                               int8_t *right_lo, const int32_t *acc, uint32_t n)
+{
+    while (n) {
+        uint32_t k = n > 0xffff ? 0xffff : n;
+
+        ari_out_paula14_asm(left_hi, left_lo, right_hi, right_lo, acc, k);
+        left_hi += k;
+        left_lo += k;
+        right_hi += k;
+        right_lo += k;
+        acc += 2 * k;
+        n -= k;
+    }
+}
+
+static void out_paula14_cal_m68020(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
+                                   int8_t *right_lo, const int32_t *acc, uint32_t n,
+                                   const uint16_t *cal_left, const uint16_t *cal_right)
+{
+    while (n) {
+        uint32_t k = n > 0xffff ? 0xffff : n;
+
+        ari_out_paula14_cal_asm(left_hi, left_lo, right_hi, right_lo, acc, k, cal_left,
+                                cal_right);
+        left_hi += k;
+        left_lo += k;
+        right_hi += k;
+        right_lo += k;
+        acc += 2 * k;
+        n -= k;
+    }
+}
+
 static void out_s16_m68020(int16_t *dst, const int32_t *acc, uint32_t n)
 {
     while (n) {
@@ -585,12 +765,12 @@ const struct ari_mix_ops ari_mix_ops_m68020 = {
     .mix_s8_mono_linear = ari_mix_s8_mono_linear,
     .out_s16 = out_s16_m68020,
     .out_s8 = out_s8_m68020,
-    .out_paula14 = ari_out_paula14,
+    .out_paula14 = out_paula14_m68020,
     .mix_s16_stereo_nearest = ari_mix_s16_stereo_nearest,
     .mix_s16_mono_nearest = ari_mix_s16_mono_nearest,
     .mix_s8_stereo_nearest = ari_mix_s8_stereo_nearest,
     .mix_s8_mono_nearest = ari_mix_s8_mono_nearest,
-    .out_paula14_cal = ari_out_paula14_cal,
+    .out_paula14_cal = out_paula14_cal_m68020,
     .peak_acc = ari_peak_acc_asm,
     .peak_s16_stereo = ari_peak_s16_stereo_asm,
 };
