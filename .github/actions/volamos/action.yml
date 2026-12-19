@@ -21,7 +21,7 @@ runs:
   using: composite
   steps:
     - id: cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/volamos
         key: volamos-${{ inputs.rev }}-${{ runner.os }}-${{ runner.arch }}
@@ -33,7 +33,7 @@ runs:
             --rev '${{ inputs.rev }}' --root "$RUNNER_TEMP/volamos" volamos
     # Saved at once, so a later failing test does not lose the build.
     - if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/volamos
         key: volamos-${{ inputs.rev }}-${{ runner.os }}-${{ runner.arch }}
