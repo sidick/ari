@@ -58,7 +58,7 @@ with `mixbench` or `enginebench`, before and after.
 | AriMixer rebuilds the whole window for a stream added or removed | Every gadget is made and laid out again; adding or removing one row in place would avoid it | `tools/arimixer.c` |
 | **(Done, `phase7.md` 9: 51,293 to 35,873 cycles a pass, calibrated 59,690 to 35,897)** **Paula 14-bit, the default `MODE`, is the largest stage still in C** | volamos `--profile`, 68030/50 with `--cache`, `enginebench 200 22050 p14`: `ari_out_paula14` 51,293 cycles a 441-frame pass (116 a frame), 51% of a 99,855-cycle pass; the assembler `ari_out_s8` stage is 21,172 and `ari_out_s16` 26,540. `ari_out_paula14_cal` (calibrated) 59,690. Before this, only the 8-bit and 16-bit stages had an assembler version (`phase7.md`, "Tuning log" 1). The loop is two clips, four byte stores and a shift/mask a frame; at the 8-bit stage's cost per frame it would be about 25,000, a quarter of the pass | volamos `--profile` of `enginebench`, 2026-12-19 |
 | `ari_paula_cal_table` costs 6.3 million cycles once | volamos 68030/50: 6,326,018 cycles (127 ms), run when the calibrated 14-bit output starts. On a 68020/14 that is at least 0.45 s with no chip-RAM waits; a table computed in a smaller form, or built a slice a pass behind the playing output, would not stall the start | volamos `--profile`, `enginebench ... p14c` |
-| `DITHER YES` on Paula 8-bit adds 82% to a pass | `ari_out_s8` with dither (C) 79,067 cycles a pass against 21,172 without; whole pass 127,710 against 69,951. Same lead as "The 8-bit output with dither is still C" above, now with the figure that makes it the second-largest stage | volamos `--profile`, `enginebench ... s8d` |
+| **(Done, `phase7.md` 10: 61,890 a pass, 22% less)** `DITHER YES` on Paula 8-bit adds 82% to a pass | `ari_out_s8` with dither (C) 79,067 cycles a pass against 21,172 without; whole pass 127,710 against 69,951. Same lead as "The 8-bit output with dither is still C" above, now with the figure that makes it the second-largest stage | volamos `--profile`, `enginebench ... s8d` |
 | `bench/chmixbench` still reports the C output stage | `ari_out_s16` 38,000 cycles a pass in the bench against 26,540 for the assembler stage the server runs; the mix of four 44.1 kHz voices is 365,800 cycles a pass (`ari_mix_s16_stereo_linear_asm`, 91,500 a voice), 88% of the bench and the real cost | volamos `--profile` of `chmixbench`; see the table-argument lead above |
 
 ## Memory
@@ -105,7 +105,7 @@ with `mixbench` or `enginebench`, before and after.
   rather than the newest.
 
 
-- **The 8-bit output with dither is still C** (`ari_out_s8` with a dither
+- **(Done, `phase7.md` 10: 79,067 to 61,890 cycles a pass)** **The 8-bit output with dither is still C** (`ari_out_s8` with a dither
   state): the assembler stage covers the non-dither path only, so
   `DITHER YES` on Paula gets none of the output-stage gain
   (`phase7.md`, "Tuning log" 1). The xorshift step and the two noise values

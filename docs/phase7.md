@@ -797,6 +797,33 @@ cycles a pass:
 Not yet measured on Copperline's 68020 with chip-RAM waits; `scripts/paulatest`
 passes.
 
+### 10. The dithered 8-bit output in assembler
+
+`ari_out_s8` with a dither state was the last output stage in C (79,067 cycles
+a 441-frame pass on volamos 68030/50 with `--cache`, `enginebench 200 22050
+s8d`, 62% of the pass). Now `ari_out_s8_dither_asm`: the xorshift32 step a
+frame, the left noise byte 3 minus byte 2 and the right byte 1 minus byte 0,
+`(acc >> 12) + noise` and `>> 8` clamped to a byte (clip16 then `>> 8` is the
+same as `>> 8` then clamp). The state goes in and out through the pointer, so
+a block in pieces carries on; 65,535 frames are the most one call takes.
+
+Bit-identical to the C routine, planes and state after: `test_mix_m68020`
+runs nine states (the noise bytes at 0x00 and 0xff, 1, 0xffffffff, ...), every
+length to 1,023, odd plane addresses and the boundary accumulators, and a
+block past the chunk, on the 68020, 68030 and 68060. Two ways of getting the
+noise were measured and the plain moves won: four `bfextu` 65,418 cycles a
+pass, byte moves 61,890, both noises as two lanes of one subtraction 63,212
+(its immediates cost more than the instructions it saves). Cycles a pass:
+
+| | before | after |
+| --- | ---: | ---: |
+| the stage | 79,067 | 61,890 |
+| the whole pass, one 22,050 Hz stream, `DITHER YES` | 127,710 | 110,600 |
+
+A 22% gain, not the half the other stages gave: about 42 instructions a frame
+remain (the three xorshift lines, the noise, and two clamps), so a further
+step needs a cheaper noise or a different clamp rather than better scheduling.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

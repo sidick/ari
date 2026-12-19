@@ -19,9 +19,15 @@
 
 #include <ari/core/mix.h>
 
+/* The assembler stages hard-code the shift (12): ari_out_s16, ari_out_s8 and
+ * the Paula stages, and the dither's word compares rely on its range. */
+_Static_assert(ARI_MIX_SHIFT == 12, "the output stages in assembler assume a shift of 12");
+
 /* n frames, 0 to 65535 (a longer block goes in pieces: see the wrappers). */
 void ari_out_s16_asm(int16_t *dst, const int32_t *acc, uint32_t n);
 void ari_out_s8_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n);
+void ari_out_s8_dither_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
+                           uint32_t *dither);
 void ari_out_paula14_asm(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi, int8_t *right_lo,
                          const int32_t *acc, uint32_t n);
 void ari_out_paula14_cal_asm(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
@@ -561,6 +567,86 @@ __asm__(
     "7:     moveq   #0,d0\n"
     "       bra.s   3b\n");
 
+/*
+ * ari_out_s8 with dither: the xorshift32 step a frame (x ^= x << 13, x ^= x >> 17,
+ * x ^= x << 5), the left noise the top byte minus the next, the right the
+ * low byte minus the one above it; then clip16(acc >> 12 + noise) >> 8,
+ * which is (acc >> 12 + noise) >> 8 clamped to a byte. The state is read
+ * from and written back through the pointer, so a block in pieces (see the
+ * wrapper) carries on from where the last one stopped.
+ */
+__asm__(
+    "       .text\n"
+    "       .even\n"
+    "       .globl  _ari_out_s8_dither_asm\n"
+    "_ari_out_s8_dither_asm:\n"
+    "       movem.l d2-d7/a2,-(sp)\n"
+    "       move.l  32(sp),a1\n"                /* left */
+    "       move.l  36(sp),a2\n"                /* right */
+    "       move.l  44(sp),d1\n"                /* n */
+    "       move.l  48(sp),a0\n"                /* dither */
+    "       move.l  (a0),d4\n"                  /* the state */
+    "       move.l  a0,-(sp)\n"                 /* kept to store it back */
+    "       move.l  44(sp),a0\n"                /* acc, the stack one longword deeper */
+    "       subq.l  #1,d1\n"
+    "       bmi.s   9f\n"
+    "       moveq   #12,d3\n"
+    "       moveq   #13,d5\n"
+    "       moveq   #17,d6\n"
+    "1:     move.l  d4,d2\n"
+    "       lsl.l   d5,d2\n"
+    "       eor.l   d2,d4\n"
+    "       move.l  d4,d2\n"
+    "       lsr.l   d6,d2\n"
+    "       eor.l   d2,d4\n"
+    "       move.l  d4,d2\n"
+    "       lsl.l   #5,d2\n"
+    "       eor.l   d2,d4\n"
+    "       move.l  d4,d2\n"                    /* the left noise: byte 3 - byte 2 */
+    "       swap    d2\n"
+    "       moveq   #0,d7\n"
+    "       move.b  d2,d7\n"
+    "       lsr.w   #8,d2\n"
+    "       sub.w   d7,d2\n"
+    "       ext.l   d2\n"
+    "       move.l  (a0)+,d0\n"
+    "       asr.l   d3,d0\n"
+    "       add.l   d2,d0\n"
+    "       asr.l   #8,d0\n"
+    "       cmp.w   #127,d0\n"
+    "       bgt.s   5f\n"
+    "       cmp.w   #-128,d0\n"
+    "       blt.s   6f\n"
+    "2:     move.b  d0,(a1)+\n"
+    "       move.w  d4,d2\n"                    /* the right noise: byte 1 - byte 0 */
+    "       moveq   #0,d7\n"
+    "       move.b  d2,d7\n"
+    "       lsr.w   #8,d2\n"
+    "       sub.w   d7,d2\n"
+    "       ext.l   d2\n"
+    "       move.l  (a0)+,d0\n"
+    "       asr.l   d3,d0\n"
+    "       add.l   d2,d0\n"
+    "       asr.l   #8,d0\n"
+    "       cmp.w   #127,d0\n"
+    "       bgt.s   7f\n"
+    "       cmp.w   #-128,d0\n"
+    "       blt.s   8f\n"
+    "3:     move.b  d0,(a2)+\n"
+    "       dbf     d1,1b\n"
+    "9:     move.l  (sp)+,a0\n"
+    "       move.l  d4,(a0)\n"
+    "       movem.l (sp)+,d2-d7/a2\n"
+    "       rts\n"
+    "5:     moveq   #127,d0\n"
+    "       bra.s   2b\n"
+    "6:     moveq   #-128,d0\n"
+    "       bra.s   2b\n"
+    "7:     moveq   #127,d0\n"
+    "       bra.s   3b\n"
+    "8:     moveq   #-128,d0\n"
+    "       bra.s   3b\n");
+
 static void out_paula14_m68020(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
                                int8_t *right_lo, const int32_t *acc, uint32_t n)
 {
@@ -607,12 +693,19 @@ static void out_s16_m68020(int16_t *dst, const int32_t *acc, uint32_t n)
     }
 }
 
-/* With dither the C routine runs: it is not yet in assembler. */
 static void out_s8_m68020(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
                           uint32_t *dither)
 {
     if (dither) {
-        ari_out_s8(left, right, acc, n, dither);
+        while (n) {
+            uint32_t k = n > 0xffff ? 0xffff : n;
+
+            ari_out_s8_dither_asm(left, right, acc, k, dither);
+            left += k;
+            right += k;
+            acc += 2 * k;
+            n -= k;
+        }
         return;
     }
     while (n) {

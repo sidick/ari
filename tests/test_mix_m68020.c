@@ -221,23 +221,75 @@ static void test_out_paula14(void)
             }
 }
 
-/* With dither the C routine runs, and the state it leaves is the same. */
-static void test_out_s8_dither(void)
+/* Every combination of the boundary accumulators on both channels, so each
+ * of the four clamps is taken in both directions, with the noise at its
+ * extremes (the states) and at none (a state that cancels both pairs). */
+static void test_out_s8_dither_clamps(void)
 {
-    uint32_t dc = 0x1234abcd, da = 0x1234abcd, n = 441, i;
+    static const int32_t v[] = { 0x7fffffff, 0x07fff000, 0x07ffffff, 0x08000000, 0x0800ff00,
+                                 0x08100000, -0x08000000, -0x08000001, -0x0800ff00,
+                                 -0x08100000, (int32_t)0x80000000, 0, 0x000fffff, -0x00100001 };
+    static const uint32_t states[] = { 0x1234abcd, 0xffffffff, 0x00ff00ff, 0xff00ff00,
+                                       0x01010101, 0xff0000ff, 0x0000ffff };
+    const uint32_t nv = sizeof(v) / sizeof(v[0]);
+    uint32_t si, i, j, n = nv * nv, k = 0;
     int ok = 1;
 
-    fill(n);
-    memset(c8l, 0, sizeof(c8l));
-    memset(c8r, 0, sizeof(c8r));
-    memset(a8l, 0, sizeof(a8l));
-    memset(a8r, 0, sizeof(a8r));
-    ari_out_s8(c8l, c8r, acc, n, &dc);
-    ari_mix_ops_m68020.out_s8(a8l, a8r, acc, n, &da);
-    for (i = 0; i < n; i++)
-        if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
-            ok = 0;
-    CHECK(ok && dc == da);
+    for (i = 0; i < nv; i++)
+        for (j = 0; j < nv; j++) {
+            acc[2 * k] = v[i];
+            acc[2 * k + 1] = v[j];
+            k++;
+        }
+    for (si = 0; si < sizeof(states) / sizeof(states[0]); si++) {
+        uint32_t dc = states[si], da = states[si];
+
+        memset(c8l, 0x5a, sizeof(c8l));
+        memset(c8r, 0x5a, sizeof(c8r));
+        memset(a8l, 0x5a, sizeof(a8l));
+        memset(a8r, 0x5a, sizeof(a8r));
+        ari_out_s8(c8l + GUARD, c8r + GUARD, acc, n, &dc);
+        ari_mix_ops_m68020.out_s8(a8l + GUARD, a8r + GUARD, acc, n, &da);
+        for (i = 0; i < sizeof(c8l); i++)
+            if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                ok = 0;
+        CHECK(ok && dc == da);
+    }
+}
+
+/* With dither: the same planes and the same state after, for random and
+ * boundary accumulators, every length to 1,023, odd plane addresses and
+ * states that put the noise at its extremes (bytes 0x00 and 0xff). */
+static void test_out_s8_dither(void)
+{
+    static const uint32_t lens[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 63, 64, 65,
+                                     220, 441, 882, 1000, 1023 };
+    static const uint32_t states[] = { 0x1234abcd, 1, 0xffffffff, 0x80000000, 0x00ff00ff,
+                                       0xff00ff00, 0xff0000ff, 0x0000ffff, 0xdeadbeef };
+    uint32_t li, si, offl, offr, pass;
+
+    for (pass = 0; pass < 3; pass++)
+        for (si = 0; si < sizeof(states) / sizeof(states[0]); si++)
+            for (li = 0; li < sizeof(lens) / sizeof(lens[0]); li++)
+                for (offl = 0; offl < 2; offl++)
+                    for (offr = 0; offr < 2; offr++) {
+                        uint32_t n = lens[li], i;
+                        uint32_t dc = states[si], da = states[si];
+                        int ok = 1;
+
+                        fill(n);
+                        memset(c8l, 0x5a, sizeof(c8l));
+                        memset(c8r, 0x5a, sizeof(c8r));
+                        memset(a8l, 0x5a, sizeof(a8l));
+                        memset(a8r, 0x5a, sizeof(a8r));
+                        ari_out_s8(c8l + GUARD + offl, c8r + GUARD + offr, acc, n, &dc);
+                        ari_mix_ops_m68020.out_s8(a8l + GUARD + offl, a8r + GUARD + offr, acc, n,
+                                                  &da);
+                        for (i = 0; i < sizeof(c8l); i++)
+                            if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                                ok = 0;
+                        CHECK(ok && dc == da);
+                    }
 }
 
 /* The mix loops: the same accumulators and the same position, whatever the
@@ -393,6 +445,19 @@ static void test_long(void)
     CHECK(ok16);
     CHECK(ok8);
 
+    /* Dither past the chunk: the state carries over from one piece to the next. */
+    {
+        uint32_t dc = 0x1234abcd, da = 0x1234abcd;
+        int okd = 1;
+
+        ari_out_s8(big_c8l, big_c8r, big_acc, n, &dc);
+        ari_mix_ops_m68020.out_s8(big_a8l, big_a8r, big_acc, n, &da);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_c8r[i] != big_a8r[i])
+                okd = 0;
+        CHECK(okd && dc == da);
+    }
+
     /* Paula 14-bit past the 65,535-frame chunk, plain and calibrated; the
      * planes are the s8 buffers (high) and four more (low). */
     {
@@ -431,6 +496,7 @@ int main(void)
     test_out_s16();
     test_out_s8();
     test_out_s8_dither();
+    test_out_s8_dither_clamps();
     test_out_paula14();
     return TEST_RESULT();
 }
