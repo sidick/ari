@@ -1,0 +1,65 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The tests that can run without an emulated Amiga, on every push to main and
+# every pull request: the host build and tests, the Amiga build, the static
+# stack check, the core tests as m68k binaries under volamos (a 68030 and a
+# 68060), and the server and an AHI program through ARI's own ahi.device
+# under volamos into a WAV (scripts/volamostest). Any failure fails the run;
+# nothing is skipped. The volamos pin is in .github/actions/volamos.
+#
+# What this does not run: the Copperline suites (scripts/itest and the
+# rest). Their machine disks hold Kickstart and OS images that cannot be in
+# a public repository, so they stay on Simon's machine (CLAUDE.md).
+#
+# This repository uses no shared workflows (CLAUDE.md).
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['userdocs/**', 'mkdocs.yml']
+  pull_request:
+    paths-ignore: ['userdocs/**', 'mkdocs.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host build and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build
+          cmake --preset host
+          cmake --build --preset host
+          ctest --preset host --output-on-failure
+
+  amiga:
+    name: Amiga build and m68k tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/volamos      # the pin is in the action
+      - name: Amiga build
+        run: |
+          scripts/toolchain cmake --preset amiga
+          scripts/toolchain cmake --build --preset amiga
+      - name: Static stack check
+        run: scripts/stackcheck
+      - name: Core tests on m68k (68030 and 68060)
+        run: |
+          scripts/amiga-test
+          ARI_TEST_CPU=68060 scripts/amiga-test
+      - name: The server, AriPlay and an AHI program under volamos
+        run: scripts/volamostest

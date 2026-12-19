@@ -3,9 +3,10 @@
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 # The nightly build: the host tests, the Amiga build, the static stack
-# check, the core tests as m68k binaries under volamos, and the Aminet archive (scripts/release), published as one rolling
-# prerelease, "nightly", whose tag moves to the commit built and whose
-# ARI.lha is replaced each time. A night with no new commits builds
+# check, the core tests and the server as m68k binaries under volamos, and
+# the Aminet archive (scripts/release), published as one rolling prerelease,
+# "nightly", whose tag moves to the commit built and whose ARI.lha is
+# replaced each time. A night with no new commits builds
 # nothing; workflow_dispatch builds anyway (force).
 #
 # What this does not run: the Copperline suites (scripts/itest and the
@@ -40,7 +41,6 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      VOLAMOS_VERSION: v0.26.0    # pinned; bump by hand
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,17 +72,8 @@ jobs:
           cmake --build --preset host
           ctest --preset host --output-on-failure
 
-      - name: volamos
+      - uses: ./.github/actions/volamos      # the pin is in the action
         if: steps.changed.outputs.build == 'true'
-        run: |
-          gh release download "$VOLAMOS_VERSION" --repo sidick/volamos \
-              -p '*x86_64-unknown-linux-musl.tar.gz' -O volamos.tgz
-          mkdir -p "$RUNNER_TEMP/volamos"
-          tar xzf volamos.tgz -C "$RUNNER_TEMP/volamos"
-          bin=$(find "$RUNNER_TEMP/volamos" -type f -name volamos | head -n1)
-          install -m755 "$bin" "$RUNNER_TEMP/volamos/volamos-bin"
-          echo "$RUNNER_TEMP/volamos" >> "$GITHUB_PATH"
-          mv "$RUNNER_TEMP/volamos/volamos-bin" "$RUNNER_TEMP/volamos/volamos"
 
       - name: Amiga build, archive and stack check
         if: steps.changed.outputs.build == 'true'
@@ -98,15 +89,9 @@ jobs:
           # The core tests as m68k binaries, on a 68020 and a 68060.
           scripts/amiga-test
           ARI_TEST_CPU=68060 scripts/amiga-test
-          # The server and AriPlay through volamos's AHI driver into a WAV.
-          # Any failure stops the nightly. Exit 77 is a volamos too old to
-          # have --audio-wav: the run goes on, with a warning on its page.
-          rc=0; scripts/volamostest || rc=$?
-          if [ "$rc" -eq 77 ]; then
-              echo "::warning title=volamostest skipped::volamos $VOLAMOS_VERSION has no --audio-wav; the native path was not tested. Bump the pin."
-          elif [ "$rc" -ne 0 ]; then
-              exit "$rc"
-          fi
+          # The server, AriPlay and an AHI program through volamos into a
+          # WAV. Any failure stops the nightly.
+          scripts/volamostest
           echo "ARI_RELEASE_VERSION=$ARI_RELEASE_VERSION" >> "$GITHUB_ENV"
 
       - name: Publish

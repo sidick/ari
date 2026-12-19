@@ -19,7 +19,7 @@ scripts/corpustest                      # real AHI programs through ari.audio on
 scripts/mixertest                       # AriMixer on bench-030
 scripts/failtest                        # the failure cases on bench-030
 scripts/envtest                         # AriCtl SAVE/USE with ENVARC:ARI present at boot
-scripts/volamostest                      # the server and AriPlay under volamos alone, into a WAV (volamos main; skips on older)
+scripts/volamostest                      # the server, AriPlay and an AHI program under volamos alone, into a WAV (needs volamos main; fails on older)
 scripts/devtest                         # ARI's own ahi.device on bench-030 (no AHI installed)
 scripts/reqtest                         # ahi.device's mode requester, keys and screenshots
 scripts/devfail                         # ahi.device's failure cases on bench-030
@@ -29,6 +29,10 @@ scripts/stackcheck                      # static stack chains of the Amiga build
 scripts/stacktest                       # stack high-water marks on bench-030 (needs the probe build, docs/stack.md)
 python3 tests/gen_vectors.py > tests/mix_vectors.h   # after changing mixer arithmetic
 ```
+
+CI (`.github/workflows/ci.yml`, on every push and PR) runs the host tests, the Amiga build,
+`stackcheck`, `amiga-test` and `volamostest`, under volamos built from the commit
+pinned in `.github/actions/volamos`; the Copperline suites stay local.
 
 A Copperline run that times out leaves its machine disk dirty and the next
 boot stops at "Error validating"; `scripts/machine build MACHINE` restores it.

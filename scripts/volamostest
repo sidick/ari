@@ -15,11 +15,12 @@
 #   scripts/volamostest
 #
 # The launcher is built with the Amiga tree (tests/CMakeLists.txt).
-# Needs volamos with --audio-wav and the exec task lists (volamos #635,
-# #636; main after 0.26.0). With an older one the script says so and exits
-# 77 (skipped). It does not cover AHI programs: that needs volamos to load
-# ARI's ahi.device from DEVS: (volamos #629). Timing is not tested: volamos
-# is an API-level runtime.
+# Needs volamos with --audio-wav, the exec task lists and device loading
+# (volamos #635, #636, #639, #640; main after 0.26.0). With an older one
+# the script says so and fails. The AHI path as well: ahiclient (a small AHI program,
+# ahi/ahiclient.c) plays three seconds through ARI's own ahi.device, loaded
+# from DEVS: (volamos #629, #639, #640) and the server's ari.library, into
+# the same driver. Timing is not tested: volamos is an API-level runtime.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -28,11 +29,11 @@ run="$root/build/run/volamostest"
 vol=${VOLAMOS:-volamos}
 
 if ! "$vol" --help 2>&1 | grep -q -e '--audio-wav'; then
-    echo "volamostest: $vol has no --audio-wav; skipped" >&2
-    exit 77
+    echo "volamostest: $vol has no --audio-wav: need volamos main (see .github/actions/volamos)" >&2
+    exit 1
 fi
 launch="$b/tests/volamos_launch"
-[ -x "$b/server/ARI" ] && [ -x "$launch" ] ||
+[ -x "$b/server/ARI" ] && [ -x "$launch" ] && [ -x "$b/ahi/ahiclient" ] ||
     { echo "volamostest: build the Amiga tree first" >&2; exit 1; }
 
 rm -rf "$run" && mkdir -p "$run"
@@ -44,6 +45,19 @@ one() {
 }
 one a
 one b
+
+# An AHI program through ARI's ahi.device: the server starts on demand and
+# plays through the volamos driver (ENV:ARI/Settings says which).
+mkdir -p "$run/env/ARI"
+echo 'OUTPUT ahi:0x00490001' > "$run/env/ARI/Settings"
+client() {
+    "$vol" --cpu 68030 --clock-mhz 50 --audio-wav "$run/$1.wav" \
+        -V DEVS:"$b/ahi" -V LIBS:"$b/library" -V C:"$b/server" \
+        -V ENV:"$run/env" --stack 65536 \
+        "$b/ahi/ahiclient" play 00480001 22050 3 1 > "$run/$1.txt" 2>&1 || true
+}
+client c
+client d
 
 python3 - "$run" <<'PY'
 import array, sys, wave
@@ -95,8 +109,28 @@ for name in ('a', 'b'):
     check(name, 425 <= cross <= 455, f'{cross} zero crossings, expected about 441')
     print(f'volamostest: {name}: {n} frames of tone from {first}, peak {peak}, {cross} crossings')
 
-check('a/b', open(f'{run}/a.wav', 'rb').read() == open(f'{run}/b.wav', 'rb').read(),
-      'two runs differ')
+for name in ('c', 'd'):
+    out = open(f'{run}/{name}.txt', errors='replace').read()
+    # Mode 00480001 is ARI's own (ahi.device from DEVS:); volamos's driver is 00490001.
+    check(name, 'ahiclient: playing on 00480001 at 22050 Hz' in out,
+          'ahiclient did not play on ARI\'s mode:\n' + out[-1500:])
+    check(name, 'alert' not in out.lower(), 'an alert:\n' + out[-1500:])
+    try:
+        w, d = load(name)
+    except (OSError, EOFError, wave.Error) as e:
+        check(name, False, f'no usable capture: {e}')
+        continue
+    check(name, (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (22050, 2, 2),
+          f'format {w.getframerate()} Hz {w.getnchannels()} ch')
+    secs = w.getnframes() / w.getframerate()
+    peak = max((abs(v) for v in d), default=0)
+    check(name, 2.8 <= secs <= 3.3, f'{secs:.2f} s of capture, expected about 3')
+    check(name, peak > 1000, f'peak {peak}: silence')
+    print(f'volamostest: {name}: ahiclient, {secs:.2f} s, peak {peak}')
+
+for x, y in (('a', 'b'), ('c', 'd')):
+    check(f'{x}/{y}', open(f'{run}/{x}.wav', 'rb').read() == open(f'{run}/{y}.wav', 'rb').read(),
+          'two runs differ')
 if bad:
     print('volamostest: FAIL')
     for m in bad:

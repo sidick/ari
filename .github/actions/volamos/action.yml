@@ -1,0 +1,43 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# volamos, the API-level AmigaOS runtime the m68k tests run under, built
+# from a pinned commit of sidick/volamos and cached by that commit. The one
+# place the pin lives: ci.yml and nightly.yml both use it. A release is not
+# used: the tests need --audio-wav, the exec task lists and device loading
+# (#635, #636, #639, #640), which are on main and not yet in a tagged
+# release. When one has them, switch this to the release binary.
+
+name: volamos
+description: Install volamos from the pinned commit
+
+inputs:
+  rev:
+    description: Commit of sidick/volamos to build
+    default: 70c6a2e3c81e583b7856b91aa1ed75edac86177c    # main at #640
+
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/volamos
+        key: volamos-${{ inputs.rev }}-${{ runner.os }}-${{ runner.arch }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        rustup toolchain install stable --profile minimal
+        cargo +stable install --locked --git https://github.com/sidick/volamos \
+            --rev '${{ inputs.rev }}' --root "$RUNNER_TEMP/volamos" volamos
+    # Saved at once, so a later failing test does not lose the build.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/volamos
+        key: volamos-${{ inputs.rev }}-${{ runner.os }}-${{ runner.arch }}
+    - shell: bash
+      run: |
+        echo "$RUNNER_TEMP/volamos/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/volamos/bin/volamos" --version
