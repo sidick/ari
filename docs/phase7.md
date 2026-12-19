@@ -927,6 +927,63 @@ separately: `mixer-3` (Paula and null, resampled streams) is unchanged at
 4,580 ms. A resampled stream's scan is over source frames, which the loop
 does not visit one for one, so only the output stages are left to fold.
 
+### 13. The meters' scan inside the Paula output stages
+
+The rest of entry 12's lead: `out_s8_peak`, `out_paula14_peak` and
+`out_paula14_cal_peak` (ops table version 8; any may be NULL) do the stage and
+`peak_acc`'s scan in one walk. The C table has the two calls one after the
+other, and so has the m68k table for the dithered 8-bit stage: four of its
+frames in a turn are more code than the 68020's and 68030's 256-byte
+instruction cache holds, and unrolled that way the stage cost 7% more on the
+68020 than it saved (`optimisation.md`).
+
+The two 14-bit stages were rewritten for it, four frames a turn. The range
+test is now `asl.l #4` and its overflow flag (set when the top five bits of
+the accumulator are not all the same, which is the sample outside what
+`acc >> 12` holds in 16 bits), with the sample in the high word after it: no
+bias, no compare and no shift by a register. The calibrated stage indexes its
+tables by a sign-extended word from 65536 bytes into them. Both count turns in
+a longword and take any length in one call.
+
+In all four stages (the 16-bit one too) the scan's compares in the turn now
+branch backwards to code set just before the routine's entry, near enough for
+the branches not taken to be short ones.
+
+Bit-identical planes, dither state and meters: `test_mix` (C: combined =
+separate), `test_engine` (`test_paula_peak_equivalence`: four stages, with the
+entries and without, both tables, six passes of 99 frames), `test_mix_m68020`
+(against the C stage and the C scan at every length and alignment, one and
+two samples out of range at every place, 65,600 frames in one call) on the
+68020, 68030 and 68060 under volamos, and the same test once under
+Copperline's 68030, a second emulator's overflow flag; five deliberate faults
+each caught.
+
+Cycles a 441-frame pass (`enginebench 200 22050 STAGE`, one stream that
+stores; the pass includes the mix loop):
+
+| | 68020/14.19 | 68030/50 | 68060/50 |
+| --- | ---: | ---: | ---: |
+| `s8` | 72,188 → 69,366 | 67,432 → 64,782 | 12,109 → 11,621 |
+| `s8d` (scan still separate) | 115,375 → 115,397 | 108,077 → 108,091 | 19,393 → 19,379 |
+| `p14` | 88,981 → 84,209 | 82,119 → 76,097 | 14,949 → 12,245 |
+| `p14c` | 123,212 → 121,944 | 113,810 → 111,324 | 21,927 → 20,129 |
+| `s16` (entry 12's figure → the short branches) | | 64,841 → 64,180 | |
+
+Copperline, the floor machine (68EC020/14.19, chip RAM only):
+
+| | before | after |
+| --- | ---: | ---: |
+| `enginebench 1000 22050 s8`, us a pass | 6,866 | 6,550 |
+| `enginebench 1000 22050 p14` | 7,805 | 7,519 |
+| `enginebench 1000 22050 p14c` | 8,132 | 8,111 |
+| `floor-2` (two 22,050 Hz streams, level 1 both times): server mix | 8,340 ms (54.1%) | 7,824 ms (52.3%) |
+| `floor-14-1` (one stream, 14-bit): server mix; machine busy | 7,717 ms (57.0%); 86.0% | 7,354 ms (55.4%); 84.7% |
+| `floor-1-dither`: server mix | 9,369 ms (65.5%) | 9,438 ms (65.5%) |
+| `mixer-3` on the 68030: server mix | 4,578 ms (37.0%) | 4,538 ms (36.6%) |
+
+The floor target (two streams in half the CPU without `RATESNAP`) is now
+missed by about two points.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

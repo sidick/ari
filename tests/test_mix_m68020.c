@@ -51,6 +51,8 @@ static int32_t acc[2 * MAXN];
 static int16_t c16[2 * MAXN + 2 * GUARD + 4], a16[2 * MAXN + 2 * GUARD + 4];
 static int8_t c8l[MAXN + 2 * GUARD + 4], c8r[MAXN + 2 * GUARD + 4];
 static int8_t a8l[MAXN + 2 * GUARD + 4], a8r[MAXN + 2 * GUARD + 4];
+static int8_t cp[4][MAXN + 2 * GUARD + 4], ap[4][MAXN + 2 * GUARD + 4];
+static uint16_t cal_l[65536], cal_r[65536];
 
 static void fill(uint32_t n)
 {
@@ -83,6 +85,11 @@ static void test_table(void)
     CHECK(t.out_s16_peak != c->out_s16_peak);
     CHECK(t.mix_s16_stereo_peak != c->mix_s16_stereo_peak);
     CHECK(t.mix_s16_stereo_store_peak != c->mix_s16_stereo_store_peak);
+    CHECK(t.out_s8_peak != c->out_s8_peak && t.out_paula14_peak != c->out_paula14_peak);
+    CHECK(t.out_paula14_cal_peak != c->out_paula14_cal_peak);
+    t.out_s8_peak = c->out_s8_peak;
+    t.out_paula14_peak = c->out_paula14_peak;
+    t.out_paula14_cal_peak = c->out_paula14_cal_peak;
     t.out_s16_peak = c->out_s16_peak;
     t.mix_s16_stereo_peak = c->mix_s16_stereo_peak;
     t.mix_s16_stereo_store_peak = c->mix_s16_stereo_store_peak;
@@ -173,8 +180,12 @@ static void test_out_one_clip(void)
 {
     static const uint32_t lens[] = { 1, 3, 4, 5, 8, 9, 63, 64, 67, 68, 69, 72, 75, 76, 140, 441 };
     static const uint32_t second[] = { 0, 9, 120, 128, 135, 136, 137, 144, 272 };
-    uint32_t li, at, i, si;
+    uint32_t li, at, i, si, k;
 
+    for (i = 0; i < 65536; i++) {
+        cal_l[i] = (uint16_t)rnd();
+        cal_r[i] = (uint16_t)rnd();
+    }
     for (li = 0; li < sizeof(lens) / sizeof(lens[0]); li++)
       for (si = 0; si < sizeof(second) / sizeof(second[0]); si++) {
         uint32_t n = lens[li];
@@ -218,6 +229,49 @@ static void test_out_one_clip(void)
                 if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
                     ok = 0;
             CHECK(ok);
+
+            ql = 3;
+            qr = 4;
+            memset(a8l, 0x5a, sizeof(a8l));
+            memset(a8r, 0x5a, sizeof(a8r));
+            ari_mix_ops_m68020.out_s8_peak(a8l + GUARD, a8r + GUARD, acc, n, NULL, &ql, &qr);
+            for (i = 0; i < sizeof(c8l); i++)
+                if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                    ok = 0;
+            CHECK(ok && pl == ql && pr == qr);
+
+            /* The Paula stages clip a sample at a time, each of their ten
+             * copies of the sample's code with its own way out and back. */
+            for (k = 0; k < 4; k++) {
+                memset(cp[k], 0x5a, sizeof(cp[k]));
+                memset(ap[k], 0x5a, sizeof(ap[k]));
+            }
+            ql = 3;
+            qr = 4;
+            ari_out_paula14(cp[0] + GUARD, cp[1] + GUARD, cp[2] + GUARD, cp[3] + GUARD, acc, n);
+            ari_mix_ops_m68020.out_paula14_peak(ap[0] + GUARD, ap[1] + GUARD, ap[2] + GUARD,
+                                                ap[3] + GUARD, acc, n, &ql, &qr);
+            for (k = 0; k < 4; k++)
+                for (i = 0; i < sizeof(cp[k]); i++)
+                    if (cp[k][i] != ap[k][i])
+                        ok = 0;
+            CHECK(ok && pl == ql && pr == qr);
+            for (k = 0; k < 4; k++) {
+                memset(cp[k], 0x5a, sizeof(cp[k]));
+                memset(ap[k], 0x5a, sizeof(ap[k]));
+            }
+            ql = 3;
+            qr = 4;
+            ari_out_paula14_cal(cp[0] + GUARD, cp[1] + GUARD, cp[2] + GUARD, cp[3] + GUARD, acc,
+                                n, cal_l, cal_r);
+            ari_mix_ops_m68020.out_paula14_cal_peak(ap[0] + GUARD, ap[1] + GUARD, ap[2] + GUARD,
+                                                    ap[3] + GUARD, acc, n, cal_l, cal_r, &ql,
+                                                    &qr);
+            for (k = 0; k < 4; k++)
+                for (i = 0; i < sizeof(cp[k]); i++)
+                    if (cp[k][i] != ap[k][i])
+                        ok = 0;
+            CHECK(ok && pl == ql && pr == qr);
         }
     }
 }
@@ -247,14 +301,41 @@ static void test_out_s8(void)
                         if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
                             ok = 0;
                     CHECK(ok);
+
+                    /* With the meter's scan, plain and then dithered. */
+                    {
+                        uint32_t pl = 1, pr = 2, ql = 3, qr = 4, dc = 0x9e3779b9 + pass, da = dc;
+
+                        ari_peak_acc(acc, n, &pl, &pr);
+                        memset(a8l, 0x5a, sizeof(a8l));
+                        memset(a8r, 0x5a, sizeof(a8r));
+                        ari_mix_ops_m68020.out_s8_peak(a8l + GUARD + offl, a8r + GUARD + offr,
+                                                       acc, n, NULL, &ql, &qr);
+                        for (i = 0; i < sizeof(c8l); i++)
+                            if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                                ok = 0;
+                        CHECK(ok && pl == ql && pr == qr);
+
+                        memset(c8l, 0x5a, sizeof(c8l));
+                        memset(c8r, 0x5a, sizeof(c8r));
+                        memset(a8l, 0x5a, sizeof(a8l));
+                        memset(a8r, 0x5a, sizeof(a8r));
+                        ql = 3;
+                        qr = 4;
+                        ari_out_s8(c8l + GUARD + offl, c8r + GUARD + offr, acc, n, &dc);
+                        ari_mix_ops_m68020.out_s8_peak(a8l + GUARD + offl, a8r + GUARD + offr,
+                                                       acc, n, &da, &ql, &qr);
+                        for (i = 0; i < sizeof(c8l); i++)
+                            if (c8l[i] != a8l[i] || c8r[i] != a8r[i])
+                                ok = 0;
+                        CHECK(ok && dc == da && pl == ql && pr == qr);
+                    }
                 }
 }
 
 /* Paula 14-bit, plain and through a calibration table: the four planes, on
  * the same random and boundary accumulators, odd start addresses included.
  * The tables are random, so a wrong index shows. */
-static int8_t cp[4][MAXN + 2 * GUARD + 4], ap[4][MAXN + 2 * GUARD + 4];
-static uint16_t cal_l[65536], cal_r[65536];
 
 static void test_out_paula14(void)
 {
@@ -301,6 +382,41 @@ static void test_out_paula14(void)
                         if (cp[k][i] != ap[k][i])
                             okc = 0;
                 CHECK(okc);
+
+                /* Both again with the meter's scan in the same walk: the
+                 * planes the C stages just wrote, and the C scan's peaks. */
+                {
+                    uint32_t pl = 1, pr = 2, ql = 3, qr = 4;
+
+                    ari_peak_acc(acc, n, &pl, &pr);
+                    for (k = 0; k < 4; k++)
+                        memset(ap[k], 0x5a, sizeof(ap[k]));
+                    ari_mix_ops_m68020.out_paula14_cal_peak(ap[0] + GUARD, ap[1] + GUARD + off,
+                                                            ap[2] + GUARD + 1, ap[3] + GUARD,
+                                                            acc, n, cal_l, cal_r, &ql, &qr);
+                    for (k = 0; k < 4; k++)
+                        for (i = 0; i < sizeof(cp[k]); i++)
+                            if (cp[k][i] != ap[k][i])
+                                okc = 0;
+                    CHECK(okc && pl == ql && pr == qr);
+
+                    for (k = 0; k < 4; k++) {
+                        memset(cp[k], 0x5a, sizeof(cp[k]));
+                        memset(ap[k], 0x5a, sizeof(ap[k]));
+                    }
+                    ql = 3;
+                    qr = 4;
+                    ari_out_paula14(cp[0] + GUARD + off, cp[1] + GUARD, cp[2] + GUARD + off,
+                                    cp[3] + GUARD + 1, acc, n);
+                    ari_mix_ops_m68020.out_paula14_peak(ap[0] + GUARD + off, ap[1] + GUARD,
+                                                        ap[2] + GUARD + off, ap[3] + GUARD + 1,
+                                                        acc, n, &ql, &qr);
+                    for (k = 0; k < 4; k++)
+                        for (i = 0; i < sizeof(cp[k]); i++)
+                            if (cp[k][i] != ap[k][i])
+                                ok = 0;
+                    CHECK(ok && pl == ql && pr == qr);
+                }
             }
 }
 
@@ -675,6 +791,45 @@ static void test_long(void)
                 okc = 0;
         CHECK(okp);
         CHECK(okc);
+    }
+
+    /* The Paula stages with the meter's scan take any length in one call. */
+    {
+        uint32_t pl = 1, pr = 2, ql, qr, dc = 0x51ed270b, da = dc;
+        int okp = 1, okc = 1, ok8p = 1, okd = 1;
+
+        ari_peak_acc(big_acc, n, &pl, &pr);
+        ql = qr = 9;
+        ari_mix_ops_m68020.out_paula14_cal_peak(big_a8l, big_all, big_a8r, big_alr, big_acc, n,
+                                                cal_l, cal_r, &ql, &qr);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_cll[i] != big_all[i] ||
+                big_c8r[i] != big_a8r[i] || big_clr[i] != big_alr[i])
+                okc = 0;
+        CHECK(okc && pl == ql && pr == qr);
+        ql = qr = 9;
+        ari_out_paula14(big_c8l, big_cll, big_c8r, big_clr, big_acc, n);
+        ari_mix_ops_m68020.out_paula14_peak(big_a8l, big_all, big_a8r, big_alr, big_acc, n, &ql,
+                                            &qr);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_cll[i] != big_all[i] ||
+                big_c8r[i] != big_a8r[i] || big_clr[i] != big_alr[i])
+                okp = 0;
+        CHECK(okp && pl == ql && pr == qr);
+        ql = qr = 9;
+        ari_out_s8(big_c8l, big_c8r, big_acc, n, NULL);
+        ari_mix_ops_m68020.out_s8_peak(big_a8l, big_a8r, big_acc, n, NULL, &ql, &qr);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_c8r[i] != big_a8r[i])
+                ok8p = 0;
+        CHECK(ok8p && pl == ql && pr == qr);
+        ql = qr = 9;
+        ari_out_s8(big_c8l, big_c8r, big_acc, n, &dc);
+        ari_mix_ops_m68020.out_s8_peak(big_a8l, big_a8r, big_acc, n, &da, &ql, &qr);
+        for (i = 0; i < n; i++)
+            if (big_c8l[i] != big_a8l[i] || big_c8r[i] != big_a8r[i])
+                okd = 0;
+        CHECK(okd && dc == da && pl == ql && pr == qr);
     }
 }
 

@@ -128,16 +128,33 @@ struct ari_mix_ops {
                                 uint32_t *);
     void (*mix_s16_stereo_store_peak)(int32_t *, struct ari_mix_src *, uint32_t, uint32_t *,
                                       uint32_t *);
+    /* Version 8: the same for the Paula stages (the arguments of the stage,
+     * then the two peaks). */
+    void (*out_s8_peak)(int8_t *, int8_t *, const int32_t *, uint32_t, uint32_t *, uint32_t *,
+                        uint32_t *);
+    void (*out_paula14_peak)(int8_t *, int8_t *, int8_t *, int8_t *, const int32_t *, uint32_t,
+                             uint32_t *, uint32_t *);
+    void (*out_paula14_cal_peak)(int8_t *, int8_t *, int8_t *, int8_t *, const int32_t *,
+                                 uint32_t, const uint16_t *, const uint16_t *, uint32_t *,
+                                 uint32_t *);
 };
 
 #define ARI_METER_STRIDE 4
 
-#define ARI_MIX_OPS_VERSION 7
+#define ARI_MIX_OPS_VERSION 8
 
 void ari_mix_s16_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_out_s16_peak(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr);
+void ari_out_s8_peak(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
+                     uint32_t *dither, uint32_t *pl, uint32_t *pr);
+void ari_out_paula14_peak(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi, int8_t *right_lo,
+                          const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr);
+void ari_out_paula14_cal_peak(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
+                              int8_t *right_lo, const int32_t *acc, uint32_t n,
+                              const uint16_t *cal_left, const uint16_t *cal_right, uint32_t *pl,
+                              uint32_t *pr);
 void ari_mix_s16_stereo_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n, uint32_t *pl,
                              uint32_t *pr);
 void ari_mix_s16_stereo_store_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n,

@@ -872,6 +872,87 @@ static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *
     ari_engine_free(&e, 1);
 }
 
+/* The Paula output stages that do the meter's scan as they go: the same
+ * planes, dither state and meters, pass by pass, as with those entries
+ * removed, for the 8-bit stage plain and dithered and the 14-bit plain and
+ * calibrated, through both tables. `kind`: 0 to 3 in that order. */
+static void run_paula_case(const struct ari_mix_ops *table, int kind, int8_t *planes,
+                           uint32_t *meters)
+{
+    static uint16_t cal[65536];
+    static int16_t in[6 * 100 * 2];
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_output_info info;
+    struct ari_stream *a;
+    struct ari_stream_params p;
+    struct ari_out_block blk;
+    uint32_t i, pass;
+    int32_t err;
+
+    for (i = 0; i < 65536; i++)
+        cal[i] = (uint16_t)(i * 40503u + 11);
+    for (i = 0; i < sizeof(in) / sizeof(in[0]); i++)
+        in[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+    ari_engine_init(&e, &ops);
+    e.mix = table;
+    memset(&info, 0, sizeof(info));
+    info.rate = 22050;
+    info.quantum = 99;                          /* three frames over a turn of four */
+    info.layout = kind < 2 ? ARI_OUT_S8_SPLIT : ARI_OUT_PAULA14;
+    o = ari_engine_add_output(&e, "test", ARI_ST_ACTIVE, &info);
+    o->dither = kind == 1;
+    o->dither_state = 0x2545f491;
+    if (kind == 3)
+        o->cal[0] = o->cal[1] = cal;
+    p = params(ARI_FMT_S16_STEREO, 22050);
+    p.gain = 9000;                              /* loud enough to clip now and then */
+    a = ari_engine_open_stream(&e, &p, &err);
+    for (pass = 0; pass < 6; pass++) {
+        ari_ring_write(a->ring, (const uint8_t *)in + pass * 396, 396);
+        memset(&blk, 0, sizeof(blk));
+        for (i = 0; i < 4; i++)
+            blk.plane[i] = planes + (pass * 4 + i) * 100;
+        blk.frames = o->quantum;
+        ari_engine_mix(&e, o, &blk);
+        meters[pass * 3] = o->peak_l;
+        meters[pass * 3 + 1] = o->peak_r;
+        meters[pass * 3 + 2] = o->dither_state;
+    }
+    ari_engine_free(&e, 1);
+}
+
+static void test_paula_peak_equivalence(void)
+{
+    const struct ari_mix_ops *tables[2] = { &ari_mix_ops_c, ARI_MIX_OPS_BEST };
+    static int8_t x[6 * 4 * 100], y[6 * 4 * 100];
+    uint32_t mx[6 * 3], my[6 * 3];
+    int kind, t, i, clipped;
+
+    for (t = 0; t < 2; t++) {
+        struct ari_mix_ops without = *tables[t];
+
+        without.out_s8_peak = NULL;
+        without.out_paula14_peak = NULL;
+        without.out_paula14_cal_peak = NULL;
+        for (kind = 0; kind < 4; kind++) {
+            memset(x, 0x5a, sizeof(x));
+            memset(y, 0x5a, sizeof(y));
+            run_paula_case(tables[t], kind, x, mx);
+            run_paula_case(&without, kind, y, my);
+            CHECK(memcmp(x, y, sizeof(x)) == 0);
+            CHECK(memcmp(mx, my, sizeof(mx)) == 0);
+            clipped = 0;                        /* a meter at its ceiling: the sum, at 2.2 times
+                                                 * the samples, is past full scale */
+            for (i = 0; i < 6; i++) {
+                CHECK(mx[i * 3] != 0 && mx[i * 3 + 1] != 0);
+                clipped |= mx[i * 3] == 32767 || mx[i * 3 + 1] == 32767;
+            }
+            CHECK(clipped);
+        }
+    }
+}
+
 /* The loops that do the meter's scan as they go (the output stage, and the
  * direct loops): the same output and the same meters, pass by pass, as with
  * those entries removed (the scans then run on their own), in every case
@@ -931,6 +1012,7 @@ int main(void)
 {
     test_store_equivalence();
     test_peak_equivalence();
+    test_paula_peak_equivalence();
     test_ratesnap();
     test_engine_model();
     test_engine_wrap();

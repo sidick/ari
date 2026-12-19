@@ -850,18 +850,31 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         }
         break;
     case ARI_OUT_S8_SPLIT:
-        e->mix->peak_acc(acc, q, &pl, &pr);
-        e->mix->out_s8(blk->plane[0], blk->plane[1], acc, q,
-                       o->dither ? &o->dither_state : NULL);
+        if (e->mix->out_s8_peak)
+            e->mix->out_s8_peak(blk->plane[0], blk->plane[1], acc, q,
+                                o->dither ? &o->dither_state : NULL, &pl, &pr);
+        else {
+            e->mix->peak_acc(acc, q, &pl, &pr);
+            e->mix->out_s8(blk->plane[0], blk->plane[1], acc, q,
+                           o->dither ? &o->dither_state : NULL);
+        }
         break;
     case ARI_OUT_PAULA14:
-        e->mix->peak_acc(acc, q, &pl, &pr);
-        if (o->cal[0])
-            e->mix->out_paula14_cal(blk->plane[0], blk->plane[1], blk->plane[2],
-                                    blk->plane[3], acc, q, o->cal[0], o->cal[1]);
-        else
-            e->mix->out_paula14(blk->plane[0], blk->plane[1], blk->plane[2],
-                                blk->plane[3], acc, q);
+        if (o->cal[0] && e->mix->out_paula14_cal_peak)
+            e->mix->out_paula14_cal_peak(blk->plane[0], blk->plane[1], blk->plane[2],
+                                         blk->plane[3], acc, q, o->cal[0], o->cal[1], &pl, &pr);
+        else if (!o->cal[0] && e->mix->out_paula14_peak)
+            e->mix->out_paula14_peak(blk->plane[0], blk->plane[1], blk->plane[2],
+                                     blk->plane[3], acc, q, &pl, &pr);
+        else {
+            e->mix->peak_acc(acc, q, &pl, &pr);
+            if (o->cal[0])
+                e->mix->out_paula14_cal(blk->plane[0], blk->plane[1], blk->plane[2],
+                                        blk->plane[3], acc, q, o->cal[0], o->cal[1]);
+            else
+                e->mix->out_paula14(blk->plane[0], blk->plane[1], blk->plane[2],
+                                    blk->plane[3], acc, q);
+        }
         break;
     }
     o->peak_l = meter(o->peak_l, pl, o->meter_k);

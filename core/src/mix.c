@@ -428,6 +428,29 @@ void ari_out_s16_peak(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl
     ari_out_s16(dst, acc, n);
 }
 
+void ari_out_s8_peak(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
+                     uint32_t *dither, uint32_t *pl, uint32_t *pr)
+{
+    ari_peak_acc(acc, n, pl, pr);
+    ari_out_s8(left, right, acc, n, dither);
+}
+
+void ari_out_paula14_peak(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi, int8_t *right_lo,
+                          const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr)
+{
+    ari_peak_acc(acc, n, pl, pr);
+    ari_out_paula14(left_hi, left_lo, right_hi, right_lo, acc, n);
+}
+
+void ari_out_paula14_cal_peak(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
+                              int8_t *right_lo, const int32_t *acc, uint32_t n,
+                              const uint16_t *cal_left, const uint16_t *cal_right, uint32_t *pl,
+                              uint32_t *pr)
+{
+    ari_peak_acc(acc, n, pl, pr);
+    ari_out_paula14_cal(left_hi, left_lo, right_hi, right_lo, acc, n, cal_left, cal_right);
+}
+
 void ari_mix_s16_stereo_peak(int32_t *acc, struct ari_mix_src *src, uint32_t n, uint32_t *pl,
                              uint32_t *pr)
 {
@@ -468,4 +491,7 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_out_s16_peak,
     ari_mix_s16_stereo_peak,
     ari_mix_s16_stereo_store_peak,
+    ari_out_s8_peak,
+    ari_out_paula14_peak,
+    ari_out_paula14_cal_peak,
 };

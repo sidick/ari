@@ -257,6 +257,44 @@ static void test_with_peak(void)
             CHECK(memcmp(oa, ob, sizeof(oa)) == 0);
             CHECK(pl == ql && pr == qr);
         }
+    /* The Paula stages with the scan: the stage's planes and state, the
+     * scan's peaks. */
+    {
+        static int8_t pa[4][300], pb[4][300];
+        static uint16_t cal[65536];
+        uint32_t n = 257, pl, pr, ql, qr, da, db, d;
+
+        for (i = 0; i < 65536; i++)
+            cal[i] = (uint16_t)(i * 40503u + 7);
+        for (i = 0; i < 2 * 300; i++)
+            a[i] = (int32_t)(i * 2654435761u) >> 3;
+        ari_peak_acc(a, n, &ql, &qr);
+        CHECK(ql && qr);
+        for (d = 0; d < 2; d++) {
+            da = db = 0x12345678;
+            pl = pr = 99;
+            memset(pa, 0x5a, sizeof(pa));
+            memset(pb, 0x5a, sizeof(pb));
+            ari_out_s8_peak(pa[0], pa[1], a, n, d ? &da : NULL, &pl, &pr);
+            ari_out_s8(pb[0], pb[1], a, n, d ? &db : NULL);
+            CHECK(memcmp(pa, pb, sizeof(pa)) == 0 && da == db && pl == ql && pr == qr);
+        }
+        pl = pr = 99;
+        memset(pa, 0x5a, sizeof(pa));
+        memset(pb, 0x5a, sizeof(pb));
+        ari_out_paula14_peak(pa[0], pa[1], pa[2], pa[3], a, n, &pl, &pr);
+        ari_out_paula14(pb[0], pb[1], pb[2], pb[3], a, n);
+        CHECK(memcmp(pa, pb, sizeof(pa)) == 0 && pl == ql && pr == qr);
+        pl = pr = 99;
+        memset(pa, 0x5a, sizeof(pa));
+        memset(pb, 0x5a, sizeof(pb));
+        ari_out_paula14_cal_peak(pa[0], pa[1], pa[2], pa[3], a, n, cal, cal, &pl, &pr);
+        ari_out_paula14_cal(pb[0], pb[1], pb[2], pb[3], a, n, cal, cal);
+        CHECK(memcmp(pa, pb, sizeof(pa)) == 0 && pl == ql && pr == qr);
+    }
+    CHECK(ari_mix_ops_c.out_s8_peak == ari_out_s8_peak);
+    CHECK(ari_mix_ops_c.out_paula14_peak == ari_out_paula14_peak);
+    CHECK(ari_mix_ops_c.out_paula14_cal_peak == ari_out_paula14_cal_peak);
     CHECK(ari_mix_ops_c.out_s16_peak == ari_out_s16_peak);
     CHECK(ari_mix_ops_c.mix_s16_stereo_peak == ari_mix_s16_stereo_peak);
     CHECK(ari_mix_ops_c.mix_s16_stereo_store_peak == ari_mix_s16_stereo_store_peak);
