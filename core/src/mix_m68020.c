@@ -487,17 +487,13 @@ __asm__(
     "       rts\n"
     "5:     sub.l   d3,d0\n"                    /* left out of range */
     "       bmi.s   4f\n"
-    "       move.l  #0xffff,d0\n"
-    "       lsl.l   #8,d0\n"                    /* u = 65535 in bits 12 and up */
-    "       lsl.l   #4,d0\n"
+    "       move.l  #0x0ffff000,d0\n"           /* u = 65535 (bits 12 and up) */
     "       bra.s   2b\n"
     "4:     moveq   #0,d0\n"
     "       bra.s   2b\n"
     "6:     sub.l   d3,d0\n"                    /* right out of range */
     "       bmi.s   7f\n"
-    "       move.l  #0xffff,d0\n"
-    "       lsl.l   #8,d0\n"
-    "       lsl.l   #4,d0\n"
+    "       move.l  #0x0ffff000,d0\n"
     "       bra.s   3b\n"
     "7:     moveq   #0,d0\n"
     "       bra.s   3b\n");
@@ -554,17 +550,13 @@ __asm__(
     "       rts\n"
     "5:     sub.l   d3,d0\n"
     "       bmi.s   4f\n"
-    "       move.l  #0xffff,d0\n"
-    "       lsl.l   #8,d0\n"
-    "       lsl.l   #4,d0\n"
+    "       move.l  #0x0ffff000,d0\n"
     "       bra.s   2b\n"
     "4:     moveq   #0,d0\n"
     "       bra.s   2b\n"
     "6:     sub.l   d3,d0\n"
     "       bmi.s   7f\n"
-    "       move.l  #0xffff,d0\n"
-    "       lsl.l   #8,d0\n"
-    "       lsl.l   #4,d0\n"
+    "       move.l  #0x0ffff000,d0\n"
     "       bra.s   3b\n"
     "7:     moveq   #0,d0\n"
     "       bra.s   3b\n");
