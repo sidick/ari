@@ -810,7 +810,9 @@ static void test_ratesnap(void)
 /* The first stream of a pass stores into the accumulator, not clear-then-add:
  * every output is the same as with the add loops only, over a mix of first
  * streams (direct, resampled, mono, a stream that underruns, a second
- * stream that adds, silence). */
+ * stream that adds, silence, and from 8 on at overload level 1, where the
+ * nearest-frame loop runs: one stream, a 44.1 kHz one, two resampled
+ * streams (store then add), and a ring that runs dry (a short tail)). */
 static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *out)
 {
     struct ari_engine e;
@@ -827,22 +829,25 @@ static void run_store_case(const struct ari_mix_ops *table, int which, int16_t *
     e.mix = table;
     o = add_out(&e, 22030, 100);
     p = params(which == 2 ? ARI_FMT_S16_MONO : ARI_FMT_S16_STEREO,
-               which == 1 ? 22050 : which == 4 ? 44100 : 22030);
+               which == 1 || which == 8 || which == 10 || which == 11 ? 22050
+               : which == 4 || which == 9 ? 44100 : 22030);
     p.gain = 3000;
     a = ari_engine_open_stream(&e, &p, &err);
+    if (which >= 8)
+        o->overload.level = 1;                  /* resampled streams play the nearest frame */
     if (which == 6)
         a->dropped = 1;                         /* the first is dropped: time passes, no sound */
-    if (which == 3 || which == 6 || which == 7) {   /* a second stream that adds */
-        p = params(ARI_FMT_S16_STEREO, 22030);
+    if (which == 3 || which == 6 || which == 7 || which == 10) {    /* a second stream that adds */
+        p = params(ARI_FMT_S16_STEREO, which == 10 ? 22050 : 22030);    /* 10: nearest too */
         p.gain = 2000;
         b = ari_engine_open_stream(&e, &p, &err);
     }
     for (pass = 0; pass < 8; pass++) {
         if (which == 7)                         /* case 7: the first never has any */
             ;
-        else if (which != 5 || pass != 3)       /* case 5: the ring runs dry once */
+        else if ((which != 5 && which != 11) || pass != 3)  /* 5, 11: the ring runs dry once */
             ari_ring_write(a->ring, (const uint8_t *)in + pass * 400,
-                           which == 5 && pass > 3 ? 1200 : 800);
+                           (which == 5 || which == 11) && pass > 3 ? 1200 : 800);
         if (b)
             ari_ring_write(b->ring, (const uint8_t *)in + 1000 + pass * 400, 800);
         mix_into(&e, o, out + pass * 200);
@@ -863,7 +868,8 @@ static void test_store_equivalence(void)
 
         without.mix_s16_stereo_store = NULL;
         without.mix_s16_stereo_linear_store = NULL;
-        for (which = 0; which <= 7; which++) {
+        without.mix_s16_stereo_nearest_store = NULL;
+        for (which = 0; which <= 11; which++) {
             run_store_case(tables[t], which, x);
             run_store_case(&without, which, y);
             CHECK(memcmp(x, y, sizeof(x)) == 0);

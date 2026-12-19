@@ -836,6 +836,36 @@ A 22% gain, not the half the other stages gave: about 42 instructions a frame
 remain (the three xorshift lines, the noise, and two clamps), so a further
 step needs a cheaper noise or a different clamp rather than better scheduling.
 
+### 11. The nearest-frame loop in assembler, with a store variant
+
+After the output stages, `ari_mix_s16_stereo_nearest` (C) was 35.5% of the
+floor machine in the floor scenario's profile (two resampled streams at
+overload level 1 play the nearest frame), with the accumulator's `memset`
+another 2.7%: the nearest loop had no store variant, so the clear always ran.
+Now `ari_mix_s16_stereo_nearest_asm` and `..._nearest_store_asm` (ops version
+6, `mix_s16_stereo_nearest_store`; the C `ari_mix_s16_stereo_nearest_store` in
+`core/src/mix.c`): the linear loop's position arithmetic (a 16-bit fraction and
+a whole index, `add.w` and `addx.l`), two multiplies a frame, four frames a
+turn, through the linear loops' wrapper (the same pieces and step limit).
+
+Bit-identical: `test_mix` (C store = clear + add, nothing past n touched),
+`test_mix_m68020` (assembler = C at the linear loops' steps, random lengths,
+blocks past one call, on the 68020, 68030 and 68060), and `test_engine`'s store
+equivalence with two cases at level 1; each was checked to fail for a
+deliberate fault. `itest` and `paulatest` pass.
+
+| | before | after |
+| --- | ---: | ---: |
+| volamos 68030/50, cycles a voice a 441-frame pass (`chmixbench 100 4 s16s 44100 0`) | 44,793 | 38,780 |
+| volamos 68020/14.19, the same | 49,652 | 41,534 |
+| Copperline `floor-2` (two WAV streams, level 1, both playing): server mix | 8,991 ms (59.2%) | 8,240 ms (54.0%) |
+| `floor-2-aiff`: server mix; the machine busy | 8,556 ms (60.0%); 91.5% | 7,612 ms (54.1%); 82.0% |
+| floor profile: the two nearest loops and the clear, share of the machine | 38.2% | 32.6% |
+
+The floor target without `RATESNAP` (two streams in half the CPU) is still
+missed, by four points; `ahi.device`'s channel mixer runs the same loop for
+`HIFI` off.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

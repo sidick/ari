@@ -39,6 +39,10 @@ void ari_mix_s16_stereo_store_asm(int32_t *acc, const int16_t *in, int32_t gl, i
 void ari_mix_s16_stereo_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr, uint32_t n);
 uint32_t ari_mix_s16_stereo_linear_asm(int32_t *acc, const int16_t *base, uint32_t frac,
                                        uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_stereo_nearest_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+                                        uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_stereo_nearest_store_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+                                              uint32_t step, int32_t gl, int32_t gr, uint32_t n);
 uint32_t ari_mix_s16_stereo_linear_store_asm(int32_t *acc, const int16_t *base, uint32_t frac,
                                              uint32_t step, int32_t gl, int32_t gr, uint32_t n);
 
@@ -358,9 +362,75 @@ __asm__( \
 MIX_S16_STEREO_LINEAR_ASM(ari_mix_s16_stereo_linear_asm, "add.l")
 MIX_S16_STEREO_LINEAR_ASM(ari_mix_s16_stereo_linear_store_asm, "move.l")
 
+/*
+ * ari_mix_s16_stereo_nearest: the frame the position is in, times the gains,
+ * added to acc; no interpolation. The position as in the linear loop: a
+ * 16-bit fraction (d7) and a whole-frame index (d2), advanced by add.w and
+ * addx.l. Four frames a turn, then the frames over. The linear loop's
+ * interface: the result is (whole << 16) | fraction, and the whole part must
+ * stay under 65,536; the turns are counted in a word (dbf), so n is at most
+ * 262,144. The wrapper's pieces (LINEAR_CHUNK frames at up to
+ * LINEAR_MAX_STEP) keep both.
+ */
+#define NEAREST_FRAME(op) \
+    "       lea     0(a0,d2.l*4),a5\n" \
+    "       move.w  (a5)+,d0\n" \
+    "       muls.w  d3,d0\n" \
+    "       " op "   d0,(a1)+\n" \
+    "       move.w  (a5),d0\n" \
+    "       muls.w  d4,d0\n" \
+    "       " op "   d0,(a1)+\n" \
+    "       add.w   d5,d7\n" \
+    "       addx.l  d6,d2\n"
+
+#define MIX_S16_STEREO_NEAREST_ASM(sym, op) \
+__asm__( \
+    "       .text\n" \
+    "       .even\n" \
+    "       .globl  _" #sym "\n" \
+    "_" #sym ":\n" \
+    "       movem.l d2-d7/a5,-(sp)\n" \
+    "       move.l  32(sp),a1\n"                /* acc */ \
+    "       move.l  36(sp),a0\n"                /* base */ \
+    "       move.l  40(sp),d7\n"                /* the fraction to begin with */ \
+    "       move.l  44(sp),d5\n"                /* step; its low word is the fraction's */ \
+    "       move.l  48(sp),d3\n"                /* gl (the low word) */ \
+    "       move.l  52(sp),d4\n"                /* gr */ \
+    "       move.l  56(sp),d1\n"                /* n */ \
+    "       move.l  d5,d6\n" \
+    "       clr.w   d6\n" \
+    "       swap    d6\n"                       /* the whole part of the step */ \
+    "       moveq   #0,d2\n" \
+    "       move.l  d1,-(sp)\n" \
+    "       lsr.l   #2,d1\n"                    /* groups of four frames */ \
+    "       subq.l  #1,d1\n" \
+    "       bmi.s   5f\n" \
+    "1:\n" \
+    NEAREST_FRAME(op) \
+    NEAREST_FRAME(op) \
+    NEAREST_FRAME(op) \
+    NEAREST_FRAME(op) \
+    "       dbf     d1,1b\n" \
+    "5:     move.l  (sp)+,d1\n" \
+    "       and.l   #3,d1\n"                    /* the frames over */ \
+    "       subq.l  #1,d1\n" \
+    "       bmi.s   9f\n" \
+    "6:\n" \
+    NEAREST_FRAME(op) \
+    "       dbf     d1,6b\n" \
+    "9:     move.l  d2,d0\n" \
+    "       swap    d0\n" \
+    "       move.w  d7,d0\n" \
+    "       movem.l (sp)+,d2-d7/a5\n" \
+    "       rts\n");
+
+MIX_S16_STEREO_NEAREST_ASM(ari_mix_s16_stereo_nearest_asm, "add.l")
+MIX_S16_STEREO_NEAREST_ASM(ari_mix_s16_stereo_nearest_store_asm, "move.l")
+
 /* The largest source step the assembler takes (24 frames a frame: the
  * server's largest ratio) and frames in one call to it, so that the whole
- * part of the position cannot pass 65535. */
+ * part of the position cannot pass 65535. The linear and the nearest-frame
+ * loops both go through mix_linear() and rely on these two. */
 #define LINEAR_MAX_STEP   0x180000
 #define LINEAR_CHUNK      2048
 
@@ -403,6 +473,20 @@ static void mix_s16_stereo_linear_store_m68020(int32_t *acc, struct ari_mix_src 
 {
     mix_linear(acc, src, n, ari_mix_s16_stereo_linear_store_asm,
                ari_mix_s16_stereo_linear_store);
+}
+
+/* The nearest-frame loops take the same steps, pieces and position as the
+ * linear ones. */
+static void mix_s16_stereo_nearest_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    mix_linear(acc, src, n, ari_mix_s16_stereo_nearest_asm, ari_mix_s16_stereo_nearest);
+}
+
+static void mix_s16_stereo_nearest_store_m68020(int32_t *acc, struct ari_mix_src *src,
+                                                uint32_t n)
+{
+    mix_linear(acc, src, n, ari_mix_s16_stereo_nearest_store_asm,
+               ari_mix_s16_stereo_nearest_store);
 }
 
 typedef void (*direct_asm_fn)(int32_t *, const int16_t *, int32_t, int32_t, uint32_t);
@@ -851,7 +935,8 @@ const struct ari_mix_ops ari_mix_ops_m68020 = {
     .out_s16 = out_s16_m68020,
     .out_s8 = out_s8_m68020,
     .out_paula14 = out_paula14_m68020,
-    .mix_s16_stereo_nearest = ari_mix_s16_stereo_nearest,
+    .mix_s16_stereo_nearest = mix_s16_stereo_nearest_m68020,
+    .mix_s16_stereo_nearest_store = mix_s16_stereo_nearest_store_m68020,
     .mix_s16_mono_nearest = ari_mix_s16_mono_nearest,
     .mix_s8_stereo_nearest = ari_mix_s8_stereo_nearest,
     .mix_s8_mono_nearest = ari_mix_s8_mono_nearest,

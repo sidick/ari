@@ -78,6 +78,10 @@ static void test_table(void)
     CHECK(t.mix_s16_stereo_linear_store != c->mix_s16_stereo_linear_store);
     t.mix_s16_stereo_store = c->mix_s16_stereo_store;
     t.mix_s16_stereo_linear_store = c->mix_s16_stereo_linear_store;
+    CHECK(t.mix_s16_stereo_nearest != c->mix_s16_stereo_nearest);
+    CHECK(t.mix_s16_stereo_nearest_store != c->mix_s16_stereo_nearest_store);
+    t.mix_s16_stereo_nearest = c->mix_s16_stereo_nearest;
+    t.mix_s16_stereo_nearest_store = c->mix_s16_stereo_nearest_store;
     CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
     t.peak_acc = c->peak_acc;
     t.peak_s16_stereo = c->peak_s16_stereo;
@@ -374,6 +378,50 @@ static void test_mix_s16_stereo_linear(void)
     random_source();
     compare_mix(ari_mix_s16_stereo_linear_store, ari_mix_ops_m68020.mix_s16_stereo_linear_store,
                 steps, sizeof(steps) / sizeof(steps[0]), 2200);
+    /* The nearest-frame loops, the same steps. */
+    random_source();
+    compare_mix(ari_mix_s16_stereo_nearest, ari_mix_ops_m68020.mix_s16_stereo_nearest, steps,
+                sizeof(steps) / sizeof(steps[0]), 2200);
+    random_source();
+    compare_mix(ari_mix_s16_stereo_nearest_store,
+                ari_mix_ops_m68020.mix_s16_stereo_nearest_store, steps,
+                sizeof(steps) / sizeof(steps[0]), 2200);
+}
+
+/* The nearest-frame loops are four frames a turn and then the frames over:
+ * every length from 0 to 13 at each step, add and store. */
+static void test_mix_nearest_counts(void)
+{
+    static const uint32_t steps[] = { 0x10000, 0x8000, 0x1, 0xffff, 0x10001, 0x23456, 0x180000,
+                                      0x180001, 0 };
+    uint32_t si, n, i, v;
+
+    random_source();
+    for (si = 0; si < sizeof(steps) / sizeof(steps[0]); si++)
+        for (n = 0; n <= 13; n++)
+            for (v = 0; v < 2; v++) {
+                struct ari_mix_src sc, sa;
+                int ok = 1;
+
+                sc.data = sa.data = srcdata;
+                sc.pos = sa.pos = (rnd() % 40) << 16 | (rnd() % 65536);
+                sc.step = sa.step = steps[si];
+                sc.gain_l = sa.gain_l = gain();
+                sc.gain_r = sa.gain_r = gain();
+                for (i = 0; i < 2 * 2200 + 16; i++)
+                    macc_c[i] = macc_a[i] = sample();
+                if (v) {
+                    ari_mix_s16_stereo_nearest_store(macc_c + 4, &sc, n);
+                    ari_mix_ops_m68020.mix_s16_stereo_nearest_store(macc_a + 4, &sa, n);
+                } else {
+                    ari_mix_s16_stereo_nearest(macc_c + 4, &sc, n);
+                    ari_mix_ops_m68020.mix_s16_stereo_nearest(macc_a + 4, &sa, n);
+                }
+                for (i = 0; i < 2 * 2200 + 16; i++)
+                    if (macc_c[i] != macc_a[i])
+                        ok = 0;
+                CHECK(ok && sc.pos == sa.pos);
+            }
 }
 
 /* Blocks longer than one call to the linear assembler takes (2,048 frames),
@@ -411,6 +459,21 @@ static void test_mix_long_blocks(void)
             long_c[i] = long_a[i] = sample();
         ari_mix_s16_stereo_linear(long_c, &sc, cases[ci].n);
         ari_mix_ops_m68020.mix_s16_stereo_linear(long_a, &sa, cases[ci].n);
+        for (i = 0; i < 2 * 6000; i++)
+            if (long_c[i] != long_a[i])
+                ok = 0;
+        CHECK(ok);
+        CHECK(sc.pos == sa.pos);
+
+        /* The nearest-frame loops go in the same pieces. */
+        sc.pos = sa.pos = (rnd() % 50) << 16 | (rnd() % 65536);
+        ok = 1;
+        ari_mix_s16_stereo_nearest(long_c, &sc, cases[ci].n);
+        ari_mix_ops_m68020.mix_s16_stereo_nearest(long_a, &sa, cases[ci].n);
+        CHECK(sc.pos == sa.pos);
+        sc.pos = sa.pos = (rnd() % 50) << 16 | (rnd() % 65536);    /* from the start again */
+        ari_mix_s16_stereo_nearest_store(long_c, &sc, cases[ci].n / 2);
+        ari_mix_ops_m68020.mix_s16_stereo_nearest_store(long_a, &sa, cases[ci].n / 2);
         for (i = 0; i < 2 * 6000; i++)
             if (long_c[i] != long_a[i])
                 ok = 0;
@@ -491,6 +554,7 @@ int main(void)
     test_long();
     test_mix_s16_stereo();
     test_mix_s16_stereo_linear();
+    test_mix_nearest_counts();
     test_mix_long_blocks();
     test_peaks();
     test_out_s16();

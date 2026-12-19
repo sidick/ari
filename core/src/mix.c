@@ -235,6 +235,24 @@ void ari_mix_s16_stereo_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t 
     src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
 }
 
+void ari_mix_s16_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int16_t *base = (const int16_t *)src->data + (src->pos >> 16) * 2;
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const int16_t *in = base + (pos >> 16) * 2;
+
+        acc[0] = mul16(in[0], gl);
+        acc[1] = mul16(in[1], gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
 void ari_mix_s16_mono_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
     const int16_t *base = (const int16_t *)src->data + (src->pos >> 16);
@@ -425,4 +443,5 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_peak_s16_stereo,
     ari_mix_s16_stereo_store,
     ari_mix_s16_stereo_linear_store,
+    ari_mix_s16_stereo_nearest_store,
 };

@@ -193,6 +193,24 @@ static void test_store(void)
                 ok = 0;
         CHECK(ok);
         CHECK(sa.pos == sb.pos);
+
+        /* The nearest-frame loop, at every step (1.0 too). */
+        for (i = 0; i < 2 * 300; i++) {
+            a[i] = 0x55555555 + (int32_t)i;
+            b[i] = 0;
+        }
+        sa.pos = sb.pos = 0x1234;
+        ok = 1;
+        ari_mix_s16_stereo_nearest_store(a, &sa, n);
+        ari_mix_s16_stereo_nearest(b, &sb, n);
+        for (i = 0; i < 2 * n; i++)
+            if (a[i] != b[i])
+                ok = 0;
+        for (i = 2 * n; i < 2 * 300; i++)
+            if (a[i] != 0x55555555 + (int32_t)i)
+                ok = 0;
+        CHECK(ok);
+        CHECK(sa.pos == sb.pos);
     }
 }
 

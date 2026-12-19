@@ -96,7 +96,8 @@ static mix_fn pick_store(const struct ari_mix_ops *m, uint32_t format, enum mode
     if (format != ARI_FMT_S16_STEREO)
         return NULL;
     return mode == MODE_DIRECT ? m->mix_s16_stereo_store
-         : mode == MODE_LINEAR ? m->mix_s16_stereo_linear_store : NULL;
+         : mode == MODE_LINEAR ? m->mix_s16_stereo_linear_store
+         : mode == MODE_NEAREST ? m->mix_s16_stereo_nearest_store : NULL;
 }
 
 /* Source frames a pass of n output frames needs in the ring: the frames it
