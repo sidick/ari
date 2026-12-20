@@ -7,6 +7,7 @@
  * length near the ends and a few long, destinations at every alignment,
  * and nothing written outside the output. m68k only. */
 
+#include <stddef.h>
 #include <string.h>
 
 #include <ari/core/mix.h>
@@ -112,6 +113,24 @@ static void test_table(void)
     t.mix_s8_mono_nearest = c->mix_s8_mono_nearest;
     t.mix_s16_stereo_nearest = c->mix_s16_stereo_nearest;
     t.mix_s16_stereo_nearest_store = c->mix_s16_stereo_nearest_store;
+    CHECK(t.mix_s16_mono_store != c->mix_s16_mono_store);
+    t.mix_s16_mono_store = c->mix_s16_mono_store;
+    CHECK(t.mix_s8_stereo_store != c->mix_s8_stereo_store);
+    t.mix_s8_stereo_store = c->mix_s8_stereo_store;
+    CHECK(t.mix_s8_mono_store != c->mix_s8_mono_store);
+    t.mix_s8_mono_store = c->mix_s8_mono_store;
+    CHECK(t.mix_s16_mono_linear_store != c->mix_s16_mono_linear_store);
+    t.mix_s16_mono_linear_store = c->mix_s16_mono_linear_store;
+    CHECK(t.mix_s8_stereo_linear_store != c->mix_s8_stereo_linear_store);
+    t.mix_s8_stereo_linear_store = c->mix_s8_stereo_linear_store;
+    CHECK(t.mix_s8_mono_linear_store != c->mix_s8_mono_linear_store);
+    t.mix_s8_mono_linear_store = c->mix_s8_mono_linear_store;
+    CHECK(t.mix_s16_mono_nearest_store != c->mix_s16_mono_nearest_store);
+    t.mix_s16_mono_nearest_store = c->mix_s16_mono_nearest_store;
+    CHECK(t.mix_s8_stereo_nearest_store != c->mix_s8_stereo_nearest_store);
+    t.mix_s8_stereo_nearest_store = c->mix_s8_stereo_nearest_store;
+    CHECK(t.mix_s8_mono_nearest_store != c->mix_s8_mono_nearest_store);
+    t.mix_s8_mono_nearest_store = c->mix_s8_mono_nearest_store;
     CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
     t.peak_acc = c->peak_acc;
     t.peak_s16_stereo = c->peak_s16_stereo;
@@ -685,33 +704,27 @@ static int32_t long_c[2 * 6000], long_a[2 * 6000];
  * what each takes): against the C, at the stereo loops' steps and lengths,
  * and at every length from 0 to 13 (four frames a turn and the frames over,
  * or one at a time). */
+#define OTHER(name, stepped) { ari_##name, offsetof(struct ari_mix_ops, name), stepped }
 static const struct other_loop {
     mixfn c;
+    size_t field;               /* the same loop in a table */
     int stepped;
-    uint32_t fsize;
-} other_loops[9] = {
-    { ari_mix_s16_mono, 0, 2 }, { ari_mix_s8_stereo, 0, 2 }, { ari_mix_s8_mono, 0, 1 },
-    { ari_mix_s16_mono_linear, 1, 2 }, { ari_mix_s8_stereo_linear, 1, 2 },
-    { ari_mix_s8_mono_linear, 1, 1 },
-    { ari_mix_s16_mono_nearest, 1, 2 }, { ari_mix_s8_stereo_nearest, 1, 2 },
-    { ari_mix_s8_mono_nearest, 1, 1 },
+} other_loops[] = {             /* each loop and its store form */
+    OTHER(mix_s16_mono, 0), OTHER(mix_s16_mono_store, 0),
+    OTHER(mix_s8_stereo, 0), OTHER(mix_s8_stereo_store, 0),
+    OTHER(mix_s8_mono, 0), OTHER(mix_s8_mono_store, 0),
+    OTHER(mix_s16_mono_linear, 1), OTHER(mix_s16_mono_linear_store, 1),
+    OTHER(mix_s8_stereo_linear, 1), OTHER(mix_s8_stereo_linear_store, 1),
+    OTHER(mix_s8_mono_linear, 1), OTHER(mix_s8_mono_linear_store, 1),
+    OTHER(mix_s16_mono_nearest, 1), OTHER(mix_s16_mono_nearest_store, 1),
+    OTHER(mix_s8_stereo_nearest, 1), OTHER(mix_s8_stereo_nearest_store, 1),
+    OTHER(mix_s8_mono_nearest, 1), OTHER(mix_s8_mono_nearest_store, 1),
 };
+#define NOTHER (sizeof(other_loops) / sizeof(other_loops[0]))
 
 static mixfn other_asm(uint32_t k)
 {
-    const struct ari_mix_ops *m = &ari_mix_ops_m68020;
-
-    switch (k) {
-    case 0: return m->mix_s16_mono;
-    case 1: return m->mix_s8_stereo;
-    case 2: return m->mix_s8_mono;
-    case 3: return m->mix_s16_mono_linear;
-    case 4: return m->mix_s8_stereo_linear;
-    case 5: return m->mix_s8_mono_linear;
-    case 6: return m->mix_s16_mono_nearest;
-    case 7: return m->mix_s8_stereo_nearest;
-    default: return m->mix_s8_mono_nearest;
-    }
+    return *(const mixfn *)((const char *)&ari_mix_ops_m68020 + other_loops[k].field);
 }
 
 static void test_mix_other_sources(void)
@@ -724,7 +737,7 @@ static void test_mix_other_sources(void)
                                     0x17ffff, 0 };  /* all steps the assembler takes */
     uint32_t k, n, si, i;
 
-    for (k = 0; k < 9; k++) {
+    for (k = 0; k < NOTHER; k++) {
         random_source();
         if (other_loops[k].stepped)
             compare_mix(other_loops[k].c, other_asm(k), steps, sizeof(steps) / sizeof(steps[0]),
@@ -768,7 +781,7 @@ static void test_mix_other_long(void)
 
     for (i = 0; i < 2 * LONG_SRC; i++)
         long_src[i] = (int16_t)rnd();
-    for (k = 0; k < 9; k++) {
+    for (k = 0; k < NOTHER; k++) {
         uint32_t ncases = other_loops[k].stepped ? sizeof(cases) / sizeof(cases[0]) : 1;
 
         for (ci = 0; ci < ncases; ci++) {

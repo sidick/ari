@@ -64,8 +64,7 @@ int main(int argc, char **argv)
         ari_chmix_set_sound(&cm, (uint16_t)c, 0, 0, (int32_t)frames, ARI_CH_IMM);
     }
     for (i = 0; i < passes; i++) {
-        memset(acc, 0, sizeof(acc));
-        ari_chmix_mix(&cm, acc, QUANTUM);
+        ari_chmix_fill(&cm, acc, QUANTUM);
         ari_out_s16(out, acc, QUANTUM);
         sum += out[(i * 7) % (QUANTUM * 2)];
     }

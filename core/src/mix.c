@@ -307,6 +307,165 @@ void ari_mix_s8_mono_nearest(int32_t *acc, struct ari_mix_src *src, uint32_t n)
     src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
 }
 
+/* The store forms of the mono and 8-bit loops: the same frames, written
+ * over what the accumulator held. */
+void ari_mix_s16_mono_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int16_t *in = (const int16_t *)src->data + (src->pos >> 16);
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        int16_t s = *in++;
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+    }
+    src->pos += n << 16;
+}
+
+void ari_mix_s8_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *in = (const int8_t *)src->data + (src->pos >> 16) * 2;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        acc[0] = mul16(s8_to_s16(in[0]), gl);
+        acc[1] = mul16(s8_to_s16(in[1]), gr);
+        acc += 2;
+        in += 2;
+    }
+    src->pos += n << 16;
+}
+
+void ari_mix_s8_mono_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *in = (const int8_t *)src->data + (src->pos >> 16);
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        int16_t s = s8_to_s16(*in++);
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+    }
+    src->pos += n << 16;
+}
+
+void ari_mix_s16_mono_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int16_t *base = (const int16_t *)src->data + (src->pos >> 16);
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const int16_t *in = base + (pos >> 16);
+        int16_t s = lerp16(in[0], in[1], pos);
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
+void ari_mix_s8_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *base = (const int8_t *)src->data + (src->pos >> 16) * 2;
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const int8_t *in = base + (pos >> 16) * 2;
+
+        acc[0] = mul16(lerp16(s8_to_s16(in[0]), s8_to_s16(in[2]), pos), gl);
+        acc[1] = mul16(lerp16(s8_to_s16(in[1]), s8_to_s16(in[3]), pos), gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
+void ari_mix_s8_mono_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *base = (const int8_t *)src->data + (src->pos >> 16);
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const int8_t *in = base + (pos >> 16);
+        int16_t s = lerp16(s8_to_s16(in[0]), s8_to_s16(in[1]), pos);
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
+void ari_mix_s16_mono_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int16_t *base = (const int16_t *)src->data + (src->pos >> 16);
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        int16_t s = base[pos >> 16];
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
+void ari_mix_s8_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *base = (const int8_t *)src->data + (src->pos >> 16) * 2;
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        const int8_t *in = base + (pos >> 16) * 2;
+
+        acc[0] = mul16(s8_to_s16(in[0]), gl);
+        acc[1] = mul16(s8_to_s16(in[1]), gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
+void ari_mix_s8_mono_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n)
+{
+    const int8_t *base = (const int8_t *)src->data + (src->pos >> 16);
+    uint32_t pos = src->pos & 0xffff, step = src->step;
+    int16_t gl = src->gain_l, gr = src->gain_r;
+    uint32_t i;
+
+    for (i = 0; i < n; i++) {
+        int16_t s = s8_to_s16(base[pos >> 16]);
+
+        acc[0] = mul16(s, gl);
+        acc[1] = mul16(s, gr);
+        acc += 2;
+        pos += step;
+    }
+    src->pos = (src->pos & ~(uint32_t)0xffff) + pos;
+}
+
 void ari_out_s16(int16_t *dst, const int32_t *acc, uint32_t n)
 {
     uint32_t i;
@@ -494,4 +653,13 @@ const struct ari_mix_ops ari_mix_ops_c = {
     ari_out_s8_peak,
     ari_out_paula14_peak,
     ari_out_paula14_cal_peak,
+    ari_mix_s16_mono_store,
+    ari_mix_s8_stereo_store,
+    ari_mix_s8_mono_store,
+    ari_mix_s16_mono_linear_store,
+    ari_mix_s8_stereo_linear_store,
+    ari_mix_s8_mono_linear_store,
+    ari_mix_s16_mono_nearest_store,
+    ari_mix_s8_stereo_nearest_store,
+    ari_mix_s8_mono_nearest_store,
 };

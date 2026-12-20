@@ -64,10 +64,67 @@ static void play(uint16_t channel, uint16_t sound, uint32_t freq)
     ari_chmix_set_sound(&cm, channel, sound, 0, cm.snd[sound].length, ARI_CH_IMM);
 }
 
+/* Every block is mixed three ways from the same state: added to a cleared
+ * accumulator, and filled over junk with the table's store loops and with a
+ * table that has none. The frames, what is past them, the channels and the
+ * callbacks must come out the same. */
+static int32_t acc_fill[2 * BLOCK];
+
+static void fill_and_compare(const struct ari_mix_ops *ops, const struct ari_channel *before,
+                             const unsigned *starts_before, unsigned log_before,
+                             unsigned frames)
+{
+    static struct ari_channel after[NCH];
+    const struct ari_mix_ops *was = cm.ops;
+    unsigned starts_after[NCH], log_after = start_log, i;
+    int ok = 1;
+
+    memcpy(after, chs, sizeof(chs));
+    memcpy(starts_after, starts, sizeof(starts));
+    memcpy(chs, before, sizeof(chs));
+    memcpy(starts, starts_before, sizeof(starts));
+    start_log = log_before;
+    for (i = 0; i < 2 * BLOCK; i++)
+        acc_fill[i] = 0x5a5a5a5a + (int32_t)i;
+    cm.ops = ops;
+    ari_chmix_fill(&cm, acc_fill, frames);
+    cm.ops = was;
+    for (i = 0; i < 2 * frames; i++)
+        if (acc_fill[i] != acc[i])
+            ok = 0;
+    for (i = 2 * frames; i < 2 * BLOCK; i++)
+        if (acc_fill[i] != 0x5a5a5a5a + (int32_t)i)
+            ok = 0;
+    CHECK(ok);
+    CHECK(memcmp(after, chs, sizeof(chs)) == 0);
+    CHECK(memcmp(starts_after, starts, sizeof(starts)) == 0 && log_after == start_log);
+}
+
 static void mix(unsigned frames)
 {
+    static struct ari_channel before[NCH];
+    static struct ari_mix_ops plain;
+    unsigned starts_before[NCH], log_before = start_log;
+
+    memcpy(before, chs, sizeof(chs));
+    memcpy(starts_before, starts, sizeof(starts));
     memset(acc, 0, sizeof(acc));
     ari_chmix_mix(&cm, acc, frames);
+
+    fill_and_compare(cm.ops, before, starts_before, log_before, frames);
+    plain = *cm.ops;                    /* a table from before the store loops */
+    plain.version = 8;
+    fill_and_compare(&plain, before, starts_before, log_before, frames);
+    plain = *cm.ops;                    /* and one that leaves them out */
+    plain.mix_s16_stereo_store = plain.mix_s16_stereo_linear_store = NULL;
+    plain.mix_s16_stereo_nearest_store = NULL;
+    plain.mix_s16_mono_store = plain.mix_s16_mono_linear_store = NULL;
+    plain.mix_s16_mono_nearest_store = NULL;
+    plain.mix_s8_stereo_store = plain.mix_s8_stereo_linear_store = NULL;
+    plain.mix_s8_stereo_nearest_store = NULL;
+    plain.mix_s8_mono_store = plain.mix_s8_mono_linear_store = NULL;
+    plain.mix_s8_mono_nearest_store = NULL;
+    fill_and_compare(&plain, before, starts_before, log_before, frames);
 }
 
 static void test_step(void)
@@ -569,6 +626,46 @@ static void test_two_channels(void)
     CHECK(starts[0] == 1 && starts[1] == 1);
 }
 
+/* ari_chmix_fill() where the first channels do not fill the block: none
+ * playing, one that is idle ahead of one that ends part way, and others of
+ * other kinds behind it (mix() compares each block with the cleared one). */
+static void test_fill(void)
+{
+    int16_t d[6] = { 100, -200, 300, -400, 500, -600 };
+    int8_t e[10] = { 1, -2, 3, -4, 5, -6, 7, -8, 9, -10 };
+    unsigned i, hifi;
+    int ok = 1;
+
+    for (hifi = 0; hifi < 2; hifi++) {
+        setup(4096);
+        cm.hifi = (uint8_t)hifi;
+        ari_chmix_load(&cm, 0, ARI_CHS_M16, d, 6);
+        ari_chmix_load(&cm, 1, ARI_CHS_M8, e, 10);
+        mix(16);                        /* nothing plays: all of it cleared */
+        for (i = 0; i < 32; i++)
+            if (acc_fill[i])
+                ok = 0;
+        play(1, 0, RATE);               /* a one-shot behind an idle channel */
+        ari_chmix_set_sound(&cm, 1, ARI_CH_NOSOUND, 0, 0, 0);
+        mix(16);
+        for (i = 6; i < 16; i++)
+            if (acc_fill[2 * i] || acc_fill[2 * i + 1])
+                ok = 0;
+        if (acc_fill[0] != d[0] * UNITY || acc_fill[10] != d[5] * UNITY)
+            ok = 0;
+        play(1, 0, RATE / 2);           /* the same resampled, and others behind it */
+        ari_chmix_set_sound(&cm, 1, ARI_CH_NOSOUND, 0, 0, 0);
+        play(2, 1, RATE * 2);
+        play(3, 0, RATE);
+        ari_chmix_set_vol(&cm, 3, FULL / 2, FULL, ARI_CH_IMM);
+        mix(16);
+        mix(7);
+        play(0, 1, RATE / 3);           /* the first channel fills the block */
+        mix(16);
+    }
+    CHECK(ok);
+}
+
 /* A queued volume and frequency wait for the end of the segment. */
 static void test_queued_vol_freq(void)
 {
@@ -736,6 +833,7 @@ int main(void)
     test_init_checks();
     test_formats();
     test_two_channels();
+    test_fill();
     test_queued_vol_freq();
     test_reload_shorter();
     test_idle_position();

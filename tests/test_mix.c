@@ -153,6 +153,62 @@ static void test_peaks(void)
     CHECK(l == (1u << 19) && r == 0);
 }
 
+/* The same for the mono and 8-bit loops, each kind at each step it takes. */
+static void test_store_other(void)
+{
+    typedef void (*fn)(int32_t *, struct ari_mix_src *, uint32_t);
+    static const struct {
+        fn add, store;
+        int stepped;
+    } loops[] = {
+        { ari_mix_s16_mono, ari_mix_s16_mono_store, 0 },
+        { ari_mix_s8_stereo, ari_mix_s8_stereo_store, 0 },
+        { ari_mix_s8_mono, ari_mix_s8_mono_store, 0 },
+        { ari_mix_s16_mono_linear, ari_mix_s16_mono_linear_store, 1 },
+        { ari_mix_s8_stereo_linear, ari_mix_s8_stereo_linear_store, 1 },
+        { ari_mix_s8_mono_linear, ari_mix_s8_mono_linear_store, 1 },
+        { ari_mix_s16_mono_nearest, ari_mix_s16_mono_nearest_store, 1 },
+        { ari_mix_s8_stereo_nearest, ari_mix_s8_stereo_nearest_store, 1 },
+        { ari_mix_s8_mono_nearest, ari_mix_s8_mono_nearest_store, 1 },
+    };
+    static const uint32_t steps[] = { 0x10000, 0x8000, 0xffff, 0x10001, 0x23456, 0x180000 };
+    static int16_t src[2 * 400];
+    static int32_t a[2 * 300], b[2 * 300];
+    uint32_t i, k, l;
+
+    for (i = 0; i < 2 * 400; i++)
+        src[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+    for (l = 0; l < sizeof(loops) / sizeof(loops[0]); l++)
+        for (k = 0; k < (loops[l].stepped ? sizeof(steps) / sizeof(steps[0]) : 1); k++) {
+            struct ari_mix_src sa, sb;
+            uint32_t n = steps[k] > 0x20000 ? 10 : 300;
+            int ok = 1;
+
+            for (i = 0; i < 2 * 300; i++) {
+                a[i] = 0x55555555 + (int32_t)i;
+                b[i] = 0;
+            }
+            sa.data = sb.data = src;
+            sa.pos = sb.pos = 0x1234;
+            sa.step = sb.step = steps[k];
+            sa.gain_l = sb.gain_l = 3000;
+            sa.gain_r = sb.gain_r = -2500;
+            loops[l].store(a, &sa, n);
+            loops[l].add(b, &sb, n);
+            for (i = 0; i < 2 * n; i++)
+                if (a[i] != b[i])
+                    ok = 0;
+            for (i = 2 * n; i < 2 * 300; i++)
+                if (a[i] != 0x55555555 + (int32_t)i)
+                    ok = 0;
+            CHECK(ok);
+            CHECK(sa.pos == sb.pos);
+        }
+    CHECK(ari_mix_ops_c.mix_s16_mono_store == ari_mix_s16_mono_store);
+    CHECK(ari_mix_ops_c.mix_s8_stereo_linear_store == ari_mix_s8_stereo_linear_store);
+    CHECK(ari_mix_ops_c.mix_s8_mono_nearest_store == ari_mix_s8_mono_nearest_store);
+}
+
 /* The store loops: what the add loops give onto a cleared accumulator, and
  * the same final position, whatever was in the accumulator before. */
 static void test_store(void)
@@ -303,6 +359,7 @@ static void test_with_peak(void)
 int main(void)
 {
     test_store();
+    test_store_other();
     test_with_peak();
     test_peaks();
     test_mix_cases();

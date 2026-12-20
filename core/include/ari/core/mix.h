@@ -137,15 +137,35 @@ struct ari_mix_ops {
     void (*out_paula14_cal_peak)(int8_t *, int8_t *, int8_t *, int8_t *, const int32_t *,
                                  uint32_t, const uint16_t *, const uint16_t *, uint32_t *,
                                  uint32_t *);
+    /* Version 9: store forms of the other nine loops, for the channel
+     * mixer's first voice of a block (chmix.h). Any may be NULL. */
+    void (*mix_s16_mono_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_mono_linear_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo_linear_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono_linear_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s16_mono_nearest_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_stereo_nearest_store)(int32_t *, struct ari_mix_src *, uint32_t);
+    void (*mix_s8_mono_nearest_store)(int32_t *, struct ari_mix_src *, uint32_t);
 };
 
 #define ARI_METER_STRIDE 4
 
-#define ARI_MIX_OPS_VERSION 8
+#define ARI_MIX_OPS_VERSION 9
 
 void ari_mix_s16_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_mix_s16_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono_linear_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s16_mono_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_stereo_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
+void ari_mix_s8_mono_nearest_store(int32_t *acc, struct ari_mix_src *src, uint32_t n);
 void ari_out_s16_peak(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t *pl, uint32_t *pr);
 void ari_out_s8_peak(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
                      uint32_t *dither, uint32_t *pl, uint32_t *pr);

@@ -164,4 +164,10 @@ uint32_t ari_chmix_position(const struct ari_chmix *cm, uint16_t channel);
  * stereo int32_t, already cleared or holding other mixing). */
 void ari_chmix_mix(struct ari_chmix *cm, int32_t *acc, uint32_t frames);
 
+/* The same frames into an accumulator that holds nothing wanted: what
+ * ari_chmix_mix() gives onto a cleared one, without the clear. The first
+ * channel that plays stores its frames (the table's store loops, where it
+ * has them) and only what it leaves of the block is cleared. */
+void ari_chmix_fill(struct ari_chmix *cm, int32_t *acc, uint32_t frames);
+
 #endif

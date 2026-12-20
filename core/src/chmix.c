@@ -4,6 +4,8 @@
 
 #include <stddef.h>
 
+#include <string.h>
+
 #include <ari/core/chmix.h>
 
 /* What a channel has queued for when its segment ends. */
@@ -345,35 +347,70 @@ static int playable(const struct ari_chmix *cm, struct ari_channel *c)
     return c->step != 0 && c->length != 0;
 }
 
-static void run_loop(const struct ari_mix_ops *m, int mode, uint8_t type,
-                     int32_t *acc, struct ari_mix_src *src, uint32_t n)
+typedef void (*loop_fn)(int32_t *, struct ari_mix_src *, uint32_t);
+
+#define STORE_OPS_VERSION 9     /* the table version with all the store loops */
+
+static loop_fn add_loop(const struct ari_mix_ops *m, int mode, uint8_t type)
 {
     switch (type) {
     case ARI_CHS_M8:
-        (mode == MODE_DIRECT ? m->mix_s8_mono
-         : mode == MODE_LINEAR ? m->mix_s8_mono_linear
-         : m->mix_s8_mono_nearest)(acc, src, n);
-        break;
+        return mode == MODE_DIRECT ? m->mix_s8_mono
+             : mode == MODE_LINEAR ? m->mix_s8_mono_linear : m->mix_s8_mono_nearest;
     case ARI_CHS_S8:
-        (mode == MODE_DIRECT ? m->mix_s8_stereo
-         : mode == MODE_LINEAR ? m->mix_s8_stereo_linear
-         : m->mix_s8_stereo_nearest)(acc, src, n);
-        break;
+        return mode == MODE_DIRECT ? m->mix_s8_stereo
+             : mode == MODE_LINEAR ? m->mix_s8_stereo_linear : m->mix_s8_stereo_nearest;
     case ARI_CHS_M16:
-        (mode == MODE_DIRECT ? m->mix_s16_mono
-         : mode == MODE_LINEAR ? m->mix_s16_mono_linear
-         : m->mix_s16_mono_nearest)(acc, src, n);
-        break;
+        return mode == MODE_DIRECT ? m->mix_s16_mono
+             : mode == MODE_LINEAR ? m->mix_s16_mono_linear : m->mix_s16_mono_nearest;
     default:
-        (mode == MODE_DIRECT ? m->mix_s16_stereo
-         : mode == MODE_LINEAR ? m->mix_s16_stereo_linear
-         : m->mix_s16_stereo_nearest)(acc, src, n);
-        break;
+        return mode == MODE_DIRECT ? m->mix_s16_stereo
+             : mode == MODE_LINEAR ? m->mix_s16_stereo_linear : m->mix_s16_stereo_nearest;
     }
 }
 
-static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
-                        uint32_t frames)
+/* The loop of the same kind that stores, or NULL: the table may be older
+ * than the store loops, or leave one out. */
+static loop_fn store_loop(const struct ari_mix_ops *m, int mode, uint8_t type)
+{
+    if (m->version < STORE_OPS_VERSION)
+        return NULL;
+    switch (type) {
+    case ARI_CHS_M8:
+        return mode == MODE_DIRECT ? m->mix_s8_mono_store
+             : mode == MODE_LINEAR ? m->mix_s8_mono_linear_store : m->mix_s8_mono_nearest_store;
+    case ARI_CHS_S8:
+        return mode == MODE_DIRECT ? m->mix_s8_stereo_store
+             : mode == MODE_LINEAR ? m->mix_s8_stereo_linear_store
+             : m->mix_s8_stereo_nearest_store;
+    case ARI_CHS_M16:
+        return mode == MODE_DIRECT ? m->mix_s16_mono_store
+             : mode == MODE_LINEAR ? m->mix_s16_mono_linear_store
+             : m->mix_s16_mono_nearest_store;
+    default:
+        return mode == MODE_DIRECT ? m->mix_s16_stereo_store
+             : mode == MODE_LINEAR ? m->mix_s16_stereo_linear_store
+             : m->mix_s16_stereo_nearest_store;
+    }
+}
+
+static void run_loop(const struct ari_mix_ops *m, int mode, uint8_t type,
+                     int32_t *acc, struct ari_mix_src *src, uint32_t n, int store)
+{
+    loop_fn fn = store ? store_loop(m, mode, type) : NULL;
+
+    if (!fn) {
+        if (store)
+            memset(acc, 0, (size_t)n * 2 * sizeof(int32_t));
+        fn = add_loop(m, mode, type);
+    }
+    fn(acc, src, n);
+}
+
+/* Mixes the channel's frames into acc, adding to it or (store) writing over
+ * it; returns the frames written, which are the first of the block. */
+static uint32_t mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
+                            uint32_t frames, int store)
 {
     struct ari_channel *c = &cm->ch[index];
     uint32_t done = 0, starts = 0;
@@ -385,7 +422,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         int mode;
 
         if (!playable(cm, c))
-            return;
+            break;
         if (c->pos >= c->length) {      /* the sound shrank under it */
             segment_end(cm, index);
             continue;
@@ -435,7 +472,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         } else {
             mode = MODE_NEAREST;
         }
-        run_loop(cm->ops, mode, s->type, acc, &src, n);
+        run_loop(cm->ops, mode, s->type, acc, &src, n, store);
 
         c->pos += src.pos >> 16;
         c->frac = src.pos & 0xffff;
@@ -444,6 +481,7 @@ static void mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         if (c->pos >= c->length)
             segment_end(cm, index);
     }
+    return done;
 }
 
 void ari_chmix_mix(struct ari_chmix *cm, int32_t *acc, uint32_t frames)
@@ -451,7 +489,27 @@ void ari_chmix_mix(struct ari_chmix *cm, int32_t *acc, uint32_t frames)
     uint16_t i;
 
     for (i = 0; i < cm->nchannels; i++)
-        mix_channel(cm, i, acc, frames);
+        mix_channel(cm, i, acc, frames, 0);
+}
+
+void ari_chmix_fill(struct ari_chmix *cm, int32_t *acc, uint32_t frames)
+{
+    uint32_t done = 0;
+    uint16_t i;
+
+    /* The channels store until one has written something; the rest of the
+     * block is cleared behind it and the others add. */
+    for (i = 0; i < cm->nchannels; i++) {
+        if (done) {
+            mix_channel(cm, i, acc, frames, 0);
+        } else {
+            done = mix_channel(cm, i, acc, frames, 1);
+            if (done && done < frames)
+                memset(acc + 2 * done, 0, (size_t)(frames - done) * 2 * sizeof(int32_t));
+        }
+    }
+    if (!done)
+        memset(acc, 0, (size_t)frames * 2 * sizeof(int32_t));
 }
 
 int ari_chmix_idle(const struct ari_chmix *cm, uint16_t channel)

@@ -48,7 +48,8 @@ other functions is what lets the channel mixer be single-threaded.
 - **Channel mixer in `core/`** (`chmix.h`, `chmix.c`): portable, no
   allocation, integer only, host-tested. The device turns the Set calls
   and `AHI_PlayA` into its calls and renders blocks with
-  `ari_chmix_mix()`, then writes them to the allocation's stream.
+  `ari_chmix_fill()` (`phase7.md` 15; `ari_chmix_mix()` at first), then
+  writes them to the allocation's stream.
 - **One task per allocation**, as `ari.audio` has one puller task per
   allocation: it calls the player hook at the player frequency, mixes
   the frames in between and writes them to the ring.

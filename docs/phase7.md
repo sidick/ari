@@ -1047,6 +1047,49 @@ conversion 16.0% (before the change above), the server's output stage 13.1%
 and its mix loop 6.7%, `exec.library` 6.8%. The leads from that are in
 `optimisation.md`.
 
+### 15. The channel mixer's first voice stores
+
+`ahi.device` cleared each block's accumulator and every voice added to it.
+`ari_chmix_fill()` takes an accumulator that holds nothing wanted: the first
+channel that plays stores its frames, what it leaves of the block (a
+one-shot that ends, a channel with nothing to play) is cleared behind it, and
+the others add; with no channel playing the block is cleared. It is what
+`ari_chmix_mix()` gives onto a cleared accumulator, and the device and
+`chmixbench` call it in place of the clear and the mix.
+
+It needs store forms of the nine mono and 8-bit loops (the mix table's
+version 9; the 16-bit stereo ones were there for the engine): in C, and in
+assembler from the same frame macros with `move.l` for `add.l`. A table
+without them, or older, has the segment cleared and added to instead.
+
+Tests: every block `test_chmix` mixes is mixed three ways from the same state
+(added to a cleared accumulator; filled over junk with the store loops; filled
+with a table that has none) and the frames, what is past them, the channels'
+state and the callbacks compared, with a case for blocks the first channels
+do not fill; four deliberate faults each caught. The store loops are compared
+with the add loops on the host and the assembler ones with the C on the
+68020, 68030 and 68060.
+
+`chmixbench`, four voices under volamos: about 3 cycles a voice a frame on
+the 68020 and 68030 (2 to 3%), nothing on its 68060. The real programs
+(`scripts/perf corpus`, the 68060/50 with a Toccata at 44.1 kHz, machine
+busy), against the same build with the device clearing and adding:
+
+| through ARI's `ahi.device` | clear and add | first voice stores |
+| --- | ---: | ---: |
+| Play16 | 34.3% | 30.2% |
+| HippoPlayer | 40.4% | 36.8% |
+| DeliTracker | 40.3% | 36.7% |
+| AmigaAMP | 73.1% | 69.3% |
+
+About four points of the machine (3.6 to 4.1), far more than the bench's
+cycles: Copperline's 68060 charges the accumulator's traffic as bus time, and
+the server's own mixing time fell with it (13.4% to 9.4% of its run with the
+three programs, its code unchanged; the output no longer underran there, 21
+to 0), which reads as the two tasks' data no longer pushing each other out of
+the data cache. Not explained further, and a real 68060 may show less. The
+three programs at once still exceed the machine (98.0% busy, 6 dropouts).
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real
