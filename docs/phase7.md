@@ -43,6 +43,9 @@ sampling), and `corpus`, `latency`, `gaps` for the parts not yet taken.
 - **Clocks.** `scripts/machine` runs every machine at 50 MHz except
   `bench-020`, which `scripts/perf` runs at 14.19 MHz as a 68EC020
   (`ARI_CPU_MHZ`, `ARI_COPPERLINE_ARGS`; the manifest says how).
+  From 20 December 2026 a machine with fast RAM is an accelerated A1200
+  with the RAM on the accelerator ("The machines' memory", at the end);
+  every figure before that was taken with it on a Zorro II board.
   Copperline 1.2.0, `--no-jit`, cycle-exact. volamos 0.25.0 with
   `--clock-mhz` and `--cache`.
 - **Test material**: 2 s looping 16-bit stereo WAVs (two tones per
@@ -1225,3 +1228,44 @@ path to the server. AHI 6's output is 4.18's exactly for Play16 and AmigaAMP
 (-200 dB) and differs for the trackers (-63 and -65 dB): its mixer is not
 4.18's, so what was read of it (`optimisation.md`) says little about why
 4.18 is cheaper still.
+
+### The machines' memory: an accelerated A1200
+
+Until 20 December 2026 the test machines were AmiBake's as they came: an
+A500-class board with the OS 3.2 ROM (47.96), the manifest's CPU, and 8 MB
+of fast RAM that Copperline fits as a Zorro II board. No accelerated machine
+keeps its memory on that bus, so `scripts/machine` now writes a machine
+with fast RAM as an A1200 on its own Kickstart 3.2.2 (47.111,
+`ARI_ROM_A1200`) with the same amount as accelerator RAM and no trapdoor
+RAM, and refuses one left with Zorro RAM. The A500 ROM does not look for
+CPU-slot RAM, which is why the model and the ROM change too. `bench-020`,
+chip RAM alone, is as it was.
+
+The figures did not move. The corpus on the 68060/50 (machine busy):
+
+| | Zorro II RAM | accelerator RAM |
+| --- | ---: | ---: |
+| Play16: AHI 4.18, AHI 6.6, ARI | 18.1, 25.6, 28.2 | 18.2, 25.6, 28.2 |
+| HippoPlayer | 19.0, 23.6, 34.8 | 19.2, 23.6, 34.8 |
+| DeliTracker | 17.2, 23.1, 34.8 | 17.1, 23.1, 34.7 |
+| AmigaAMP | 58.0, 63.2, 67.7 | 58.0, 63.1, 67.7 |
+| all three at once through ARI | 95.3%, 6 dropouts | 95.2%, 6 dropouts |
+
+and `mixbench` on `bench-030` reads the same on both to a tenth of a point
+(25.2% for the stop condition). Copperline runs fast RAM of either kind at
+the CPU's speed, so the earlier figures stand, and the idea that the Zorro
+II bus was what put ARI's trackers 11 points above AHI 6 was wrong.
+
+Two things the change turned up, neither about speed:
+
+- The RAM disk of OS 3.2.2 and 3.2.3 corrupts memory when an `ENV:` drawer
+  that came from `ENVARC:` is deleted after a file in it was
+  (`docs/ramdisk-env-crash.md`). `Deinstall-ARI` and `scripts/envtest` did
+  exactly that; both now avoid it.
+- `scripts/mixertest` and `scripts/installtest` failed on the new machines
+  through their own fixed waits: Copperline's `mouse_to` runs the machine
+  on by a number of frames that differs between machines, which the tests
+  did not count, and AriMixer's window takes about 12 s to come back after
+  a resize beside seven players, on the old machines as on the new
+  (`optimisation.md`). The tests now follow the machine's clock and wait
+  for what they are looking for.

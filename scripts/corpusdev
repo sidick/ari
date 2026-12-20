@@ -301,7 +301,8 @@ EOF
 
 rm -rf "$run/stems"
 mkdir -p "$run/stems"
-ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel" \
+# Flags given in ARI_COPPERLINE_ARGS (another memory layout, say) are kept.
+ARI_COPPERLINE_ARGS="${ARI_COPPERLINE_ARGS:-} --audio-stems $run/stems --audio-stems-mode source,channel" \
     "$root/scripts/machine" run "$machine" -t 600 Execute ARI:run/corpusdev \
     | tee "$run/corpusdev.txt"
 

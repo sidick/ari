@@ -134,6 +134,10 @@ Wait 2
 Status COMMAND=$T/AriMixer
 Echo "rc=\$RC"
 $T/AriCtl QUIT FORCE
+Wait 2
+; Save made ENVARC:ARI: not left on the machine disk (CLAUDE.md). Made in
+; this session, so the RAM disk's fault with such drawers does not apply.
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
 EOF
 
 # ARI:run/ack N: waits until the host has done its part for marker N.
@@ -214,21 +218,30 @@ def ack(n):
     """Lets the guest go on from marker n."""
     open(f'{run}/ack-{n}', 'w').write('ok')
 
+def move(x, y):
+    """Steers the pointer to x, y. mouse_to runs the machine on by itself,
+    some frames, and how many varies with the machine: t follows it, or a
+    button pressed next is held for less, or more, than the test means (a
+    scroller arrow held too long repeats)."""
+    global t
+    ctl('input.mouse_to', {'x': x, 'y': y})
+    t = max(t, ctl('status')['seconds'])
+
 def click(x, y):
     """Intuition reads the button at vertical blank: frames between each step."""
-    ctl('input.mouse_to', {'x': x, 'y': y})
-    run_on(0.2)
+    move(x, y)
+    run_on(0.1)
     ctl('input.mouse', {'left': True})
-    run_on(0.3)
+    run_on(0.12)        # short: a scroller's arrow repeats when held
     ctl('input.mouse', {'left': False})
     run_on(0.5)
 
 def drag(x, y, x2, y2):
-    ctl('input.mouse_to', {'x': x, 'y': y})
+    move(x, y)
     run_on(0.2)
     ctl('input.mouse', {'left': True})
     run_on(0.3)
-    ctl('input.mouse_to', {'x': x2, 'y': y2})
+    move(x2, y2)
     run_on(0.5)
     ctl('input.mouse', {'left': False})
     run_on(1.0)
@@ -247,6 +260,16 @@ def chord(mods, key):
 CTRL, LALT, RAMIGA = 0x63, 0x64, 0x67
 KEY_O, KEY_R, KEY_S, KEY_H, KEY_M = 0x18, 0x13, 0x21, 0x25, 0x37
 KEY_RIGHT, KEY_SPACE, KEY_WHEEL_UP = 0x4e, 0x40, 0x7a
+def header_state():
+    """The output's state in the header ("active", "released")."""
+    return ctl('capture.region_digest', {'x': 436, 'y': 27, 'w': 110, 'h': 14})['digest']
+def wait_for(cond, limit, what):
+    """Runs the machine on, half a second at a time, until cond()."""
+    late = t + limit
+    while not cond():
+        if t > late:
+            sys.exit(f'mixertest: waited {limit} s for {what}')
+        run_on(0.5)
 def title_bar():
     return ctl('capture.region_digest', {'x': 100, 'y': 17, 'w': 400, 'h': 6})['digest']
 
@@ -263,7 +286,7 @@ AWAY = (400, 20)            # off the gadgets: no hint in the shots
 until('mixer-1')
 shot('mixer-1')
 click(*MUTE_1)
-ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+move(*AWAY)
 run_on(2)
 ack(1)
 until('mixer-2')
@@ -276,17 +299,17 @@ chord([], KEY_RIGHT)
 chord([], KEY_SPACE)        # mutes it
 run_on(2)
 drag(MASTER_80[0], MASTER_80[1], MASTER_80[0] + 110, MASTER_80[1])   # live drag: master up
-ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+move(*AWAY)
 run_on(2)
 # Stream > Move to output > 2: null, on the current strip (third).
-ctl('input.mouse_to', {'x': 245, 'y': 16})
+move(245, 16)
 run_on(0.3)
 ctl('input.mouse', {'right': True})
 run_on(0.5)
-ctl('input.mouse_to', {'x': 262, 'y': 50})
+move(262, 50)
 run_on(0.5)
 shot('mixer-menu')
-ctl('input.mouse_to', {'x': 400, 'y': 60})
+move(400, 60)
 run_on(0.5)
 ctl('input.mouse', {'right': False})
 run_on(4)
@@ -295,7 +318,7 @@ ack(3)
 until('mixer-4')
 shot('mixer-4')
 click(*ARROW_RIGHT)
-ctl('input.mouse_to', {'x': AWAY[0], 'y': AWAY[1]})
+move(*AWAY)
 run_on(4)
 shot('mixer-4b')
 chord([], KEY_WHEEL_UP)     # the wheel: one strip back
@@ -308,17 +331,39 @@ run_on(2)
 chord([], KEY_O)            # 3: nonesuch
 run_on(3)
 shot('mixer-5')
+bar_up = title_bar()        # the window there, and active
 chord([], KEY_O)            # back to 1: paula
 run_on(4)
 ack(5)
 until('mixer-6')
-chord([CTRL, LALT], KEY_R)  # Ctrl-Alt-R, the release hotkey
+# The release hotkey. AriMixer may still be building its window after the
+# output changed, and takes the hotkey when that is done: wait for the
+# window, then for the output's state in the header to change, not a fixed
+# time.
+wait_for(lambda: title_bar() == bar_up, 40, 'the window to be there before the release hotkey')
+state = None
+def steady():
+    """The header the same as a second ago: drawn, not being drawn."""
+    global state
+    was, state = state, header_state()
+    run_on(0.5)
+    return was == state
+wait_for(steady, 40, 'the header to be drawn before the release hotkey')
+chord([CTRL, LALT], KEY_R)  # Ctrl-Alt-R
+wait_for(lambda: header_state() != state, 30, 'the release hotkey to show in the header')
 run_on(3)
 shot('mixer-6')
 ack(6)
 until('mixer-7')
+bar = title_bar()
 drag(SIZE[0], SIZE[1], 590, 245)    # smaller: fewer strips, less travel
-run_on(10)                  # the window is built again, under the players' load
+# The window is closed and built again, under the players' load: some 8 s
+# with no window, then 4 s of drawing (docs/optimisation.md). Wait for its
+# title bar to go and for one to come back, not a fixed time.
+wait_for(lambda: title_bar() != bar, 15, 'the window to close for its new size')
+gone = title_bar()          # what is behind it
+wait_for(lambda: title_bar() != gone, 40, 'the window to come back at its new size')
+run_on(6)
 shot('mixer-7')
 chord([RAMIGA], KEY_S)      # Save stream gains
 run_on(4)

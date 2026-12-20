@@ -41,6 +41,12 @@ Timing: volamos first (`--clock-mhz 50`, `--cache`, `--mem-wait`), then
 Copperline on a test machine for gate figures:
 `scripts/machine build bench-030 && scripts/machine run bench-030 ARI:amiga/bench/mixbench 10`.
 Manifests live in `machines/`; AmiBake itself stays unmodified.
+`scripts/machine` turns a manifest's fast RAM into accelerator RAM on an
+A1200 with Kickstart 3.2.2 (`ARI_ROM_A1200`, default
+`~/Documents/Amiberry/Kickstarts/A1200.47.111.rom`): no test machine has
+Zorro RAM. That ROM's RAM disk crashes when an `ENV:` drawer that came from
+`ENVARC:` is deleted after a file in it was (`docs/ramdisk-env-crash.md`):
+a suite must not leave `ENVARC:ARI` on a machine disk.
 
 Disassemble with `m68k-amigaos-objdump -m m68k:68020`; without `-m` it prints
 020+ instructions (`muls.l`, `bfextu`) as `.short`.

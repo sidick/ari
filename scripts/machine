@@ -9,6 +9,8 @@
 #       AmiBake-build machines/NAME.toml into build/machines/NAME/, using
 #       AmiBake's own recipes, assets and cache, and write NAME.run.toml: the
 #       emitted Copperline config plus build/ mounted as the volume ARI:.
+#       A machine with fast RAM becomes an accelerated A1200 with that RAM
+#       on the accelerator (see below); one left with Zorro RAM is refused.
 #
 #   scripts/machine run NAME [-t SECS] COMMAND...
 #       Boot NAME headless with the CPU at 50 MHz, cycle-exact. Boot ends in
@@ -19,12 +21,15 @@
 #       (default 600).
 #
 # Environment: AMIBAKE_DIR (default ~/src/amibake), ARI_CPU_MHZ (default 50),
+# ARI_ROM_A1200 (the A1200 Kickstart 3.2.2 ROM for `build`, default
+# ~/Documents/Amiberry/Kickstarts/A1200.47.111.rom),
 # ARI_COPPERLINE_ARGS (extra Copperline flags for `run`, word-split, e.g.
 # "--audio-stems build/run/stems --audio-stems-mode channel").
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 amibake_dir="${AMIBAKE_DIR:-$HOME/src/amibake}"
+rom_a1200="${ARI_ROM_A1200:-$HOME/Documents/Amiberry/Kickstarts/A1200.47.111.rom}"
 mhz="${ARI_CPU_MHZ:-50}"
 
 usage() {
@@ -44,15 +49,48 @@ out="$root/build/machines/$name"
 case "$action" in
 build)
     mkdir -p "$out"
+    # Gone until it is written again below: a build that stops half way
+    # must not leave the last one's machine to be run.
+    rm -f "$out/$name.run.toml"
     "$amibake_dir/.venv/bin/amibake" build "$manifest" \
         --recipes "$amibake_dir/recipes" \
         --assets "$amibake_dir/assets" \
         --cache "$amibake_dir/.amibake-cache" \
         --out "$out"
-    {
-        cat "$out/$name.copperline.toml"
-        printf '\n[[filesys]]\npath = "%s"\nvolume = "ARI"\n' "$root/build"
-    } > "$out/$name.run.toml"
+    # A machine with fast RAM is an accelerated A1200 with the RAM on the
+    # accelerator. AmiBake's "fast" is a Zorro II board to Copperline, on a
+    # slow 16-bit bus that no accelerated machine keeps its memory on, and it
+    # has no kind for CPU-slot RAM; its ROM is the A500's, which does not
+    # look for that RAM. So the fast RAM becomes accelerator RAM, the
+    # trapdoor slow RAM goes, and the machine is an A1200 on its own
+    # Kickstart 3.2.2 (ARI_ROM_A1200). A machine left with Zorro RAM is
+    # refused. One with chip RAM alone is left as AmiBake made it.
+    if grep -q '^fast = ' "$out/$name.copperline.toml"; then
+        [ -f "$rom_a1200" ] || { echo "machine: no A1200 Kickstart at $rom_a1200 (ARI_ROM_A1200)" >&2; exit 2; }
+        if grep -q '^\[machine\]' "$out/$name.copperline.toml"; then
+            echo "machine: $name.copperline.toml has a [machine] table already" >&2
+            exit 1
+        fi
+        {
+            sed -e "s|^rom = .*|rom = \"$rom_a1200\"|" -e '/^slow = /d' \
+                -e 's/^fast = /accelerator = /' "$out/$name.copperline.toml" |
+                awk '{ print } /^\[memory\]$/ { print "slow = \"0\"" }'
+            printf '\n[machine]\nmodel = "A1200"\n'
+            printf '\n[[filesys]]\npath = "%s"\nvolume = "ARI"\n' "$root/build"
+        } > "$out/$name.run.toml"
+        grep -Fqx "rom = \"$rom_a1200\"" "$out/$name.run.toml" ||
+            { echo "machine: $name.copperline.toml names no rom to replace" >&2; rm -f "$out/$name.run.toml"; exit 1; }
+    else
+        {
+            cat "$out/$name.copperline.toml"
+            printf '\n[[filesys]]\npath = "%s"\nvolume = "ARI"\n' "$root/build"
+        } > "$out/$name.run.toml"
+    fi
+    if grep -Eq '^(fast|z3) = ' "$out/$name.run.toml"; then
+        echo "machine: $name still has Zorro RAM" >&2
+        rm -f "$out/$name.run.toml"
+        exit 1
+    fi
     echo "wrote $out/$name.run.toml"
     ;;
 run)
