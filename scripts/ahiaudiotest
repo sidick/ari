@@ -35,18 +35,7 @@ mkdir -p "$run"
 case "$host" in
 v4) device="DEVS:ahi.device.v4" ;;
 v6)
-    # AHI 6.0 for m68k (LGPL), used only to run the test; not in the tree.
-    dir="$root/build/ahi6"
-    sum=3a82e92f455577dbadf8cbd41a3cf976240c6492f8486934f68d2467f7d8a993
-    if [ ! -f "$dir/ahi.device" ]; then
-        rm -rf "$dir.tmp" && mkdir -p "$dir.tmp"
-        curl -sSfL -o "$dir.tmp/ahiusr.lha" https://aminet.net/driver/audio/m68k-amigaos-ahiusr.lha
-        echo "$sum  $dir.tmp/ahiusr.lha" | shasum -a 256 -c - >/dev/null
-        (cd "$dir.tmp" && lha -xqf ahiusr.lha m68k-amigaos-ahi/User/Devs/ahi.device)
-        mkdir -p "$dir"
-        cp "$dir.tmp/m68k-amigaos-ahi/User/Devs/ahi.device" "$dir/ahi.device"
-        rm -rf "$dir.tmp"
-    fi
+    "$root/scripts/ahi6"
     device="ARI:ahi6/ahi.device" ;;
 *)
     echo "usage: scripts/ahiaudiotest [v4|v6] [MACHINE]" >&2

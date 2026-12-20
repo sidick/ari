@@ -1,0 +1,25 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# AHI 6's ahi.device for m68k (LGPL), fetched from Aminet into build/ahi6
+# and checked against its hash: used only to run the tests against it
+# (scripts/ahiaudiotest v6, scripts/corpusdev), never in the tree. The
+# guest sees it as ARI:ahi6/ahi.device.
+#
+#   scripts/ahi6
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+dir="$root/build/ahi6"
+sum=3a82e92f455577dbadf8cbd41a3cf976240c6492f8486934f68d2467f7d8a993
+if [ ! -f "$dir/ahi.device" ]; then
+    rm -rf "$dir.tmp" && mkdir -p "$dir.tmp"
+    curl -sSfL -o "$dir.tmp/ahiusr.lha" https://aminet.net/driver/audio/m68k-amigaos-ahiusr.lha
+    echo "$sum  $dir.tmp/ahiusr.lha" | shasum -a 256 -c - >/dev/null
+    (cd "$dir.tmp" && lha -xqf ahiusr.lha m68k-amigaos-ahi/User/Devs/ahi.device)
+    mkdir -p "$dir"
+    cp "$dir.tmp/m68k-amigaos-ahi/User/Devs/ahi.device" "$dir/ahi.device"
+    rm -rf "$dir.tmp"
+fi

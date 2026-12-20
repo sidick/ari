@@ -20,7 +20,12 @@
 #   AmigaAMP, HippoPlayer and a native AriPlay at once; the latency of an
 #   AHI program (ahiclient's marks on Paula channel 3);
 # - the server on Paula instead (OUTPUT paula, no card): Play16,
-#   HippoPlayer and AmigaAMP must be heard on Paula's channels.
+#   HippoPlayer and AmigaAMP must be heard on Paula's channels;
+# - last, and only with ARI_CORPUS_AHI6 set (scripts/perf corpus sets it):
+#   each program on the Toccata directly through AHI 6's ahi.device
+#   (6.6, scripts/ahi6) in 4.18's place, for its CPU beside 4.18's and how
+#   far its output is from 4.18's (reported; only a run that is missing
+#   fails).
 # The card's output is compared as corpustest does: half a second from the
 # middle of each ARI run aligned in the direct run by cross-correlation,
 # error energy at least 60 dB below the signal; the level of the aligned
@@ -35,6 +40,7 @@
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/machine build corpus-060
 #   scripts/corpusdev [MACHINE]
+#   ARI_CORPUS_AHI6=1 scripts/corpusdev [MACHINE]
 #
 # After a run that timed out, scripts/machine build MACHINE first
 # (CLAUDE.md): the disk is dirty and may still hold ARI's device.
@@ -42,6 +48,7 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 machine="${1:-corpus-060}"
+six="${ARI_CORPUS_AHI6:-}"
 run="$root/build/run"
 mkdir -p "$run"
 
@@ -91,7 +98,7 @@ Copy ARI:corpus/dt/AHI-NotePlayer/AHI-NotePlayer RAM:dg/ QUIET
 SetEnv DeliConfig RAM:dc
 AddDataTypes DEVS:DataTypes/ILBM
 If EXISTS DEVS:ahi.device.stock
-  ; a run that timed out left ARI's device in place: AHI's first
+  ; a run that timed out left ARI's device (or AHI 6's) in place: AHI's first
   Delete DEVS:ahi.device QUIET
   Rename DEVS:ahi.device.stock DEVS:ahi.device
 EndIf
@@ -240,6 +247,53 @@ Avail FLUSH >NIL:
 Version ahi.device
 EOF
 
+if [ -n "$six" ]; then
+    "$root/scripts/ahi6"
+    cat >> "$run/corpusdev" <<EOF
+Echo "== ahi six"
+Rename DEVS:ahi.device DEVS:ahi.device.stock
+Copy ARI:ahi6/ahi.device DEVS: QUIET
+Avail FLUSH >NIL:
+Version ahi.device
+Echo "== six: play16"
+Run >NIL: $P16 RAM:corpus.wav OUT=AHI MODE=655361 Q
+Wait 3
+ARI:amiga/bench/idlecpu 2
+Wait 6
+Echo "== six: hippoplayer"
+Copy $M/hip-toccata.prefs S:HippoPlayer.prefs QUIET
+Run >NIL: $HIP $M/test.mod
+Wait 5
+ARI:amiga/bench/idlecpu 2
+Wait 3
+$HIP QUIT
+Wait 3
+Echo "== six: delitracker"
+Copy $M/np-toccata.prefs RAM:dc/AHI-NotePlay.prefs QUIET
+Run >NIL: $DT
+Wait 6
+rx >ARI:run/dt-ahi6.txt "$DTPLAY"
+Wait 3
+ARI:amiga/bench/idlecpu 2
+Type ARI:run/dt-ahi6.txt
+Wait 3
+rx "address DELITRACKER quit"
+Wait 3
+Echo "== six: amigaamp"
+Run >NIL: $AMP $MP3 UNIT=1
+Wait 5
+ARI:amiga/bench/idlecpu 2
+Wait 4
+rx "address AMIGAAMP QUIT"
+Wait 3
+Echo "== back"
+Delete DEVS:ahi.device QUIET
+Rename DEVS:ahi.device.stock DEVS:ahi.device
+Avail FLUSH >NIL:
+Version ahi.device
+EOF
+fi
+
 cat > "$run/corpus-ariplay" <<EOF
 ChangeTaskPri 10
 ARI:amiga/tools/AriPlay RAM:corpus.wav NAME=AriPlay
@@ -251,9 +305,10 @@ ARI_COPPERLINE_ARGS="--audio-stems $run/stems --audio-stems-mode source,channel"
     "$root/scripts/machine" run "$machine" -t 600 Execute ARI:run/corpusdev \
     | tee "$run/corpusdev.txt"
 
-python3 - "$run" <<'EOF'
+python3 - "$run" "$six" <<'EOF'
 import array, math, re, sys
 run = sys.argv[1]
+six = bool(sys.argv[2])
 fail = []
 t = open(f'{run}/corpusdev.txt').read()
 def expect(cond, what):
@@ -271,6 +326,9 @@ expect('ahi.device 4.18' in section('stock'), 'stock ahi.device 4.18 for the ref
 expect('ahi.device 4.1 ' in section('switch') or 'ahi.device 4.1\n' in section('switch'),
        "ARI's ahi.device 4.1 after the switch")
 expect('ahi.device 4.18' in section('restore'), 'AHI put back at the end')
+if six:
+    expect('ahi.device 6.' in section('ahi six'), "AHI 6's ahi.device for its runs")
+    expect('ahi.device 4.18' in section('back'), 'AHI 4.18 put back after AHI 6')
 
 # Each program is its own ARI stream, named after itself; AmigaAMP's unit
 # opener after the program ("AmigaAMP" is what the device names it).
@@ -294,19 +352,20 @@ for prog, names in (('play16', ['Play16']), ('hippoplayer', ['HippoPlayer']), ('
 outs = re.findall(r'ARI: output \d+, (\d+) underruns(?:, (\d+) buffers missed)?', t)
 expect(len(outs) >= 1 and all(u == '0' for u, _ in outs), 'an ARI output underran')
 expect(all(m in (None, '', '0') for _, m in outs), 'the card played a stale buffer')
-expect(t.count('delitracker: noteplayer AHI-NotePlayer') == 2,
-       'delitracker: did not play through AHI-NotePlayer twice')
+expect(t.count('delitracker: noteplayer AHI-NotePlayer') == 2 + six,
+       f'delitracker: did not play through AHI-NotePlayer {2 + six} times')
 
 # CPU from bench/idlecpu: idle passes against those while each plays.
 idle = re.search(r'== idle\s+idlecpu: (\d+)', t)
 cpu = {}
 for name in ('direct: play16', 'direct: hippoplayer', 'direct: delitracker', 'direct: amigaamp',
              'ari: play16', 'ari: hippoplayer', 'ari: delitracker', 'ari: amigaamp',
-             'at once cpu'):
+             'at once cpu',
+             'six: play16', 'six: hippoplayer', 'six: delitracker', 'six: amigaamp'):
     m = re.search(r'idlecpu: (\d+)', section(name))
     if idle and m:
         cpu[name] = 100 * (1 - int(m.group(1)) / int(idle.group(1)))
-        print(f'corpusdev: CPU, {name}: {cpu[name]:.1f}%')
+        print(f'corpusdev: CPU, {name.replace("six:", "ahi6:")}: {cpu[name]:.1f}%')
 
 # Stems: float32 stereo at 44.1 kHz after a 68-byte header.
 def load(name):
@@ -329,11 +388,22 @@ def find_runs(X, Y, thresh, minlen):
     return runs
 
 # In order: each program directly (the reference), each through ARI's
-# device, all at once. The latency bursts (0.1 s) are shorter than two
+# device, all at once; then, after the Paula part (which the Toccata does
+# not play), each through AHI 6 if asked for. The latency bursts (0.1 s) are shorter than two
 # seconds and are not runs.
 runs = find_runs(L, R, 0.003, 2 * 44100)
 progs = ('Play16', 'HippoPlayer', 'DeliTracker', 'AmigaAMP')
 np_ = len(progs)
+# The runs through AHI 6 are the ones after Paula starts to play.
+P = [load(f'paula-{k}')[0] for k in range(4)]
+pl = [i for i in range(0, len(P[0]), 64) if abs(P[0][i]) > 0.01]
+paula_from = pl[0] - 44100 if pl else len(P[3])
+runs6 = [r for r in runs if r[0] >= paula_from]
+runs = [r for r in runs if r[0] < paula_from]
+expect(len(runs6) == (np_ if six else 0),
+       f'expected {np_ if six else 0} runs on the Toccata after the Paula part, found {len(runs6)}')
+if len(runs6) != np_:
+    runs6 = []
 expect(len(runs) >= 2 * np_ + 1, f'expected at least {2 * np_ + 1} runs in the Toccata capture, found {len(runs)}')
 # All at once is everything after the single runs: it may fall into
 # several runs when a program is starved (docs/phase6.md).
@@ -417,6 +487,13 @@ if len(runs) >= 2 * np_ + 1:
               f'(difference at matched level {sdb:.1f} dB)')
         expect(db <= -60, f'{name}: difference {db:.1f} dB, above -60 dB')
         table.append((name, db, lvl, sdb))
+    for k, name in enumerate(progs if runs6 else ()):
+        a, b = runs6[k]
+        print(f'corpusdev: {name} through AHI 6: {(b - a) / 44100:.1f} s at '
+              f'{20 * math.log10(rms(a, b)):.1f} dBFS, {dropouts(onset(a, b), b)} silences')
+        db, lvl, sdb = compare(runs6[k], runs[k])
+        print(f'corpusdev: {name} through AHI 6 against 4.18: difference {db:.1f} dB, level {lvl:+.2f} dB '
+              f'(at matched level {sdb:.1f} dB)')
     expect(rms(*runs[2 * np_]) > max(rms(*runs[k]) for k in (np_, np_ + 1, np_ + 3)),  # AmigaAMP, HippoPlayer alone
            'all at once: not louder than any one program alone')
 
@@ -425,9 +502,6 @@ if len(runs) >= 2 * np_ + 1:
 # through unit 0.
 def edges(x, until):
     return [i for i in range(1, min(len(x), until)) if abs(x[i]) > 0.05 and abs(x[i - 1]) <= 0.05]
-P = [load(f'paula-{k}')[0] for k in range(4)]
-pl = [i for i in range(0, len(P[0]), 64) if abs(P[0][i]) > 0.01]
-paula_from = pl[0] - 44100 if pl else len(P[3])
 marks, heard = edges(P[3], paula_from), edges(L, len(L))
 expect(len(marks) == 10, f'expected 10 latency marks on Paula channel 3, found {len(marks)}')
 if len(marks) == 10:

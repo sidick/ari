@@ -386,12 +386,13 @@ def step_bench(only=None):
 
 def step_corpus():
     log('running scripts/corpusdev (the whole corpus, about ten minutes of emulated time)')
+    os.environ['ARI_CORPUS_AHI6'] = '1'         # stock AHI 6 beside 4.18 in the CPU table
     rc, out = sh([f'{ROOT}/scripts/corpusdev'])
     if 'corpusdev: CPU' not in out:
         machine_build('corpus-060')
         sys.exit(f'perf: corpusdev produced no CPU figures:\n{out[-3000:]}')
     res = {'rc': rc,
-           'cpu': dict(re.findall(r'corpusdev: CPU, ([^:]+): ([\d.]+)%', out)),
+           'cpu': dict(re.findall(r'corpusdev: CPU, (.+): ([\d.]+)%', out)),
            'latency': dict(re.findall(r"corpusdev: latency, ([^:]+): ([\d.]+ to [\d.]+ ms)", out)),
            'streams': re.findall(r'corpusdev: ([^\n]*underruns[^\n]*)', out),
            'runs': re.findall(r'corpusdev: ([^\n]*dropouts[^\n]*)', out),

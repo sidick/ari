@@ -1201,3 +1201,27 @@ Toccata) after the Phase 7 changes:
   still C (the 16-bit stereo ones are the ones tuned in this phase). Those
   loops are the lead if this matters (`optimisation.md`).
 
+
+### Beside AHI 6 as well as 4.18
+
+`scripts/corpusdev`, when asked (`ARI_CORPUS_AHI6`, which `scripts/perf corpus`
+sets), also plays each program directly through AHI 6's
+`ahi.device` (6.6 from Aminet, `scripts/ahi6`) put in 4.18's place on the
+same machine, with 4.18's Toccata driver. Machine busy on the 68060/50 at
+44.1 kHz, after tuning step 18:
+
+| | AHI 4.18 | AHI 6.6 | ARI's `ahi.device` and server |
+| --- | ---: | ---: | ---: |
+| Play16 | 18.1% | 25.6% | 28.2% |
+| HippoPlayer | 19.0% | 23.6% | 34.8% |
+| DeliTracker | 17.2% | 23.1% | 34.8% |
+| AmigaAMP | 58.0% | 63.1% | 67.7% |
+
+AHI 6 takes 4.6 to 7.5 points more than 4.18 for the same programs. ARI is
+2.6 points above AHI 6 for Play16 and 4.6 for AmigaAMP (a 16-bit stereo
+stream each), and 11 to 12 above it for the two trackers (four 8-bit mono
+voices): the channel mixer's 8-bit loops are where ARI stands out, not the
+path to the server. AHI 6's output is 4.18's exactly for Play16 and AmigaAMP
+(-200 dB) and differs for the trackers (-63 and -65 dB): its mixer is not
+4.18's, so what was read of it (`optimisation.md`) says little about why
+4.18 is cheaper still.
