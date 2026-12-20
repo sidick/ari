@@ -666,6 +666,64 @@ static void test_fill(void)
     CHECK(ok);
 }
 
+/* A channel at no volume is not run through a loop: it must still move as
+ * it would have (place, repeats, callbacks) and leave the others' frames
+ * alone, first in the block or behind another, in every kind of loop. */
+static void test_silent_channel(void)
+{
+    static const uint32_t freqs[] = { RATE, RATE * 3 / 2, RATE / 3, RATE * 5 };
+    static struct ari_channel loud[8][NCH];
+    static int32_t alone[8][2 * 40];
+    int16_t d[7] = { 100, -200, 300, -400, 500, -600, 700 };
+    int8_t e[10] = { 1, -2, 3, -4, 5, -6, 7, -8, 9, -10 };
+    static const uint8_t types[4] = { ARI_CHS_M16, ARI_CHS_M8, ARI_CHS_S16, ARI_CHS_S8 };
+    static const uint8_t lens[4] = { 7, 10, 3, 5 };
+    unsigned hifi, f, type, who, pass, b, i, loud_starts[8];
+    int ok = 1;
+
+    for (hifi = 0; hifi < 2; hifi++)
+    for (f = 0; f < 4; f++)
+    for (type = 0; type < 4; type++)
+    for (who = 0; who < 2; who++) {     /* the silent channel first, or second */
+        unsigned other = 1 - who;
+
+        /* 0: it plays at full volume (where it gets to); 1: the other
+         * channel alone (the frames); 2: it plays at no volume. */
+        for (pass = 0; pass < 3; pass++) {
+            setup(4096);
+            cm.hifi = (uint8_t)hifi;
+            ari_chmix_load(&cm, 0, types[type], type & 1 ? (void *)e : (void *)d, lens[type]);
+            ari_chmix_load(&cm, 1, ARI_CHS_M16, d, 7);
+            if (pass != 1) {
+                play((uint16_t)who, 0, freqs[f]);
+                if (pass == 2)              /* none, or too little to leave any gain */
+                    ari_chmix_set_vol(&cm, (uint16_t)who, f & 1 ? 8 : 0, FULL / 2, ARI_CH_IMM);
+            }
+            if (pass != 0)
+                play((uint16_t)other, 1, RATE / 2);
+            for (b = 0; b < 8; b++) {
+                mix(b == 3 ? 1 : 40);
+                if (pass == 0) {
+                    memcpy(loud[b], chs, sizeof(chs));
+                    loud_starts[b] = starts[who];
+                } else if (pass == 1) {
+                    memcpy(alone[b], acc, sizeof(alone[b]));
+                } else {
+                    const struct ari_channel *c = &chs[who], *l = &loud[b][who];
+
+                    if (c->sound != l->sound || c->pos != l->pos || c->frac != l->frac ||
+                        c->fresh != l->fresh || starts[who] != loud_starts[b])
+                        ok = 0;
+                    for (i = 0; i < 2 * (b == 3 ? 1u : 40u); i++)
+                        if (acc[i] != alone[b][i])
+                            ok = 0;
+                }
+            }
+        }
+    }
+    CHECK(ok);
+}
+
 /* A queued volume and frequency wait for the end of the segment. */
 static void test_queued_vol_freq(void)
 {
@@ -834,6 +892,7 @@ int main(void)
     test_formats();
     test_two_channels();
     test_fill();
+    test_silent_channel();
     test_queued_vol_freq();
     test_reload_shorter();
     test_idle_position();

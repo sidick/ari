@@ -1122,6 +1122,61 @@ in the ring itself. The suites pass as before, `stackcheck` among them; the
 pullers' measured peaks in `stack.md` (about 0.5 KB of 16 and 8 KB) were not
 taken again for the one frame more.
 
+### 17. A silent channel is not run through a loop
+
+From reading how stock AHI's mixer works (`optimisation.md`; its methods, no
+code): a channel whose two gains are zero has its place moved on by what the
+loop would have moved it (`n * step`), and its frames are not read; where it
+is the block's first channel its part is cleared. `test_chmix` plays a
+channel loud, silent and not at all, first and second in the block, in every
+kind of loop and for each kind of sound, and compares where it gets to, its callbacks and the other
+channel's frames; three deliberate faults caught.
+
+The real programs: no change (28.9%, 35.5%, 35.5%, 68.3%; 16's figures to 0.1
+of a point). The corpus's modules keep no channel at volume 0. Kept for the
+ones that do.
+
+### 18. The copy pass: an output's only stream, as it stands
+
+When an output has one stream, 16-bit stereo at the output's rate and at full
+gain and centre, and the output is 16-bit at full gain and not muted, the
+stream's frames are the output block. `ari_engine_mix()` copies them there
+and scans them once for both meters; the accumulator, the store loop and the
+output stage do not run. The samples are the ones those gave (x * 4096 >> 12
+clipped to 16 bits is x). Any other pass (a second stream, a gain, a pan, a
+mute, a resampled stream, a drain's short last pass, a Paula output) goes
+through the accumulator as before, pass by pass.
+
+Tests: `test_copy_equivalence` runs twelve cases with the copy pass and with
+it turned off (`no_copy_pass`) and compares the output, both meters, the
+stream's state, position, underruns and ring, pass by pass: plain, a ring
+that runs dry, a drain, a second stream, a gain that changes and comes back,
+pan either way, the output's gain, the output and the stream muted for two
+passes, dropped for two, and samples at both extremes, over a ring that
+wraps. Ten deliberate faults each caught.
+
+The real programs (`scripts/perf corpus`, as in 15), each still identical to
+stock AHI:
+
+| through ARI's `ahi.device` | 16 | with the copy pass |
+| --- | ---: | ---: |
+| Play16 | 28.9% | 28.2% |
+| HippoPlayer | 35.5% | 34.8% |
+| DeliTracker | 35.5% | 34.8% |
+| AmigaAMP | 68.3% | 67.7% |
+
+0.6 to 0.7 of a point. The profile of HippoPlayer says much more: the
+server's store loop and output stage were 21.6% of the busy time and are gone
+(the meter's scan 3.5% and `CopyMem` about 2 points more in their place), and
+the busy time it captured fell by 16%. The two measures disagree by a factor
+of about eight and it is not known why (`optimisation.md`); the corpus's is
+the one a listener's machine would feel, so it is the one recorded. The three
+programs at once do not take the copy pass (three streams) and are unchanged
+(95.3% busy, 6 dropouts). `enginebench` turns the copy pass off
+(`no_copy_pass`), so it goes on timing the mix loop and the output stage as
+in the entries above; under volamos it could not time the copy anyway, which
+volamos runs natively (`CopyMem`) at no cycles.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

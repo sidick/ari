@@ -185,6 +185,9 @@ struct ari_engine {
      * comes from one: it must not wait or do I/O. */
     void (*on_event)(void *ctx, uint32_t type, uint32_t id, uint32_t event);
     void *on_event_ctx;
+    /* Set to have every pass go through the accumulator, with no copy pass
+     * (ari_engine_mix); the two give the same output. For the tests. */
+    uint8_t no_copy_pass;
 };
 
 void ari_engine_init(struct ari_engine *e, const struct ari_core_ops *ops);

@@ -472,7 +472,15 @@ static uint32_t mix_channel(struct ari_chmix *cm, uint16_t index, int32_t *acc,
         } else {
             mode = MODE_NEAREST;
         }
-        run_loop(cm->ops, mode, s->type, acc, &src, n, store);
+        if (!src.gain_l && !src.gain_r) {
+            /* A silent channel adds nothing: its frames are not read, only
+             * its place moved on by what the loop would have moved it. */
+            if (store)
+                memset(acc, 0, (size_t)n * 2 * sizeof(int32_t));
+            src.pos += n * src.step;
+        } else {
+            run_loop(cm->ops, mode, s->type, acc, &src, n, store);
+        }
 
         c->pos += src.pos >> 16;
         c->frac = src.pos & 0xffff;

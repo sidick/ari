@@ -645,12 +645,23 @@ static void acc_clear_once(int32_t *acc, uint32_t quantum, int *clean)
     }
 }
 
+/* The copy pass: an output's only stream, when it is 16-bit stereo at the
+ * output's rate and at full gain into a 16-bit output at full gain, is the
+ * output block as it stands. Its frames are copied there, and neither the
+ * accumulator nor the output stage runs; the samples are the ones they
+ * would have given (x * 4096 >> 12, clipped to 16 bits, is x). */
+struct copy_pass {
+    int16_t *to;                        /* the output block, or NULL: not this pass */
+    int done;
+    uint32_t pl, pr;                    /* the meter's scan of the frames copied */
+};
+
 /* `clean`: the accumulator is not yet written this pass (and not yet
  * cleared). The first stream to mix writes it by storing, if it fills all of
  * it with a loop that stores; otherwise the accumulator is cleared first and
  * every stream adds. Either way the sums are the same. */
 static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
-                       uint32_t quantum, int *clean)
+                       uint32_t quantum, int *clean, struct copy_pass *copy)
 {
     struct ari_ring *r = s->ring;
     uint32_t fs = s->frame_size;
@@ -718,7 +729,16 @@ static void mix_stream(struct ari_engine *e, struct ari_stream *s, int32_t *acc,
              * they mix are the frames the meter looks at. */
             int scan = mode == MODE_DIRECT && s->format == ARI_FMT_S16_STEREO && (gl || gr);
 
-            if (store) {
+            if (copy->to && n == quantum && scan && gl == 4096 && gr == 4096) {
+                memcpy(copy->to, data, (size_t)n * 4);
+                e->mix->peak_s16_stereo((const int16_t *)data, n, &pl, &pr);
+                src.pos += n << 16;
+                copy->pl = pl;
+                copy->pr = pr;
+                copy->done = 1;
+                metered = 1;
+                *clean = 0;
+            } else if (store) {
                 if (scan && e->mix->mix_s16_stereo_store_peak) {
                     e->mix->mix_s16_stereo_store_peak(acc, &src, n, &pl, &pr);
                     metered = 1;
@@ -808,6 +828,7 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
     uint32_t nstreams = 0, pl = 0, pr = 0;
     int clean = 1;
     int32_t *acc = o->acc;
+    struct copy_pass copy;
     struct ari_stream *s;
     uint8_t level;
 
@@ -827,9 +848,17 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         return;
     }
 
+    copy.to = nstreams == 1 && o->layout == ARI_OUT_S16_STEREO && !o->mute &&
+              o->gain == 4096 && !e->no_copy_pass ? (int16_t *)blk->plane[0] : NULL;
+    copy.done = 0;
     for (s = e->streams; s; s = s->next)
         if (s->out == o)
-            mix_stream(e, s, acc, q, &clean);
+            mix_stream(e, s, acc, q, &clean, &copy);
+    if (copy.done) {
+        pl = copy.pl;
+        pr = copy.pr;
+        goto mixed;
+    }
     acc_clear_once(acc, q, &clean);     /* no stream mixed: silence */
 
     if (o->mute || o->gain != 4096) {
@@ -877,6 +906,7 @@ void ari_engine_mix(struct ari_engine *e, struct ari_output *o,
         }
         break;
     }
+mixed:
     o->peak_l = meter(o->peak_l, pl, o->meter_k);
     o->peak_r = meter(o->peak_r, pr, o->meter_k);
 

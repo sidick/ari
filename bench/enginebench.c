@@ -84,6 +84,7 @@ int main(int argc, char **argv)
     for (i = 0; i < 4096 * 2; i++)
         src[i] = (int16_t)(i * 37);
     ari_engine_init(&e, &ops);
+    e.no_copy_pass = 1;                   /* time the mix loop and the output stage */
     if (argc > 4 && !strcmp(argv[4], "c")) {
         e.mix = &ari_mix_ops_c;           /* the C loops, for comparison */
 #ifdef __m68k__

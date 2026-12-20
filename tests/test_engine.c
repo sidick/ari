@@ -1008,9 +1008,103 @@ static void test_store_equivalence(void)
     }
 }
 
+/* The copy pass against the accumulator: one full-gain 16-bit stereo stream
+ * at the output's rate, and the cases that must not take it or take it in
+ * some passes only. `which`: 0 plain; 1 the ring runs dry once; 2 a drain
+ * with a short last pass; 3 a second stream; 4 the stream's gain changes
+ * part way and comes back; 5 panned (10: the other way); 11 dropped for
+ * two passes; 6 the output's gain; 7 the output muted
+ * for two passes; 8 the stream muted for two; 9 samples at both extremes. */
+static void run_copy_case(int which, int no_copy, int16_t *out, uint32_t *notes)
+{
+    struct ari_engine e;
+    struct ari_output *o;
+    struct ari_stream *a, *b = NULL;
+    struct ari_stream_params p;
+    static int16_t in[3000 * 2];
+    uint32_t i, pass;
+    int32_t err;
+
+    for (i = 0; i < 3000 * 2; i++)
+        in[i] = which == 9 ? (int16_t)(i % 5 < 2 ? -32768 : 32767)
+                           : (int16_t)(i * 7919 + (i >> 3) * 104729);
+    ari_engine_init(&e, &ops);
+    e.no_copy_pass = (uint8_t)no_copy;
+    o = add_out(&e, 22030, 100);
+    p = params(ARI_FMT_S16_STEREO, 22030);
+    if (which == 5 || which == 10)
+        p.pan = which == 5 ? ARI_PAN_MAX / 3 : -ARI_PAN_MAX / 3;
+    a = ari_engine_open_stream(&e, &p, &err);
+    CHECK(a->ring->size % 400 && a->ring->size < 3200);     /* the passes meet its wrap */
+    if (which == 3) {
+        p.gain = 2000;
+        b = ari_engine_open_stream(&e, &p, &err);
+    }
+    if (which == 6)
+        o->gain = 3000;
+    for (pass = 0; pass < 8; pass++) {
+        if (which == 2) {
+            if (pass < 3)
+                ari_ring_write(a->ring, (const uint8_t *)in + pass * 400, 400);
+            else if (pass == 3) {
+                ari_ring_write(a->ring, (const uint8_t *)in + pass * 400, 120);
+                a->ring->client_flags |= ARI_RING_C_DRAIN;
+            }
+        } else if (which != 1 || pass != 3) {
+            ari_ring_write(a->ring, (const uint8_t *)in + pass * 400, 400);
+        }
+        if (b)
+            ari_ring_write(b->ring, (const uint8_t *)in + 1000 + pass * 400, 400);
+        if (which == 4)
+            a->gain = pass == 3 || pass == 4 ? 4095 : 4096;
+        if (which == 7)
+            o->mute = pass == 2 || pass == 3;
+        if (which == 8)
+            a->mute = pass == 2 || pass == 3;
+        if (which == 11)
+            a->dropped = pass == 2 || pass == 3;
+        mix_into(&e, o, out + pass * 200);
+        notes[pass * 8] = o->peak_l;
+        notes[pass * 8 + 1] = o->peak_r;
+        notes[pass * 8 + 2] = a->peak_l;
+        notes[pass * 8 + 3] = a->peak_r;
+        notes[pass * 8 + 4] = a->state;
+        notes[pass * 8 + 5] = a->position;
+        notes[pass * 8 + 6] = a->underruns;
+        notes[pass * 8 + 7] = ari_ring_fill(a->ring);
+    }
+    ari_engine_free(&e, 1);
+}
+
+static void test_copy_equivalence(void)
+{
+    static int16_t x[8 * 200], y[8 * 200];
+    static uint32_t nx[8 * 8], ny[8 * 8];
+    int which;
+
+    for (which = 0; which <= 11; which++) {
+        memset(x, 0x5a, sizeof(x));
+        memset(y, 0x5a, sizeof(y));
+        run_copy_case(which, 0, x, nx);
+        run_copy_case(which, 1, y, ny);
+        CHECK(memcmp(x, y, sizeof(x)) == 0);
+        CHECK(memcmp(nx, ny, sizeof(nx)) == 0);
+        if (which == 0) {               /* it played, and it is the source as it was */
+            static int16_t in0[1600];
+            uint32_t i;
+
+            for (i = 0; i < 1600; i++)
+                in0[i] = (int16_t)(i * 7919 + (i >> 3) * 104729);
+            CHECK(memcmp(x, in0, sizeof(in0)) == 0);
+            CHECK(nx[0] != 0 && nx[2] != 0 && nx[5] == 100);
+        }
+    }
+}
+
 int main(void)
 {
     test_store_equivalence();
+    test_copy_equivalence();
     test_peak_equivalence();
     test_paula_peak_equivalence();
     test_ratesnap();
