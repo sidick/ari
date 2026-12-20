@@ -984,6 +984,69 @@ Copperline, the floor machine (68EC020/14.19, chip RAM only):
 The floor target (two streams in half the CPU without `RATESNAP`) is now
 missed by about two points.
 
+### 14. The mix loops for mono and 8-bit sources in 68020 assembler
+
+The nine loops that were still C: 16-bit mono, 8-bit stereo and 8-bit mono,
+each direct, interpolating and nearest-frame. They are what `ahi.device`'s
+channel mixer runs for a tracker's samples, and what the engine runs for
+native streams in those formats. The three kinds of loop are now one macro
+each over the frame's code (`MIX_DIRECT_ASM`, `MIX_LINEAR_ASM`,
+`MIX_NEAREST_ASM`), the 16-bit stereo loops built from the same ones, and the
+wrappers take the frame's size in bytes. An 8-bit sample is taken as 16 bits
+by a shift; a mono sample is multiplied by the two gains. The interpolation's
+`>> 14` is two places left and a swap in all the interpolating loops (the low
+word is the same; a little faster on the 68020).
+
+Bit-identical to the C: `test_mix_m68020` compares each of the nine against
+its C loop at the stereo loops' steps and lengths, at every length from 0 to
+13, and past one call to the assembler (65,600 frames direct; pieces of 2,048
+stepped, and the C fallback above a step of 24), on the 68020, 68030 and
+68060; three deliberate faults each caught.
+
+`bench/chmixbench 100 4 TYPE FREQ HIFI`, cycles a voice a frame under volamos
+(four voices; the figure includes a quarter of the bench's clear and its C
+output stage, about 34 cycles on the 68030):
+
+| | 68020/14.19 | 68030/50 | 68060/50 |
+| --- | ---: | ---: | ---: |
+| 16-bit mono, interpolated | 227 → 195 | 220 → 185 | 38 → 26 |
+| 16-bit mono, nearest | 142 → 126 | 133 → 118 | 22 → 19 |
+| 16-bit mono, direct | 124 → 117 | 116 → 109 | 16 → 15 |
+| 8-bit stereo, interpolated | 350 → 280 | 336 → 266 | 48 → 41 |
+| 8-bit stereo, nearest | 165 → 139 | 156 → 130 | 27 → 22 |
+| 8-bit stereo, direct | 146 → 128 | 138 → 121 | 20 → 17 |
+| 8-bit mono, interpolated | 247 → 207 | 240 → 197 | 38 → 29 |
+| 8-bit mono, nearest | 150 → 130 | 141 → 122 | 23 → 19 |
+| 8-bit mono, direct | 131 → 121 | 124 → 113 | 18 → 16 |
+
+The loops alone on the 68030/50 are now 162 (8-bit mono interpolated), 88
+(nearest) and 80 (direct) cycles a frame, and what is left of them is the
+multiplies: two or three `muls.w` a frame at about 28 cycles each.
+
+`ahi.device` also converted each block to 16 bits in a C loop of its own
+(`mix_into`, 16% of the busy time below); for a stereo mode it is now the
+table's `out_s16`, the same samples.
+
+The real programs (`scripts/perf corpus`, the 68060/50 with a Toccata at
+44.1 kHz, machine busy; stock AHI playing the same is 19.0% for HippoPlayer):
+
+| through ARI's `ahi.device` | before | the loops | and `out_s16` in the device |
+| --- | ---: | ---: | ---: |
+| Play16 | 34.8% | 34.6% | 34.3% |
+| HippoPlayer | 41.9% | 40.7% | 40.3% |
+| DeliTracker | 41.9% | 40.7% | 40.3% |
+| AmigaAMP | 73.3% | 73.1% | 72.7% |
+
+So the bench's gain is a point and a half of the machine for the trackers.
+`scripts/perf profile:corpus-device-hip` now names the device's code
+(`bench/segs` did not find a device whose task has its name), and with the
+loops in assembler HippoPlayer's busy time on that machine is: the 8-bit mono
+nearest-frame loop 33.7% (four voices; three quarters of it bus time, the
+accumulator read and written twice a voice a frame), the device's block
+conversion 16.0% (before the change above), the server's output stage 13.1%
+and its mix loop 6.7%, `exec.library` 6.8%. The leads from that are in
+`optimisation.md`.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

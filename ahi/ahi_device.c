@@ -544,9 +544,8 @@ static ULONG mix_into(struct ari_chmix *cm, int32_t *acc, WORD *out, int stereo,
 
     memset(acc, 0, n * 2 * sizeof(int32_t));
     ari_chmix_mix(cm, acc, n);
-    if (stereo) {
-        for (i = 0; i < n * 2; i++)
-            out[i] = ari_clip16(acc[i] >> ARI_MIX_SHIFT);
+    if (stereo) {                       /* the engine's own 16-bit stage: the same samples */
+        ARI_MIX_OPS_BEST->out_s16(out, acc, n);
         return n * 4;
     }
     for (i = 0; i < n; i++)

@@ -93,6 +93,23 @@ static void test_table(void)
     t.out_s16_peak = c->out_s16_peak;
     t.mix_s16_stereo_peak = c->mix_s16_stereo_peak;
     t.mix_s16_stereo_store_peak = c->mix_s16_stereo_store_peak;
+    CHECK(t.mix_s16_mono != c->mix_s16_mono && t.mix_s8_stereo != c->mix_s8_stereo);
+    CHECK(t.mix_s8_mono != c->mix_s8_mono);
+    CHECK(t.mix_s16_mono_linear != c->mix_s16_mono_linear);
+    CHECK(t.mix_s8_stereo_linear != c->mix_s8_stereo_linear);
+    CHECK(t.mix_s8_mono_linear != c->mix_s8_mono_linear);
+    CHECK(t.mix_s16_mono_nearest != c->mix_s16_mono_nearest);
+    CHECK(t.mix_s8_stereo_nearest != c->mix_s8_stereo_nearest);
+    CHECK(t.mix_s8_mono_nearest != c->mix_s8_mono_nearest);
+    t.mix_s16_mono = c->mix_s16_mono;
+    t.mix_s8_stereo = c->mix_s8_stereo;
+    t.mix_s8_mono = c->mix_s8_mono;
+    t.mix_s16_mono_linear = c->mix_s16_mono_linear;
+    t.mix_s8_stereo_linear = c->mix_s8_stereo_linear;
+    t.mix_s8_mono_linear = c->mix_s8_mono_linear;
+    t.mix_s16_mono_nearest = c->mix_s16_mono_nearest;
+    t.mix_s8_stereo_nearest = c->mix_s8_stereo_nearest;
+    t.mix_s8_mono_nearest = c->mix_s8_mono_nearest;
     t.mix_s16_stereo_nearest = c->mix_s16_stereo_nearest;
     t.mix_s16_stereo_nearest_store = c->mix_s16_stereo_nearest_store;
     CHECK(t.peak_acc != c->peak_acc && t.peak_s16_stereo != c->peak_s16_stereo);
@@ -664,6 +681,118 @@ static void test_mix_nearest_counts(void)
 static int16_t long_src[2 * LONG_SRC];
 static int32_t long_c[2 * 6000], long_a[2 * 6000];
 
+/* The loops for mono and 8-bit sources (the same random source, read as
+ * what each takes): against the C, at the stereo loops' steps and lengths,
+ * and at every length from 0 to 13 (four frames a turn and the frames over,
+ * or one at a time). */
+static const struct other_loop {
+    mixfn c;
+    int stepped;
+    uint32_t fsize;
+} other_loops[9] = {
+    { ari_mix_s16_mono, 0, 2 }, { ari_mix_s8_stereo, 0, 2 }, { ari_mix_s8_mono, 0, 1 },
+    { ari_mix_s16_mono_linear, 1, 2 }, { ari_mix_s8_stereo_linear, 1, 2 },
+    { ari_mix_s8_mono_linear, 1, 1 },
+    { ari_mix_s16_mono_nearest, 1, 2 }, { ari_mix_s8_stereo_nearest, 1, 2 },
+    { ari_mix_s8_mono_nearest, 1, 1 },
+};
+
+static mixfn other_asm(uint32_t k)
+{
+    const struct ari_mix_ops *m = &ari_mix_ops_m68020;
+
+    switch (k) {
+    case 0: return m->mix_s16_mono;
+    case 1: return m->mix_s8_stereo;
+    case 2: return m->mix_s8_mono;
+    case 3: return m->mix_s16_mono_linear;
+    case 4: return m->mix_s8_stereo_linear;
+    case 5: return m->mix_s8_mono_linear;
+    case 6: return m->mix_s16_mono_nearest;
+    case 7: return m->mix_s8_stereo_nearest;
+    default: return m->mix_s8_mono_nearest;
+    }
+}
+
+static void test_mix_other_sources(void)
+{
+    static const uint32_t direct[] = { 0x10000 };
+    static const uint32_t steps[] = { 0x10000, 0x8000, 0x1, 0xffff, 0x10001, 0x20000, 0x23456,
+                                      0x18000, 0x7fff, 0x100000, 0x17ffff, 0x180000, 0x180001,
+                                      0x2000000, 0xff00, 0x1234, 0x54321 };
+    static const uint32_t few[] = { 0x10000, 0x8000, 0xffff, 0x10001, 0x23456, 0x1c71, 0x180000,
+                                    0x17ffff, 0 };  /* all steps the assembler takes */
+    uint32_t k, n, si, i;
+
+    for (k = 0; k < 9; k++) {
+        random_source();
+        if (other_loops[k].stepped)
+            compare_mix(other_loops[k].c, other_asm(k), steps, sizeof(steps) / sizeof(steps[0]),
+                        2200);
+        else
+            compare_mix(other_loops[k].c, other_asm(k), direct, 1, 2200);
+        for (n = 0; n <= 13; n++)
+            for (si = 0; si < (other_loops[k].stepped ? sizeof(few) / sizeof(few[0]) : 1); si++) {
+                struct ari_mix_src sc, sa;
+                int ok = 1;
+
+                sc.data = sa.data = srcdata;
+                sc.pos = sa.pos = (rnd() % 40) << 16 | (rnd() % 65536);
+                sc.step = sa.step = other_loops[k].stepped ? few[si] : 0x10000;
+                sc.gain_l = sa.gain_l = gain();
+                sc.gain_r = sa.gain_r = gain();
+                for (i = 0; i < 2 * 2200 + 16; i++)
+                    macc_c[i] = macc_a[i] = sample();
+                other_loops[k].c(macc_c + 4, &sc, n);
+                other_asm(k)(macc_a + 4, &sa, n);
+                for (i = 0; i < 2 * 2200 + 16; i++)
+                    if (macc_c[i] != macc_a[i])
+                        ok = 0;
+                CHECK(ok && sc.pos == sa.pos);
+            }
+    }
+}
+
+/* The same loops past one call to the assembler: 65,600 frames for the
+ * direct ones (pieces of 65,535), and the stepped ones in pieces of 2,048
+ * with the position carried from each to the next. */
+static int32_t huge_c[2 * 65600], huge_a[2 * 65600];
+
+static void test_mix_other_long(void)
+{
+    static const struct { uint32_t step, n; } cases[] = {
+        { 0x8000, 5000 }, { 0xffff, 4500 }, { 0x10001, 4500 }, { 0x180000, 2700 },
+        { 0x180001, 2000 }, { 0x23456, 5000 }, { 1, 5999 },
+    };
+    uint32_t k, ci, i;
+
+    for (i = 0; i < 2 * LONG_SRC; i++)
+        long_src[i] = (int16_t)rnd();
+    for (k = 0; k < 9; k++) {
+        uint32_t ncases = other_loops[k].stepped ? sizeof(cases) / sizeof(cases[0]) : 1;
+
+        for (ci = 0; ci < ncases; ci++) {
+            struct ari_mix_src sc, sa;
+            uint32_t n = other_loops[k].stepped ? cases[ci].n : 65600;
+            int ok = 1;
+
+            sc.data = sa.data = long_src;
+            sc.pos = sa.pos = (rnd() % 50) << 16 | (rnd() % 65536);
+            sc.step = sa.step = other_loops[k].stepped ? cases[ci].step : 0x10000;
+            sc.gain_l = sa.gain_l = gain();
+            sc.gain_r = sa.gain_r = gain();
+            for (i = 0; i < 2 * n; i++)
+                huge_c[i] = huge_a[i] = sample();
+            other_loops[k].c(huge_c, &sc, n);
+            other_asm(k)(huge_a, &sa, n);
+            for (i = 0; i < 2 * n; i++)
+                if (huge_c[i] != huge_a[i])
+                    ok = 0;
+            CHECK(ok && sc.pos == sa.pos);
+        }
+    }
+}
+
 static void test_mix_long_blocks(void)
 {
     static const struct { uint32_t step, n; } cases[] = {
@@ -837,8 +966,6 @@ static void test_long(void)
  * frames): the scan's frames stay every fourth from the first. The source's
  * loudest samples are put only where a scan that lost step would miss them
  * or find others. */
-static int32_t huge_c[2 * 65600], huge_a[2 * 65600];
-
 static void test_mix_peak_long(void)
 {
     struct ari_mix_src sc, sa;
@@ -884,6 +1011,8 @@ int main(void)
     test_mix_s16_stereo();
     test_mix_s16_stereo_linear();
     test_mix_nearest_counts();
+    test_mix_other_sources();
+    test_mix_other_long();
     test_mix_peak();
     test_mix_peak_long();
     test_mix_long_blocks();

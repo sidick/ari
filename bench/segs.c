@@ -137,9 +137,9 @@ static int find(const char *name)
     if (!n) {
         t = FindTask((STRPTR)name);
         seg = 0;
-        if (t) {
+        if (t)
             seg = proc_seg(t);
-        } else {
+        if (!seg) {                 /* no task, or one made without a seglist (a device's own) */
             nd = FindName(&SysBase->LibList, (STRPTR)name);
             if (!nd)
                 nd = FindName(&SysBase->DeviceList, (STRPTR)name);

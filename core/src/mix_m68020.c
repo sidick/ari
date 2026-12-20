@@ -32,9 +32,9 @@ void ari_out_s16_peak_asm(int16_t *dst, const int32_t *acc, uint32_t n, uint32_t
 /* n frames, 0 to 65535, and a multiple of four in every call but the last
  * (mix_direct_peak's pieces). mm: each channel's greatest and least sample
  * so far (left, then right). */
-void ari_mix_s16_stereo_peak_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr,
+void ari_mix_s16_stereo_peak_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr,
                                  uint32_t n, int16_t *mm);
-void ari_mix_s16_stereo_store_peak_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr,
+void ari_mix_s16_stereo_store_peak_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr,
                                        uint32_t n, int16_t *mm);
 /* The stages with the meter's scan count in longwords: any n in one call. */
 void ari_out_s8_peak_asm(int8_t *left, int8_t *right, const int32_t *acc, uint32_t n,
@@ -60,15 +60,32 @@ void ari_out_paula14_cal_asm(int8_t *left_hi, int8_t *left_lo, int8_t *right_hi,
                              const uint16_t *cal_left, const uint16_t *cal_right);
 void ari_peak_acc_asm(const int32_t *acc, uint32_t frames, uint32_t *pl, uint32_t *pr);
 void ari_peak_s16_stereo_asm(const int16_t *p, uint32_t frames, uint32_t *pl, uint32_t *pr);
-void ari_mix_s16_stereo_store_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr, uint32_t n);
-void ari_mix_s16_stereo_asm(int32_t *acc, const int16_t *in, int32_t gl, int32_t gr, uint32_t n);
-uint32_t ari_mix_s16_stereo_linear_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+void ari_mix_s16_stereo_store_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr, uint32_t n);
+void ari_mix_s16_stereo_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr, uint32_t n);
+/* The loops for mono and 8-bit sources (the channel mixer's, mostly): the
+ * interfaces of the 16-bit stereo ones of their kind. */
+void ari_mix_s16_mono_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr, uint32_t n);
+void ari_mix_s8_stereo_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr, uint32_t n);
+void ari_mix_s8_mono_asm(int32_t *acc, const void *in, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_mono_linear_asm(int32_t *acc, const void *base, uint32_t frac,
+                                     uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s8_stereo_linear_asm(int32_t *acc, const void *base, uint32_t frac,
+                                      uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s8_mono_linear_asm(int32_t *acc, const void *base, uint32_t frac,
+                                    uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_mono_nearest_asm(int32_t *acc, const void *base, uint32_t frac,
+                                      uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s8_stereo_nearest_asm(int32_t *acc, const void *base, uint32_t frac,
                                        uint32_t step, int32_t gl, int32_t gr, uint32_t n);
-uint32_t ari_mix_s16_stereo_nearest_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+uint32_t ari_mix_s8_mono_nearest_asm(int32_t *acc, const void *base, uint32_t frac,
+                                     uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_stereo_linear_asm(int32_t *acc, const void *base, uint32_t frac,
+                                       uint32_t step, int32_t gl, int32_t gr, uint32_t n);
+uint32_t ari_mix_s16_stereo_nearest_asm(int32_t *acc, const void *base, uint32_t frac,
                                         uint32_t step, int32_t gl, int32_t gr, uint32_t n);
-uint32_t ari_mix_s16_stereo_nearest_store_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+uint32_t ari_mix_s16_stereo_nearest_store_asm(int32_t *acc, const void *base, uint32_t frac,
                                               uint32_t step, int32_t gl, int32_t gr, uint32_t n);
-uint32_t ari_mix_s16_stereo_linear_store_asm(int32_t *acc, const int16_t *base, uint32_t frac,
+uint32_t ari_mix_s16_stereo_linear_store_asm(int32_t *acc, const void *base, uint32_t frac,
                                              uint32_t step, int32_t gl, int32_t gr, uint32_t n);
 
 /*
@@ -254,7 +271,8 @@ __asm__( \
     "       move.l  d0,(a0)\n"
 
 OUT_S16_ASM(ari_out_s16_asm, PEAK_NONE, PEAK_NONE_LOAD, PEAK_NONE_SET, PEAK_NONE, PEAK_NONE_SET, "")
-OUT_S16_ASM(ari_out_s16_peak_asm, PEAK_CMP, PEAK_LOAD, PEAK_SET, PEAK_CMP_BACK, PEAK_SET_AHEAD, OUT_S16_PEAK_FINISH)
+OUT_S16_ASM(ari_out_s16_peak_asm, PEAK_CMP, PEAK_LOAD, PEAK_SET, PEAK_CMP_BACK, PEAK_SET_AHEAD,
+            OUT_S16_PEAK_FINISH)
 
 /* The same end of a scan for the other stages: the four extremes in any
  * registers, the two pointers at offl(sp) and offr(sp); d0, d1 and a0 are
@@ -423,7 +441,7 @@ OUT_S8_ASM(ari_out_s8_peak_asm, PEAK_CMP, PEAK_LOAD, PEAK_SET, PEAK_CMP_BACK, PE
     "       muls.w  d4,d2\n" \
     "       " op "   d2,(a1)+\n"
 
-#define MIX_S16_STEREO_ASM(sym, op) \
+#define MIX_DIRECT_ASM(sym, frame) \
 __asm__( \
     "       .text\n" \
     "       .even\n" \
@@ -440,23 +458,55 @@ __asm__( \
     "       moveq   #3,d2\n" \
     "       and.l   d2,d5\n"                    /* the frames over */ \
     "       subq.l  #1,d1\n" \
-    "       bmi.s   5f\n" \
+    "       jmi     5f\n" \
     "1:\n" \
-    MIX_S16_FRAME(op, "", "") \
-    MIX_S16_FRAME(op, "", "") \
-    MIX_S16_FRAME(op, "", "") \
-    MIX_S16_FRAME(op, "", "") \
+    frame \
+    frame \
+    frame \
+    frame \
     "       dbf     d1,1b\n" \
     "5:     subq.l  #1,d5\n" \
-    "       bmi.s   9f\n" \
+    "       jmi     9f\n" \
     "6:\n" \
-    MIX_S16_FRAME(op, "", "") \
+    frame \
     "       dbf     d5,6b\n" \
     "9:     movem.l (sp)+,d2-d5\n" \
     "       rts\n");
 
+#define MIX_S16_STEREO_ASM(sym, op) MIX_DIRECT_ASM(sym, MIX_S16_FRAME(op, "", ""))
+
+/* The frames of the other sources: a mono sample goes to both sides by its
+ * two gains, an 8-bit one is taken as 16 bits (times 256). */
+#define MIX_S16_MONO_FRAME \
+    "       move.w  (a0)+,d0\n" \
+    "       move.w  d0,d2\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       muls.w  d4,d2\n" \
+    "       add.l   d2,(a1)+\n"
+#define MIX_S8_STEREO_FRAME \
+    "       move.b  (a0)+,d0\n" \
+    "       lsl.w   #8,d0\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       move.b  (a0)+,d2\n" \
+    "       lsl.w   #8,d2\n" \
+    "       muls.w  d4,d2\n" \
+    "       add.l   d2,(a1)+\n"
+#define MIX_S8_MONO_FRAME \
+    "       move.b  (a0)+,d0\n" \
+    "       lsl.w   #8,d0\n" \
+    "       move.w  d0,d2\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       muls.w  d4,d2\n" \
+    "       add.l   d2,(a1)+\n"
+
 MIX_S16_STEREO_ASM(ari_mix_s16_stereo_asm, "add.l")
 MIX_S16_STEREO_ASM(ari_mix_s16_stereo_store_asm, "move.l")
+MIX_DIRECT_ASM(ari_mix_s16_mono_asm, MIX_S16_MONO_FRAME)
+MIX_DIRECT_ASM(ari_mix_s8_stereo_asm, MIX_S8_STEREO_FRAME)
+MIX_DIRECT_ASM(ari_mix_s8_mono_asm, MIX_S8_MONO_FRAME)
 
 /*
  * The same with the meter's scan of the source (ari_peak_s16_stereo): the
@@ -531,6 +581,75 @@ __asm__( \
 MIX_S16_STEREO_PEAK_ASM(ari_mix_s16_stereo_peak_asm, "add.l")
 MIX_S16_STEREO_PEAK_ASM(ari_mix_s16_stereo_store_peak_asm, "move.l")
 
+/* a2 this sample and d1 the next minus it, both as 32 bits, d0 frac >> 1:
+ * the interpolated sample in d1's low word (the product's bits 14 to 29,
+ * by two places left and a swap, plus this sample; the high word is not
+ * the sample's sign, and nothing reads it). */
+#define LINEAR_LERP \
+    "       asr.l   #1,d1\n" \
+    "       muls.w  d0,d1\n" \
+    "       lsl.l   #2,d1\n" \
+    "       swap    d1\n" \
+    "       add.w   a2,d1\n"
+
+#define LINEAR_S16_STEREO_FRAME(op) \
+    "       lea     0(a0,d2.l*4),a5\n"          /* this frame */ \
+    "       move.w  (a5),a2\n"                  /* left, this frame */ \
+    "       move.w  4(a5),a3\n"                 /* and the next */ \
+    "       move.l  a3,d1\n" \
+    "       sub.l   a2,d1\n" \
+    LINEAR_LERP \
+    "       muls.w  d3,d1\n" \
+    "       " op "   d1,(a1)+\n" \
+    "       move.w  2(a5),a2\n"                 /* right */ \
+    "       move.w  6(a5),a3\n" \
+    "       move.l  a3,d1\n" \
+    "       sub.l   a2,d1\n" \
+    LINEAR_LERP \
+    "       muls.w  d4,d1\n" \
+    "       " op "   d1,(a1)+\n"
+
+/* A mono source: one sample interpolated, then to both sides (d0 is free
+ * once the fraction is used). An 8-bit sample is taken as 16 bits by a shift
+ * in a data register, and goes to the address register from there. */
+#define LINEAR_S16_MONO_FRAME \
+    "       move.w  0(a0,d2.l*2),a2\n" \
+    "       move.w  2(a0,d2.l*2),a3\n" \
+    "       move.l  a3,d1\n" \
+    "       sub.l   a2,d1\n" \
+    LINEAR_LERP \
+    "       move.w  d1,d0\n" \
+    "       muls.w  d3,d1\n" \
+    "       add.l   d1,(a1)+\n" \
+    "       muls.w  d4,d0\n" \
+    "       add.l   d0,(a1)+\n"
+#define LINEAR_S8_PAIR(this, next) \
+    "       move.b  " this ",d1\n" \
+    "       lsl.w   #8,d1\n" \
+    "       move.w  d1,a2\n" \
+    "       move.b  " next ",d1\n" \
+    "       lsl.w   #8,d1\n" \
+    "       ext.l   d1\n" \
+    "       sub.l   a2,d1\n"
+#define LINEAR_S8_STEREO_FRAME \
+    "       lea     0(a0,d2.l*2),a5\n" \
+    LINEAR_S8_PAIR("(a5)", "2(a5)") \
+    LINEAR_LERP \
+    "       muls.w  d3,d1\n" \
+    "       add.l   d1,(a1)+\n" \
+    LINEAR_S8_PAIR("1(a5)", "3(a5)") \
+    LINEAR_LERP \
+    "       muls.w  d4,d1\n" \
+    "       add.l   d1,(a1)+\n"
+#define LINEAR_S8_MONO_FRAME \
+    LINEAR_S8_PAIR("0(a0,d2.l)", "1(a0,d2.l)") \
+    LINEAR_LERP \
+    "       move.w  d1,d0\n" \
+    "       muls.w  d3,d1\n" \
+    "       add.l   d1,(a1)+\n" \
+    "       muls.w  d4,d0\n" \
+    "       add.l   d0,(a1)+\n"
+
 /*
  * ari_mix_s16_stereo_linear: for each frame, per channel,
  *   a + (((b - a) >> 1) * (frac >> 1) >> 14), then * gain, added to acc,
@@ -543,7 +662,7 @@ MIX_S16_STEREO_PEAK_ASM(ari_mix_s16_stereo_store_peak_asm, "move.l")
  * is the final whole index and fraction, (whole << 16) | fraction; n frames,
  * and the whole part must stay under 65536 (the wrapper sees to it).
  */
-#define MIX_S16_STEREO_LINEAR_ASM(sym, op) \
+#define MIX_LINEAR_ASM(sym, frame) \
 __asm__( \
     "       .text\n" \
     "       .even\n" \
@@ -563,44 +682,25 @@ __asm__( \
     "       moveq   #0,d2\n" \
     "       lea     0(a1,d1.l*8),a4\n"          /* the end of acc */ \
     "       tst.l   d1\n" \
-    "       beq.s   9f\n" \
+    "       jeq     9f\n" \
     "1:     move.w  d7,d0\n" \
     "       lsr.w   #1,d0\n"                    /* frac >> 1 */ \
-    "       lea     0(a0,d2.l*4),a5\n"          /* this frame */ \
-    "       move.w  (a5),a2\n"                  /* left, this frame */ \
-    "       move.w  4(a5),a3\n"                 /* and the next */ \
-    "       move.l  a3,d1\n" \
-    "       sub.l   a2,d1\n" \
-    "       asr.l   #1,d1\n" \
-    "       muls.w  d0,d1\n" \
-    "       asr.l   #7,d1\n" \
-    "       asr.l   #7,d1\n" \
-    "       add.l   a2,d1\n" \
-    "       muls.w  d3,d1\n" \
-    "       " op "   d1,(a1)+\n" \
-    "       move.w  2(a5),a2\n"                 /* right */ \
-    "       move.w  6(a5),a3\n" \
-    "       move.l  a3,d1\n" \
-    "       sub.l   a2,d1\n" \
-    "       asr.l   #1,d1\n" \
-    "       muls.w  d0,d1\n" \
-    "       asr.l   #7,d1\n" \
-    "       asr.l   #7,d1\n" \
-    "       add.l   a2,d1\n" \
-    "       muls.w  d4,d1\n" \
-    "       " op "   d1,(a1)+\n" \
+    frame \
     "       add.w   d5,d7\n" \
     "       addx.l  d6,d2\n" \
     "       cmp.l   a4,a1\n" \
-    "       bne.s   1b\n" \
+    "       jne     1b\n" \
     "9:     move.l  d2,d0\n" \
     "       swap    d0\n" \
     "       move.w  d7,d0\n" \
     "       movem.l (sp)+,d2-d7/a2-a5\n" \
     "       rts\n");
 
-MIX_S16_STEREO_LINEAR_ASM(ari_mix_s16_stereo_linear_asm, "add.l")
-MIX_S16_STEREO_LINEAR_ASM(ari_mix_s16_stereo_linear_store_asm, "move.l")
+MIX_LINEAR_ASM(ari_mix_s16_stereo_linear_asm, LINEAR_S16_STEREO_FRAME("add.l"))
+MIX_LINEAR_ASM(ari_mix_s16_stereo_linear_store_asm, LINEAR_S16_STEREO_FRAME("move.l"))
+MIX_LINEAR_ASM(ari_mix_s16_mono_linear_asm, LINEAR_S16_MONO_FRAME)
+MIX_LINEAR_ASM(ari_mix_s8_stereo_linear_asm, LINEAR_S8_STEREO_FRAME)
+MIX_LINEAR_ASM(ari_mix_s8_mono_linear_asm, LINEAR_S8_MONO_FRAME)
 
 /*
  * ari_mix_s16_stereo_nearest: the frame the position is in, times the gains,
@@ -620,10 +720,44 @@ MIX_S16_STEREO_LINEAR_ASM(ari_mix_s16_stereo_linear_store_asm, "move.l")
     "       move.w  (a5),d0\n" \
     "       muls.w  d4,d0\n" \
     "       " op "   d0,(a1)+\n" \
+    NEAREST_ADVANCE
+
+/* The other sources: a mono sample is kept in a5 for its second gain. */
+#define NEAREST_ADVANCE \
     "       add.w   d5,d7\n" \
     "       addx.l  d6,d2\n"
+#define NEAREST_S16_MONO_FRAME \
+    "       move.w  0(a0,d2.l*2),a5\n" \
+    "       move.w  a5,d0\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       move.w  a5,d0\n" \
+    "       muls.w  d4,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    NEAREST_ADVANCE
+#define NEAREST_S8_STEREO_FRAME \
+    "       lea     0(a0,d2.l*2),a5\n" \
+    "       move.b  (a5)+,d0\n" \
+    "       lsl.w   #8,d0\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       move.b  (a5),d0\n" \
+    "       lsl.w   #8,d0\n" \
+    "       muls.w  d4,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    NEAREST_ADVANCE
+#define NEAREST_S8_MONO_FRAME \
+    "       move.b  0(a0,d2.l),d0\n" \
+    "       lsl.w   #8,d0\n" \
+    "       move.w  d0,a5\n" \
+    "       muls.w  d3,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    "       move.w  a5,d0\n" \
+    "       muls.w  d4,d0\n" \
+    "       add.l   d0,(a1)+\n" \
+    NEAREST_ADVANCE
 
-#define MIX_S16_STEREO_NEAREST_ASM(sym, op) \
+#define MIX_NEAREST_ASM(sym, frame) \
 __asm__( \
     "       .text\n" \
     "       .even\n" \
@@ -644,19 +778,19 @@ __asm__( \
     "       move.l  d1,-(sp)\n" \
     "       lsr.l   #2,d1\n"                    /* groups of four frames */ \
     "       subq.l  #1,d1\n" \
-    "       bmi.s   5f\n" \
+    "       jmi     5f\n" \
     "1:\n" \
-    NEAREST_FRAME(op) \
-    NEAREST_FRAME(op) \
-    NEAREST_FRAME(op) \
-    NEAREST_FRAME(op) \
+    frame \
+    frame \
+    frame \
+    frame \
     "       dbf     d1,1b\n" \
     "5:     move.l  (sp)+,d1\n" \
     "       and.l   #3,d1\n"                    /* the frames over */ \
     "       subq.l  #1,d1\n" \
-    "       bmi.s   9f\n" \
+    "       jmi     9f\n" \
     "6:\n" \
-    NEAREST_FRAME(op) \
+    frame \
     "       dbf     d1,6b\n" \
     "9:     move.l  d2,d0\n" \
     "       swap    d0\n" \
@@ -664,8 +798,11 @@ __asm__( \
     "       movem.l (sp)+,d2-d7/a5\n" \
     "       rts\n");
 
-MIX_S16_STEREO_NEAREST_ASM(ari_mix_s16_stereo_nearest_asm, "add.l")
-MIX_S16_STEREO_NEAREST_ASM(ari_mix_s16_stereo_nearest_store_asm, "move.l")
+MIX_NEAREST_ASM(ari_mix_s16_stereo_nearest_asm, NEAREST_FRAME("add.l"))
+MIX_NEAREST_ASM(ari_mix_s16_stereo_nearest_store_asm, NEAREST_FRAME("move.l"))
+MIX_NEAREST_ASM(ari_mix_s16_mono_nearest_asm, NEAREST_S16_MONO_FRAME)
+MIX_NEAREST_ASM(ari_mix_s8_stereo_nearest_asm, NEAREST_S8_STEREO_FRAME)
+MIX_NEAREST_ASM(ari_mix_s8_mono_nearest_asm, NEAREST_S8_MONO_FRAME)
 
 /* The largest source step the assembler takes (24 frames a frame: the
  * server's largest ratio) and frames in one call to it, so that the whole
@@ -674,7 +811,7 @@ MIX_S16_STEREO_NEAREST_ASM(ari_mix_s16_stereo_nearest_store_asm, "move.l")
 #define LINEAR_MAX_STEP   0x180000
 #define LINEAR_CHUNK      2048
 
-typedef uint32_t (*linear_asm_fn)(int32_t *, const int16_t *, uint32_t, uint32_t, int32_t,
+typedef uint32_t (*linear_asm_fn)(int32_t *, const void *, uint32_t, uint32_t, int32_t,
                                   int32_t, uint32_t);
 typedef void (*mix_fn)(int32_t *, struct ari_mix_src *, uint32_t);
 
@@ -683,9 +820,9 @@ typedef void (*mix_fn)(int32_t *, struct ari_mix_src *, uint32_t);
  * `asmfn` adds or stores; `cfn` is the C of the same kind, for the steps the
  * assembler does not take. */
 static inline __attribute__((always_inline)) void mix_linear(int32_t *acc, struct ari_mix_src *src, uint32_t n,
-                              linear_asm_fn asmfn, mix_fn cfn)
+                              uint32_t fsize, linear_asm_fn asmfn, mix_fn cfn)
 {
-    const int16_t *base = (const int16_t *)src->data + (src->pos >> 16) * 2;
+    const uint8_t *base = (const uint8_t *)src->data + (src->pos >> 16) * fsize;
     uint32_t frac = src->pos & 0xffff, step = src->step, left = n;
 
     if (step > LINEAR_MAX_STEP) {
@@ -698,7 +835,7 @@ static inline __attribute__((always_inline)) void mix_linear(int32_t *acc, struc
         uint32_t end = asmfn(acc, base, frac, step, src->gain_l, src->gain_r, k);
 
         acc += 2 * k;
-        base += (end >> 16) * 2;
+        base += (end >> 16) * fsize;
         frac = end & 0xffff;
         left -= k;
     }
@@ -706,12 +843,12 @@ static inline __attribute__((always_inline)) void mix_linear(int32_t *acc, struc
 
 static void mix_s16_stereo_linear_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
-    mix_linear(acc, src, n, ari_mix_s16_stereo_linear_asm, ari_mix_s16_stereo_linear);
+    mix_linear(acc, src, n, 4, ari_mix_s16_stereo_linear_asm, ari_mix_s16_stereo_linear);
 }
 
 static void mix_s16_stereo_linear_store_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
-    mix_linear(acc, src, n, ari_mix_s16_stereo_linear_store_asm,
+    mix_linear(acc, src, n, 4, ari_mix_s16_stereo_linear_store_asm,
                ari_mix_s16_stereo_linear_store);
 }
 
@@ -719,22 +856,22 @@ static void mix_s16_stereo_linear_store_m68020(int32_t *acc, struct ari_mix_src 
  * linear ones. */
 static void mix_s16_stereo_nearest_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
-    mix_linear(acc, src, n, ari_mix_s16_stereo_nearest_asm, ari_mix_s16_stereo_nearest);
+    mix_linear(acc, src, n, 4, ari_mix_s16_stereo_nearest_asm, ari_mix_s16_stereo_nearest);
 }
 
 static void mix_s16_stereo_nearest_store_m68020(int32_t *acc, struct ari_mix_src *src,
                                                 uint32_t n)
 {
-    mix_linear(acc, src, n, ari_mix_s16_stereo_nearest_store_asm,
+    mix_linear(acc, src, n, 4, ari_mix_s16_stereo_nearest_store_asm,
                ari_mix_s16_stereo_nearest_store);
 }
 
-typedef void (*direct_asm_fn)(int32_t *, const int16_t *, int32_t, int32_t, uint32_t);
+typedef void (*direct_asm_fn)(int32_t *, const void *, int32_t, int32_t, uint32_t);
 
 static inline __attribute__((always_inline)) void mix_direct(int32_t *acc, struct ari_mix_src *src, uint32_t n,
-                              direct_asm_fn asmfn)
+                              uint32_t fsize, direct_asm_fn asmfn)
 {
-    const int16_t *in = (const int16_t *)src->data + (src->pos >> 16) * 2;
+    const uint8_t *in = (const uint8_t *)src->data + (src->pos >> 16) * fsize;
     uint32_t left = n;
 
     src->pos += n << 16;
@@ -743,22 +880,47 @@ static inline __attribute__((always_inline)) void mix_direct(int32_t *acc, struc
 
         asmfn(acc, in, src->gain_l, src->gain_r, k);
         acc += 2 * k;
-        in += 2 * k;
+        in += fsize * k;
         left -= k;
     }
 }
 
 static void mix_s16_stereo_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
-    mix_direct(acc, src, n, ari_mix_s16_stereo_asm);
+    mix_direct(acc, src, n, 4, ari_mix_s16_stereo_asm);
 }
 
 static void mix_s16_stereo_store_m68020(int32_t *acc, struct ari_mix_src *src, uint32_t n)
 {
-    mix_direct(acc, src, n, ari_mix_s16_stereo_store_asm);
+    mix_direct(acc, src, n, 4, ari_mix_s16_stereo_store_asm);
 }
 
-typedef void (*direct_peak_asm_fn)(int32_t *, const int16_t *, int32_t, int32_t, uint32_t,
+/* The loops for mono and 8-bit sources, by the size of a frame in bytes. */
+#define DIRECT_LOOP(name, fsize, asmfn) \
+    static void name(int32_t *acc, struct ari_mix_src *src, uint32_t n) \
+    { \
+        mix_direct(acc, src, n, fsize, asmfn); \
+    }
+#define STEPPED_LOOP(name, fsize, asmfn, cfn) \
+    static void name(int32_t *acc, struct ari_mix_src *src, uint32_t n) \
+    { \
+        mix_linear(acc, src, n, fsize, asmfn, cfn); \
+    }
+
+DIRECT_LOOP(mix_s16_mono_m68020, 2, ari_mix_s16_mono_asm)
+DIRECT_LOOP(mix_s8_stereo_m68020, 2, ari_mix_s8_stereo_asm)
+DIRECT_LOOP(mix_s8_mono_m68020, 1, ari_mix_s8_mono_asm)
+STEPPED_LOOP(mix_s16_mono_linear_m68020, 2, ari_mix_s16_mono_linear_asm, ari_mix_s16_mono_linear)
+STEPPED_LOOP(mix_s8_stereo_linear_m68020, 2, ari_mix_s8_stereo_linear_asm,
+             ari_mix_s8_stereo_linear)
+STEPPED_LOOP(mix_s8_mono_linear_m68020, 1, ari_mix_s8_mono_linear_asm, ari_mix_s8_mono_linear)
+STEPPED_LOOP(mix_s16_mono_nearest_m68020, 2, ari_mix_s16_mono_nearest_asm,
+             ari_mix_s16_mono_nearest)
+STEPPED_LOOP(mix_s8_stereo_nearest_m68020, 2, ari_mix_s8_stereo_nearest_asm,
+             ari_mix_s8_stereo_nearest)
+STEPPED_LOOP(mix_s8_mono_nearest_m68020, 1, ari_mix_s8_mono_nearest_asm, ari_mix_s8_mono_nearest)
+
+typedef void (*direct_peak_asm_fn)(int32_t *, const void *, int32_t, int32_t, uint32_t,
                                    int16_t *);
 
 /* The pieces are a multiple of four frames, so the frames the scan looks
@@ -1214,23 +1376,23 @@ static void out_s8_peak_m68020(int8_t *left, int8_t *right, const int32_t *acc, 
 const struct ari_mix_ops ari_mix_ops_m68020 = {
     .version = ARI_MIX_OPS_VERSION,
     .mix_s16_stereo = mix_s16_stereo_m68020,
-    .mix_s16_mono = ari_mix_s16_mono,
-    .mix_s8_stereo = ari_mix_s8_stereo,
-    .mix_s8_mono = ari_mix_s8_mono,
+    .mix_s16_mono = mix_s16_mono_m68020,
+    .mix_s8_stereo = mix_s8_stereo_m68020,
+    .mix_s8_mono = mix_s8_mono_m68020,
     .mix_s16_stereo_linear = mix_s16_stereo_linear_m68020,
     .mix_s16_stereo_store = mix_s16_stereo_store_m68020,
     .mix_s16_stereo_linear_store = mix_s16_stereo_linear_store_m68020,
-    .mix_s16_mono_linear = ari_mix_s16_mono_linear,
-    .mix_s8_stereo_linear = ari_mix_s8_stereo_linear,
-    .mix_s8_mono_linear = ari_mix_s8_mono_linear,
+    .mix_s16_mono_linear = mix_s16_mono_linear_m68020,
+    .mix_s8_stereo_linear = mix_s8_stereo_linear_m68020,
+    .mix_s8_mono_linear = mix_s8_mono_linear_m68020,
     .out_s16 = ari_out_s16_asm,
     .out_s8 = out_s8_m68020,
     .out_paula14 = ari_out_paula14_asm,
     .mix_s16_stereo_nearest = mix_s16_stereo_nearest_m68020,
     .mix_s16_stereo_nearest_store = mix_s16_stereo_nearest_store_m68020,
-    .mix_s16_mono_nearest = ari_mix_s16_mono_nearest,
-    .mix_s8_stereo_nearest = ari_mix_s8_stereo_nearest,
-    .mix_s8_mono_nearest = ari_mix_s8_mono_nearest,
+    .mix_s16_mono_nearest = mix_s16_mono_nearest_m68020,
+    .mix_s8_stereo_nearest = mix_s8_stereo_nearest_m68020,
+    .mix_s8_mono_nearest = mix_s8_mono_nearest_m68020,
     .out_paula14_cal = ari_out_paula14_cal_asm,
     .peak_acc = ari_peak_acc_asm,
     .peak_s16_stereo = ari_peak_s16_stereo_asm,
