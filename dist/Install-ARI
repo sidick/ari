@@ -137,15 +137,46 @@
 
     ; The settings drawers and all in them. The Installer's delete empties
     ; a drawer but leaves it, so C:Delete does it (not when pretending).
-    ; ENV: first: on OS 3.2 ENV:ARI keeps a lock on ENVARC:ARI.
+    ; ENV: first: on OS 3.2 an ENV:ARI that came from ENVARC:ARI keeps a
+    ; lock on it.
+    ; In OS 3.2.2 and 3.2.3 (exec 47.10 on; gone in 3.3, exec 48) the RAM disk corrupts
+    ; memory when such a drawer is deleted after any file in it was, and
+    ; AriCtl SAVE and USE delete one: a guru, 8100 0005. There the files
+    ; go and ENV:ARI is deleted only once ENVARC:ARI could be, which shows
+    ; there was no lock; otherwise both stay, and after a restart, before
+    ; any file in ENV:ARI is deleted, the two can be deleted, ENV:ARI
+    ; first. scripts/envtest runs the same commands.
+    (set #left 0)
     (if (NOT #keepprefs)
-        (run "C:Delete >NIL: ENV:ARI ENVARC:ARI ALL QUIET FORCE"
-            (prompt "Removing ENVARC:ARI and ENV:ARI.")
-            (help "These hold ARI's settings and the gains kept for each program.")
+        (if (AND (>= (getversion "exec.library" (resident)) 3080202)
+                 (< (getversion "exec.library" (resident)) 3145728))
+        (
+            (run "C:Delete >NIL: ENVARC:ARI/#? ALL QUIET FORCE"
+                (prompt "Removing ARI's settings from ENVARC:ARI and ENV:ARI.")
+                (help "These hold ARI's settings and the gains kept for each program.")
+            )
+            (run "C:Delete >NIL: ENV:ARI/#? QUIET FORCE")
+            (run "C:Delete >NIL: ENVARC:ARI QUIET FORCE")
+            (if (NOT @pretend)
+                (if (exists "ENVARC:ARI" (noreq))
+                    (set #left 1)
+                    (run "C:Delete >NIL: ENV:ARI QUIET FORCE")
+                )
+            )
         )
+        (
+            (run "C:Delete >NIL: ENV:ARI ENVARC:ARI ALL QUIET FORCE"
+                (prompt "Removing ENVARC:ARI and ENV:ARI.")
+                (help "These hold ARI's settings and the gains kept for each program.")
+            )
+        ))
     )
 
     (exit "ARI has been removed.\n\n"
+          (if #left
+              (cat "The drawer ENVARC:ARI could not be removed: it is in use until "
+                   "you restart. After that, delete ENV:ARI and then ENVARC:ARI.\n\n")
+              "")
           (if #hadown
               (if #stashed
                   (cat "AHI's own ahi.device is back; restart the Amiga so that AHI programs use it.\n\n")

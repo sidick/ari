@@ -23,7 +23,7 @@
 #   AHI's device;
 # - installed once more with ARI's own device, Deinstall-ARI as an AVERAGE
 #   user answering No to keeping the settings removes ENVARC:ARI and
-#   ENV:ARI, empties ARI's block in S:User-Startup and puts AHI's device
+#   ENV:ARI (on OS 3.2.2 and 3.2.3 their files, the drawers staying if in use), empties ARI's block in S:User-Startup and puts AHI's device
 #   back;
 # - with a stale OwnDevice marker and AHI's own device in (ARI's was
 #   replaced by AHI since), a NOVICE install and deinstall leave AHI's
@@ -136,11 +136,28 @@ installer() {   # STEP SCRIPT MODE SECTION
     echo "If EXISTS ENV:ARI"
     echo "  Echo \"have ENV:ARI\""
     echo "EndIf"
+    echo "If EXISTS ENVARC:ARI"
+    echo "  List ENVARC:ARI LFORMAT \"left ENVARC:ARI/%n\""
+    echo "EndIf"
+    echo "If EXISTS ENV:ARI"
+    echo "  List ENV:ARI LFORMAT \"left ENV:ARI/%n\""
+    echo "EndIf"
+    # On OS 3.2.2 and 3.2.3 (exec 47.10 to below 48) the drawers may stay,
+    # empty (dist/Install-ARI says why).
+    echo "Version >NIL: exec.library VERSION 47 REVISION 10"
+    echo "If NOT WARN"
+    echo "  Version >NIL: exec.library VERSION 48"
+    echo "  If WARN"
+    echo "    Echo \"drawers may stay\""
+    echo "  EndIf"
+    echo "EndIf"
     echo "Echo \"== startup\""
     echo "Type S:User-Startup"
     # A marker left from an earlier ARI device, with AHI's installed since:
     # it is not believed, and AHI's device is not touched.
-    echo "MakeDir ENVARC:ARI"
+    echo "If NOT EXISTS ENVARC:ARI"
+    echo "  MakeDir ENVARC:ARI"
+    echo "EndIf"
     echo "Echo >ENVARC:ARI/OwnDevice \"stale\""
     installer 8 Install-ARI "$NOVICE" "stale marker"
     installer 9 Deinstall-ARI "$NOVICE" "stale removed"
@@ -216,6 +233,9 @@ def click(x, y, settle=4):
     shots += 1
     ctl('capture.screenshot', {'path': f'{run}/install-{shots}.png'})
     ctl('input.mouse_to', {'x': x, 'y': y})
+    # mouse_to runs the machine on by itself, some frames: t follows it, so
+    # that the button is held as long on every machine.
+    t = max(t, ctl('status')['seconds'])
     ctl('run_until', {'seconds': t + 0.2})
     ctl('input.mouse', {'left': True})
     ctl('run_until', {'seconds': t + 0.5})
@@ -334,9 +354,10 @@ if not stock(s) or 'have aside' in s or 'have OwnDevice' in s or 'have ari.audio
 if 'rc=0' in section('server'):
     fail.append('the server still runs after the deinstall')
 s = section('all removed')
-if 'rc=0' not in s or left(s) or 'have ENVARC:ARI' in s or 'have ENV:ARI' in s:
+drawers = re.search(r'have ENV(ARC)?:ARI$', s, re.M) and 'drawers may stay' not in s
+if 'rc=0' not in s or left(s) or 'left ENV' in s or drawers:
     fail.append('the deinstall without keeping the settings left '
-                + (", ".join(left(s)) or "ENVARC:ARI or ENV:ARI"))
+                + (", ".join(left(s)) or "ENVARC:ARI or ENV:ARI, or a file in them"))
 if not stock(s) or 'have aside' in s or 'have OwnDevice' in s:
     fail.append('the deinstall of ARI\'s own ahi.device did not put AHI\'s back')
 if 'C:ARI' in section('startup'):

@@ -5,13 +5,23 @@
 
 # AriCtl SAVE and USE with ENVARC:ARI present at boot, as on an installed
 # system (on OS 3.2 ENV: then holds ENVARC:'s files, and renaming a new file
-# over ENV:ARI/Streams failed with "object already exists"). Two boots of the
+# over ENV:ARI/Streams failed with "object already exists"). Three boots of the
 # machine (default bench-030): the first writes ENVARC:ARI/Settings and
 # Streams to the machine disk, the second starts the server, opens a named
 # stream, and runs `AriCtl keeper GAIN=30 SAVE`, then `GAIN=90 USE`. Both
 # must give rc 0, ENV:ARI/Streams must then say 90 and ENVARC:ARI/Streams 30,
 # and `List ENV:ARI` must still work. AriMixer's Use and Save call the same
 # keep_stream() of tools/keep.c.
+#
+# Then the settings are removed with the commands of Deinstall-ARI
+# (dist/Install-ARI, keep them the same). The RAM disk of Kickstart 47.111
+# corrupts memory (a guru, 8100 0005) when an ENV: drawer that came from
+# ENVARC: at boot is deleted after any file in it was, and SAVE and USE
+# delete one: so the files go and the drawers stay unless ENVARC:ARI can be
+# deleted. The machine must live through it with no file left. A third boot
+# deletes the drawers before anything has read them, which is safe, so the
+# machine disk is left without ENVARC:ARI: with it there every other suite's
+# own `Delete ENV:ARI ALL` at its end would meet the same fault.
 #
 #   scripts/toolchain cmake --build --preset amiga
 #   scripts/envtest [MACHINE [ARICTL]]     # ARICTL: a path under build/
@@ -66,13 +76,33 @@ List ENV:ARI
 Echo "rc=\$RC"
 ARI:$ctl QUIT FORCE
 Wait 2
-Delete ENV:ARI ENVARC:ARI ALL QUIET
+Echo "== remove"
+Delete >NIL: ENVARC:ARI/#? ALL QUIET FORCE
+Delete >NIL: ENV:ARI/#? QUIET FORCE
+Delete >NIL: ENVARC:ARI QUIET FORCE
+If NOT EXISTS ENVARC:ARI
+  Delete >NIL: ENV:ARI QUIET FORCE
+EndIf
+Avail >NIL: FLUSH
+List ENV:ARI
+List ENVARC:ARI
+Echo "removed"
+EOF2
+
+cat > "$run/env3" <<'EOF2'
+Delete ENV:ARI ENVARC:ARI ALL QUIET >NIL:
+If EXISTS ENVARC:ARI
+  Echo "ENVARC:ARI is still there"
+EndIf
+Echo "cleaned"
 EOF2
 
 echo "boot 1: ENVARC:ARI"
 "$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/env1 >/dev/null
 echo "boot 2: the test"
 "$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/env2 | tee "$run/envtest.txt"
+echo "boot 3: leaving no ENVARC:ARI"
+"$root/scripts/machine" run "$machine" -t 120 Execute ARI:run/env3 | tee -a "$run/envtest.txt"
 
 python3 - "$run" <<'EOF2'
 import re, sys
@@ -91,8 +121,13 @@ if not re.search(r'keeper.*GAIN=90', section('== env', '== envarc')):
     fail.append('ENV:ARI/Streams does not say gain 90')
 if not re.search(r'keeper.*GAIN=30', section('== envarc', '== list')):
     fail.append('ENVARC:ARI/Streams does not say gain 30')
-if 'Streams' not in section('== list') or not section('== list').strip().endswith('rc=0'):
+if 'Streams' not in section('== list', '== remove') or 'rc=0' not in section('== list', '== remove'):
     fail.append('List ENV:ARI failed afterwards')
+s = section('== remove', 'cleaned')
+if 'removed' not in s or 'Streams' in s or 'Settings' in s:
+    fail.append(f'removing the settings did not finish, or left a file:\n{s}')
+if 'cleaned' not in t or 'still there' in t:
+    fail.append('ENVARC:ARI is left on the machine disk')
 for f in fail:
     print('envtest: FAIL:', f)
 print('envtest: PASS' if not fail else f'envtest: {len(fail)} failures')
