@@ -1090,6 +1090,38 @@ to 0), which reads as the two tasks' data no longer pushing each other out of
 the data cache. Not explained further, and a real 68060 may show less. The
 three programs at once still exceed the machine (98.0% busy, 6 dropouts).
 
+### 16. `ahi.device` converts its block straight into the stream's ring
+
+The device's pullers converted each mixed block to 16 bits in a buffer of
+their own and handed that to `AriWriteStream()`, which copied it into the
+stream's ring: every frame written twice and read once more than needed.
+`put_block()` asks the library for the ring's free space
+(`AriGetWriteBuffer()`), runs the output stage (`out_s16`, or the mono fold)
+from the accumulator into it and commits (`AriCommitWrite()`); twice where
+the free space wraps. The pullers' 16-bit buffers are gone (4 KB a puller)
+and what is left of a block the ring had no room for is counted in frames.
+Nothing in `core/` or the library changed: the two calls are the zero-copy
+pair the API already had.
+
+The real programs (`scripts/perf corpus`, as in 15):
+
+| through ARI's `ahi.device` | written through a buffer | straight into the ring |
+| --- | ---: | ---: |
+| Play16 | 30.2% | 28.9% |
+| HippoPlayer | 36.8% | 35.5% |
+| DeliTracker | 36.7% | 35.4% |
+| AmigaAMP | 69.3% | 68.3% |
+
+1.0 to 1.3 points of the machine. The three programs at once: 98.0% to 95.3%
+busy, the server's mixing 9.4% to 8.4% of its run; they still exceed the
+machine (6 dropouts). The run's Paula section (one program at a time to
+Paula) had the server fall behind and underrun 4 times, as 14's build did (5)
+and 15's did not: it comes and goes between runs of the same code path and is
+a lead of its own (`optimisation.md`). A stopped unit's silence is cleared
+in the ring itself. The suites pass as before, `stackcheck` among them; the
+pullers' measured peaks in `stack.md` (about 0.5 KB of 16 and 8 KB) were not
+taken again for the one frame more.
+
 ## The application corpus after tuning
 
 `scripts/corpusdev` rerun on `corpus-060` (68060/50, OS 3.2.2, the real

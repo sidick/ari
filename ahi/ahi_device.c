@@ -447,7 +447,6 @@ struct alloc {
     /* The puller's: */
     ULONG tick_carry;
     int32_t acc[BLOCK * 2];
-    WORD out[BLOCK * 2];
 };
 
 /* The channel and sound arrays follow the structure. */
@@ -537,24 +536,39 @@ static ULONG tick_frames(struct alloc *a)
     return whole ? whole : 1;
 }
 
-/* Mixes n frames of cm into out in the stream's format; returns the bytes. */
-static ULONG mix_into(struct ari_chmix *cm, int32_t *acc, WORD *out, int stereo, ULONG n)
+/* Writes frames of a mixed block to the stream, in its format, as far as
+ * its ring has room: converted straight into the ring, with no buffer and
+ * no copy between; silence for a block that is NULL. Returns the frames
+ * written (0 when the ring is full), or under 0 once the server has closed
+ * the stream, as AriWriteStream(). */
+static LONG put_block(struct AriStream *s, const int32_t *acc, int stereo, ULONG frames)
 {
-    ULONG i;
+    ULONG done = 0;
 
-    ari_chmix_fill(cm, acc, n);
-    if (stereo) {                       /* the engine's own 16-bit stage: the same samples */
-        ARI_MIX_OPS_BEST->out_s16(out, acc, n);
-        return n * 4;
+    while (done < frames) {             /* twice where the ring's free space wraps */
+        APTR buf;
+        ULONG room, n, i;
+
+        if (AriGetWriteBuffer(s, &buf, &room) != ARIERR_OK)
+            return -1;
+        if (!room)
+            break;
+        n = frames - done < room ? frames - done : room;
+        if (!acc) {
+            memset(buf, 0, n * (stereo ? 4 : 2));
+        } else if (stereo) {                   /* the engine's own 16-bit stage: the same samples */
+            ARI_MIX_OPS_BEST->out_s16(buf, acc + 2 * done, n);
+        } else {
+            const int32_t *in = acc + 2 * done;
+            WORD *out = buf;
+
+            for (i = 0; i < n; i++)
+                out[i] = ari_clip16((in[2 * i] + in[2 * i + 1]) >> ARI_MIX_SHIFT);
+        }
+        AriCommitWrite(s, n);
+        done += n;
     }
-    for (i = 0; i < n; i++)
-        out[i] = ari_clip16((acc[2 * i] + acc[2 * i + 1]) >> ARI_MIX_SHIFT);
-    return n * 2;
-}
-
-static ULONG mix_block(struct alloc *a, ULONG n)
-{
-    return mix_into(&a->cm, a->acc, a->out, a->mode->stereo, n);
+    return (LONG)done;
 }
 
 static void puller_main(void)
@@ -565,7 +579,7 @@ static void puller_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask, tick_left = 0, pend = 0, off = 0;
-    ULONG fsize, wm_frames, produced = 0, wakes = 0;
+    ULONG wm_frames, produced = 0, wakes = 0;
     LONG err;
     int want = 1, closed = 0, orphan = 0;
     struct MsgPort *tport = CreateMsgPort();
@@ -576,7 +590,6 @@ static void puller_main(void)
     WaitPort(&me->pr_MsgPort);
     m = GetMsg(&me->pr_MsgPort);
     a = (struct alloc *)((UBYTE *)m - offsetof(struct alloc, start));
-    fsize = a->mode->stereo ? 4 : 2;
     wm_frames = WATERMARK_MS * a->mixfreq / 1000;
     ari = OpenLibrary((STRPTR)ARINAME, ARI_VERSION);
     if (ari && timer) {
@@ -607,7 +620,8 @@ static void puller_main(void)
                 tick_left = tick_frames(a);
             }
             n = tick_left < BLOCK ? tick_left : BLOCK;
-            pend = mix_block(a, n);
+            ari_chmix_fill(&a->cm, a->acc, n);
+            pend = n;
             ReleaseSemaphore(&a->lock);
             tick_left -= n;
             produced += n;
@@ -616,7 +630,7 @@ static void puller_main(void)
         if (closed) {
             /* The server has gone. The program's player keeps running in
              * time, unheard. */
-            ULONG frames = pend / fsize;
+            ULONG frames = pend;
 
             pend = 0;
             if (timed_wait(tr, frames * 1000000 / a->mixfreq, pmask) &&
@@ -633,14 +647,14 @@ static void puller_main(void)
             continue;
         }
         if (pend) {
-            LONG n = AriWriteStream(s, (UBYTE *)a->out + off, pend / fsize, 0);
+            LONG n = put_block(s, a->acc + 2 * off, a->mode->stereo, pend);
 
             if (n < 0) {
                 closed = 1;
                 continue;
             }
-            off += n * fsize;
-            pend -= n * fsize;
+            off += n;
+            pend -= n;
         }
         /* Another block each time the server finds the stream below its
          * watermark; it says so every quantum until it is above. */
@@ -1426,7 +1440,7 @@ struct opener {
     struct Process *puller;
     struct Message start, stop;
     LONG started;
-    ULONG rate, pass, fsize;    /* the unit's rate, a block's frames, a frame's bytes */
+    ULONG rate, pass;           /* the unit's rate, a block's frames */
     UBYTE stereo;
     UBYTE reaped;               /* its program went: no puller, no stream, off the unit */
     struct program owner;       /* who opened it */
@@ -1439,7 +1453,6 @@ struct opener {
     struct ari_channel ch[VOICES];
     struct ari_ch_sound snd[2 * VOICES];
     int32_t acc[BLOCK * 2];
-    WORD out[BLOCK * 2];
 };
 
 struct unit {
@@ -1661,23 +1674,21 @@ static ULONG abort_all(struct opener *o)
 }
 
 /* Everything the opener is doing is held in the audio for a moment each
- * block: assign, mix (or silence while stopped), reap. */
-static ULONG opener_block(struct opener *o, ULONG n, int *busy)
+ * block: assign, mix (or silence while stopped), reap. The block is left in
+ * the opener's accumulator; returns 0 for a block of silence, which is not. */
+static int opener_block(struct opener *o, ULONG n, int *busy)
 {
-    ULONG bytes;
+    int mixed;
 
     ObtainSemaphore(&o->lock);
     unit_assign(o);
-    if (o->unit->stopped) {
-        bytes = n * o->fsize;
-        memset(o->out, 0, bytes);
-    } else {
-        bytes = mix_into(&o->cm, o->acc, o->out, o->stereo, n);
-    }
+    mixed = !o->unit->stopped;
+    if (mixed)
+        ari_chmix_fill(&o->cm, o->acc, n);
     unit_reap(o);
     *busy = o->unit->stopped || o->reqs.lh_Head->ln_Succ != NULL;
     ReleaseSemaphore(&o->lock);
-    return bytes;
+    return mixed;
 }
 
 static void fail_all(struct opener *o, BYTE err)
@@ -1720,6 +1731,7 @@ static void opener_main(void)
     struct AriStream *s = NULL;
     struct Library *ari;
     ULONG pmask = 1UL << me->pr_MsgPort.mp_SigBit, smask = 0, wmask, pend = 0, off = 0;
+    int mixed = 1;                      /* the pending block is in o->acc, not silence */
     ULONG produced = 0, idle = 0, wm_frames = 0, wakes = 0;
     LONG err;
     BYTE wbit = AllocSignal(-1);
@@ -1767,7 +1779,8 @@ static void opener_main(void)
         if (s && !pend && (want || produced < wm_frames)) {
             int busy;
 
-            pend = opener_block(o, o->pass, &busy);
+            mixed = opener_block(o, o->pass, &busy);
+            pend = o->pass;
             produced += o->pass;
             off = 0;
             idle = busy ? 0 : idle + o->pass;
@@ -1796,14 +1809,14 @@ static void opener_main(void)
             continue;
         }
         if (s && pend) {
-            LONG n = AriWriteStream(s, (UBYTE *)o->out + off, pend / o->fsize, 0);
+            LONG n = put_block(s, mixed ? o->acc + 2 * off : NULL, o->stereo, pend);
 
             if (n < 0) {
                 closed = 1;
                 continue;
             }
-            off += n * o->fsize;
-            pend -= n * o->fsize;
+            off += n;
+            pend -= n;
         }
         if (s && !pend && idle > IDLE_MS * o->rate / 1000 && !has_requests(o)) {
             AriCloseStream(s);              /* nothing to play for a while */
@@ -2075,7 +2088,6 @@ static int unit_open(struct IORequest *io, ULONG unit, const char **why)
         o->rate = up.rate;
         o->pass = up.rate / 50;
         o->stereo = mode->stereo;
-        o->fsize = mode->stereo ? 4 : 2;
         memcpy(o->output, up.output, sizeof(o->output));
         /* Each write is scaled by 1/channels of the unit, as stock AHI does. */
         if (ari_chmix_init(&o->cm, ARI_MIX_OPS_BEST, o->rate, 4096 / up.channels, o->ch, VOICES,
