@@ -697,7 +697,7 @@ def profile_run(name, machine, script, frames, stems=False):
     with open(f'{RUN}/autorun', 'w') as f:
         f.write('; Written by scripts/perf\nFailAt 21\nExecute ARI:run/perf-guest >ARI:run/out.txt\n'
                 'Echo >ARI:run/done "rc=$RC"\n')
-    for p in ('done', 'out.txt', 'ccp.json', 'perf-go'):
+    for p in ('done', 'out.txt', 'ccp.json', 'perf-go', 'perf-segs.txt'):
         try:
             os.remove(f'{RUN}/{p}')
         except FileNotFoundError:
@@ -747,6 +747,12 @@ def profile_run(name, machine, script, frames, stems=False):
         # Only this run's control clients (the ones given its info file).
         subprocess.run(['pkill', '-f', f'copperline-ctl --info {RUN}/ccp.json'])
     out = open(f'{RUN}/out.txt').read() if os.path.exists(f'{RUN}/out.txt') else ''
+    # A script whose output is still in the Shell's buffer when the run is
+    # stopped gives segs a file of its own.
+    if os.path.exists(f'{RUN}/perf-segs.txt'):
+        if '== 1' not in out:
+            out += '\n== 1\n'
+        out += '\n' + open(f'{RUN}/perf-segs.txt').read()
     with open(f'{prof}/run.json', 'w') as f:
         json.dump({'out': out, 'seconds': sec}, f, indent=1)
     return prof, out
@@ -761,7 +767,7 @@ def segs_of(out, marker):
     return hunks
 
 
-def analyse(prof, n, hunks, rom):
+def analyse(prof, n, hunks, rom, foreign=()):
     """Attributes a capture's samples: per-function, per-module and
     per-area tables (share of the captured time) and the totals."""
     import bisect
@@ -774,7 +780,13 @@ def analyse(prof, n, hunks, rom):
     mods = []                                    # (start, end, module, table)
     symtabs = {}
     for mod, hs in hunks.items():
-        if mod in BINARIES and hs:
+        if mod in foreign and hs:
+            # Not ARI's build (stock AHI): no symbols, so by offset, 32
+            # bytes at a time, for a disassembly to be laid beside.
+            for i, (a, sz) in enumerate(hs):
+                mods.append((a, a + sz, f'stock {mod}',
+                             [(o, f'hunk {i} +{o:05x}') for o in range(0, sz, 32)]))
+        elif mod in BINARIES and hs:
             if mod not in symtabs:
                 symtabs[mod] = symbols(f'{AMIGA}/{BINARIES[mod]}')
             mods.append((hs[0][0], hs[0][0] + hs[0][1], mod, symtabs[mod]))
@@ -824,7 +836,13 @@ def analyse(prof, n, hunks, rom):
         for w in bin_:
             if w >= 0xffff0000:
                 leaf = pcs[0] if pcs else 0
-                cck = m[k * 5] if k < rows else 0xffffffff - w
+                # A row is total, instruction and chip-bus-wait clocks. The
+                # instruction clocks are the time: summed over a capture
+                # they are the machine's busy share as bench/idlecpu
+                # measures it (34.8% for corpus-device-hip, both ways),
+                # while the totals come to more than the capture's own
+                # length. The wait clocks are kept as a column only.
+                cck = m[k * 5 + 1] if k < rows else 0xffffffff - w
                 wait = m[k * 5 + 2] if k < rows else 0
                 lvl = m[k * 5 + 3] if k < rows else 0xffffffff
                 k += 1
@@ -890,6 +908,26 @@ Type ARI:run/perf-srv.txt
 """
 
 
+def corpus_direct_script(six):
+    """HippoPlayer through stock AHI straight to the Toccata, no ARI: AHI
+    4.18 as installed, or AHI 6's device in its place (six). For seeing
+    where stock AHI's time goes beside ARI's (corpus-device-hip)."""
+    setup = CORPUS_SETUP + ('MakeDir ENV:Sys >NIL:\n'
+                            'Copy ARI:run/ahidev.prefs ENV:Sys/ahi.prefs QUIET\n')
+    if six:
+        setup += ('Rename DEVS:ahi.device DEVS:ahi.device.stock\n'
+                  'Copy ARI:ahi6/ahi.device DEVS: QUIET\nAvail FLUSH >NIL:\n')
+    return setup + f"""Version ahi.device
+Copy {M}/hip-toccata.prefs S:HippoPlayer.prefs QUIET
+Echo "== 1"
+Run >NIL: {HIP} {M}/test.mod
+Wait 5
+ARI:amiga/bench/segs >ARI:run/perf-segs.txt ahi.device toccata.audio toccata.library HiP
+Echo >ARI:run/perf-go ""
+Wait 10
+"""
+
+
 def corpus_profile_script(device, which):
     """The heavy corpus case on the 68060/50 at 44.1 kHz: AmigaAMP alone
     ('amp'), HippoPlayer alone ('hip'), or AmigaAMP, HippoPlayer and
@@ -931,12 +969,15 @@ PROFILE_CASES = {
     'corpus-audio-amp': ('corpus-060', ('audio', 'amp'), 25),
     'corpus-audio-hip': ('corpus-060', ('audio', 'hip'), 25),
     'corpus-audio-all': ('corpus-060', ('audio', 'all'), 25),
+    'corpus-direct-hip': ('corpus-060', ('direct', 'hip'), 25),
+    'corpus-direct6-hip': ('corpus-060', ('direct6', 'hip'), 25),
 }
 
 
-def ahi_prefs(path):
+def ahi_prefs(path, toccata=False):
     """AHI's prefs: unit 0 and the music unit on ari.audio's 16-bit stereo
-    mode, unit 1 on the Toccata, all at 44.1 kHz (as scripts/corpustest)."""
+    mode, unit 1 on the Toccata, all at 44.1 kHz (as scripts/corpustest);
+    or every unit on the Toccata (as scripts/corpusdev's reference)."""
     def chunk(cid, body):
         return cid + struct.pack('>I', len(body)) + body + (b'\0' if len(body) & 1 else b'')
 
@@ -944,7 +985,8 @@ def ahi_prefs(path):
         return chunk(b'AHIU', struct.pack('>BBHIIiiiII', n, 0, 4, mode, 44100, 0, 0x10000, 0x10000, 0, 0))
     body = (b'PREF' + chunk(b'PRHD', bytes(6)) +
             chunk(b'AHIG', struct.pack('>HhhhihHiH', 0, 0, 0, 0, 0x10000, 0, 0, 0, 0)) +
-            unit(255, 0x00480001) + unit(0, 0x00480001) + unit(1, 0x000A0001))
+            unit(255, 0x000A0001 if toccata else 0x00480001) +
+            unit(0, 0x000A0001 if toccata else 0x00480001) + unit(1, 0x000A0001))
     with open(path, 'wb') as f:
         f.write(chunk(b'FORM', body))
 
@@ -959,15 +1001,20 @@ def profile_analyse(name):
     except FileNotFoundError:
         rom = json.load(open(f'{OUT}/rom-{machine}.json')).get('rom_symbols', {})
     hunks = segs_of(out, '1')
-    c = analyse(prof, 1, hunks, rom)
+    # The Toccata's code is never ARI's; the ahi.device is stock AHI's in a
+    # direct run and under ari.audio, ARI's own otherwise.
+    foreign = ('toccata.audio', 'toccata.library')
+    if 'direct' in name or 'audio' in name:
+        foreign += ('ahi.device',)
+    c = analyse(prof, 1, hunks, rom, foreign)
     c['hunks'] = hunks
     res = {'machine': machine, 'out': out, 'captures': {1: c}}
     md = [f'# Profile: {name} ({machine})', '',
           f'Capture: {c["frames"] or len(hunks) and "?"} frames, {c["total_cck"]} colour clocks, dropped {c["samples_dropped"]}', '',
           md_table([[a, f'{p}%'] for a, p in c['areas']], ['Area', 'Share']), '',
-          md_table([[m, f'{p}%', f'{w}%'] for m, p, w in c['modules']], ['Module', 'Share', 'of which bus wait']), '',
+          md_table([[m, f'{p}%', f'{w}%'] for m, p, w in c['modules']], ['Module', 'Share', 'Bus wait beside, as a share of the time']), '',
           md_table([[m, f, f'{p}%', f'{w}%'] for m, f, p, w in c['functions'][:40]],
-                   ['Module', 'Function (OS: nearest symbol below)', 'Share', 'of which bus wait']), '']
+                   ['Module', 'Function (OS: nearest symbol below)', 'Share', 'Bus wait beside, as a share of the time']), '']
     save(f'profile-{name}', res)
     with open(f'{OUT}/profile-{name}.md', 'w') as f:
         f.write('\n'.join(md))
@@ -984,7 +1031,16 @@ def step_profile(only=None):
             with open(f'{RUN}/corpus-ariplay', 'w') as f:
                 f.write('ChangeTaskPri 10\nARI:amiga/tools/AriPlay RAM:corpus.wav NAME=AriPlay\n')
             ahi_prefs(f'{RUN}/ahi.prefs')
-            script = corpus_profile_script(script[0] == 'device', script[1])
+            if script[0].startswith('direct'):
+                six = script[0] == 'direct6'
+                if six:
+                    rc, o = sh([f'{ROOT}/scripts/ahi6'])
+                    if rc:
+                        sys.exit(f'perf: scripts/ahi6 failed:\n{o}')
+                ahi_prefs(f'{RUN}/ahidev.prefs', toccata=True)
+                script = corpus_direct_script(six)
+            else:
+                script = corpus_profile_script(script[0] == 'device', script[1])
         profile_run(name, machine, script, frames)
         profile_analyse(name)
 

@@ -10,6 +10,8 @@
  * the command a CLI process of that name is running (its cli_Module
  * seglist), or ARI's own ari.library, ahi.device or ari.audio by that name
  * on exec's lists (each keeps its seglist after the Library structure).
+ * Any other library or device on exec's lists (stock AHI's ahi.device, a
+ * driver) is looked for by its Open vector: see foreign_seg().
  * One line per hunk: "segs NAME hunk N 0xSTART 0xSIZE", or "segs NAME ?"
  * when nothing of that name is found.
  */
@@ -17,6 +19,7 @@
 #include <dos/dosextens.h>
 #include <exec/execbase.h>
 #include <exec/libraries.h>
+#include <exec/memory.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
 #include <string.h>
@@ -53,19 +56,55 @@ static int lib_seglist_plausible(struct AriLibBase *base)
     ULONG id = (ULONG)base->lib.lib_IdString;
     int n = 0, found = 0;
 
-    if (!seg || ((ULONG)seg & 0x3f000000))
+    /* A BPTR to below 0x10000000 (accelerator RAM is at 0x08000000); a
+     * plain pointer into that RAM does not pass. */
+    if (!seg || ((ULONG)seg & 0xfc000000))
         return 0;
     while (seg && n++ < 8) {
         ULONG *p = (ULONG *)BADDR(seg);
         ULONG len = p[-1];
 
-        if (len < 8 || len > 0x100000 || (p[0] & 0x3f000000))
+        if (len < 8 || len > 0x100000 || (p[0] & 0xfc000000))
             return 0;
         if (id >= (ULONG)(p + 1) && id < (ULONG)p + len)
             found = 1;
         seg = (BPTR)p[0];
     }
     return found && !seg;
+}
+
+/* The hunk of a library that is not ARI's, by the code its Open vector
+ * jumps to: a loaded hunk is an allocation of its length, the BPTR to the
+ * next hunk, then the code, and a library's first hunk begins with
+ * "moveq #-1,d0; rts". Looked for backwards from the Open function, on
+ * AllocMem's 8-byte grid, up to 256 KB. A guess, good enough to tell whose
+ * code a profile's samples are in; 0 when nothing fits (Open in a later
+ * hunk, or a first hunk that begins otherwise). Called under Forbid(). */
+static BPTR foreign_seg(struct Library *lib)
+{
+    ULONG open, a, low = 0;
+    UWORD *vec = (UWORD *)((UBYTE *)lib - 6);
+    struct MemHeader *mh;
+
+    if (vec[0] != 0x4ef9)
+        return 0;
+    open = *(ULONG *)(vec + 1);
+    /* Only in the RAM the function is in: not below a ROM library, nor
+     * off the bottom of the memory. */
+    for (mh = (struct MemHeader *)SysBase->MemList.lh_Head; mh->mh_Node.ln_Succ;
+         mh = (struct MemHeader *)mh->mh_Node.ln_Succ)
+        if (open >= (ULONG)mh->mh_Lower && open < (ULONG)mh->mh_Upper)
+            low = (ULONG)mh->mh_Lower;
+    if (!low)
+        return 0;
+    for (a = open & ~7UL; a >= low && open - a < 0x40000; a -= 8) {
+        ULONG *p = (ULONG *)a;
+
+        if (p[2] == 0x70ff4e75 && p[0] > 12 && p[0] <= 0x100000 && !(p[0] & 3) &&
+            a + p[0] > open && !(p[1] & 0xfc000000))
+            return (BPTR)((a + 4) >> 2);
+    }
+    return 0;
 }
 
 /* The seglist of a process: the command its CLI runs, else its own code
@@ -145,6 +184,8 @@ static int find(const char *name)
                 nd = FindName(&SysBase->DeviceList, (STRPTR)name);
             if (nd && lib_seglist_plausible((struct AriLibBase *)nd))
                 seg = ((struct AriLibBase *)nd)->seglist;
+            else if (nd)
+                seg = foreign_seg((struct Library *)nd);
         }
         if (seg)
             segs[n++] = seg;

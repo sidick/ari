@@ -32,6 +32,10 @@ target_link_libraries(blockwrite PRIVATE ari_api)
 # samples to functions (scripts/perf profile, docs/phase7.md).
 add_executable(segs segs.c)
 
+# The cost of one memory operand (add to memory by long and by word, load
+# and store), for checking an emulator's timing (docs/phase7.md).
+add_executable(memop memop.c)
+
 # A task that Forbid()s or Disable()s for a while, repeatedly, for
 # scripts/forbidtest (docs/optimisation.md).
 add_executable(forbidspin forbidspin.c)

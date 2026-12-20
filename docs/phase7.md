@@ -1229,6 +1229,77 @@ path to the server. AHI 6's output is 4.18's exactly for Play16 and AmigaAMP
 4.18's, so what was read of it (`optimisation.md`) says little about why
 4.18 is cheaper still.
 
+### Where the time goes beside stock AHI
+
+HippoPlayer's module profiled three ways on the same machine (68060/50,
+Toccata at 44.1 kHz; `scripts/perf profile:corpus-direct-hip`,
+`profile:corpus-direct6-hip` and `profile:corpus-device-hip`; 25 frames
+each). The stock devices' hunks come from `bench/segs`, which now finds a
+library that keeps no seglist where ARI's do, and their hot places were
+disassembled from the binaries to see what they do (read, nothing copied).
+In points of the machine:
+
+| | AHI 4.18 | AHI 6.6 | ARI |
+| --- | ---: | ---: | ---: |
+| Busy, of the capture | 19.8 | 23.6 | 35.6 |
+| `toccata.library`'s interrupt, bytes to the card | 10.0 | 10.1 | 10.0 |
+| The mixing loop for the four voices | 4.9 | 4.9 | 11.5 |
+| The rest of the device (AHI 6: its master volume pass, 3.2) | 1.3 | 4.9 | 1.9 |
+| `CopyMem` | | | 4.3 |
+| ARI's server | | | 2.1 |
+
+The Toccata's own interrupt is ten points whoever mixes. Stock AHI's loop
+for an 8-bit mono voice into a stereo block is ARI's but for the
+accumulator: both versions add 16 bits (`add.w`) to a 16-bit block where ARI
+adds 32 (`add.l`) to its 32-bit accumulator. Timed by stopping at the top of
+each loop on Copperline's own clock (400 passes each):
+
+| | CPU clocks a voice a frame |
+| --- | ---: |
+| AHI 4.18 | 11.5 |
+| AHI 6.6 | 14.0 |
+| ARI, `ari_mix_s8_mono_nearest_asm` | 37.3 |
+
+Of ARI's 37.3, 28 are its two `add.l d0,(a1)+`, 14 clocks each; AHI's
+`add.w d7,(a4)+` are about 2 each. That is not the width of the data. A
+program of single operations (`bench/memop`: 1024 a pass over fast RAM,
+clocks an operation at 50 MHz, the loop's own `subq` and `bne` included):
+
+| | Copperline 68060 | volamos 68060 | Copperline 68030 | volamos 68030 |
+| --- | ---: | ---: | ---: | ---: |
+| no memory operand | 2.0 | 2.0 | 11.2 | 10.0 |
+| `add.l d0,(a1)+` | 15.2 | 2.0 | 23.4 | 13.0 |
+| `add.w d0,(a1)+` | 2.0 | 2.0 | 17.3 | 13.0 |
+| `move.l (a1),d2; add.l d0,d2; move.l d2,(a1)+` | 4.1 | 3.0 | 21.4 | 17.0 |
+| `move.l d0,(a1)+` | 2.0 | 2.0 | 13.2 | 10.0 |
+| `add.l (a1)+,d0` | 2.0 | 2.0 | 15.3 | 13.0 |
+
+Copperline's 68060 takes 13 clocks more for a long added to memory than for
+a word added to memory, or for the same long loaded, added and stored by
+three instructions; a 68060 does the instruction in a cycle when the line is
+in its cache, and volamos times it as the word. (Its 68030 has the same
+shape, smaller: 6 clocks more than the word.) Why was not found in
+Copperline's source; the accelerator RAM's billing and the data cache treat
+the long and the word alike as far as was read.
+
+So of the 11 to 12 points between ARI and AHI 6 on the trackers, about 7
+are that one instruction's time on this emulator: 8 of them a pass, 137,000
+of the 618,000 busy clocks of the capture. With it timed as the word, ARI's
+loop is about 11 clocks a voice a frame, as AHI 4.18's, and HippoPlayer about
+28% of the machine against AHI 6's 23.6%: what is left is `CopyMem` (the
+block from the stream's ring to the output) and the server. Every ARI loop
+that adds to the accumulator pays the same, so the figures in this record
+taken under Copperline, on either CPU, overstate the mixing: the gates were
+met with it, and the real machines should do better.
+
+The profile's shares are now of the instruction clocks, which summed are the
+machine's busy share as `bench/idlecpu` measures it (to 0.6 of a point for
+all three captures). The profiler's "total" clocks, which the shares were of
+before, add a chip-bus wait to nearly every instruction with a memory
+operand and come to more than the capture's own length on the 68060.
+Profiles earlier in this record are of those totals: the order of the
+functions holds, the shares do not.
+
 ### The machines' memory: an accelerated A1200
 
 Until 20 December 2026 the test machines were AmiBake's as they came: an
